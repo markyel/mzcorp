@@ -61,6 +61,59 @@ class BotRequestService
         return ['sku' => $skus[0], 'qty' => $qty > 0 && $qty <= 100000 ? $qty : 1.0, 'text' => $line];
     }
 
+    /**
+     * Артикулы, дописанные клиентом в чате к уже созданной заявке («M06258», «M04027 5», «M1234, M5678 2 шт») —
+     * позиции заявки. Раньше уходили менеджеру только сообщением, позицией не становились (MZ2026-00881: три
+     * артикула, «дополненное КП» трижды, а в заявке одна позиция).
+     *
+     * @return list<string>  добавленные артикулы
+     */
+    public function addSkusToRequest(Request $request, string $text): array
+    {
+        $lines = [];
+        foreach (preg_split('/[\r\n;]+/u', $text) ?: [] as $chunk) {
+            // «M1234, M5678 2 шт» — по артикулу на строку, количество у последнего.
+            foreach (preg_split('/,(?=\s*[MМ]\d)/u', $chunk) ?: [] as $part) {
+                $line = self::parseLine($part);
+                if ($line['sku'] !== null) {
+                    $lines[] = $line;
+                }
+            }
+        }
+        if ($lines === []) {
+            return [];
+        }
+        $catalog = CatalogItem::query()->whereIn('sku', array_column($lines, 'sku'))->where('is_active', true)->get()->keyBy('sku');
+        $have = RequestItem::query()->where('request_id', $request->id)->where('is_active', true)->pluck('catalog_item_id')->filter()->all();
+        $position = (int) (RequestItem::query()->where('request_id', $request->id)->max('position') ?? 0);
+        $added = [];
+        foreach ($lines as $line) {
+            $item = $catalog[$line['sku']] ?? null;
+            if ($item === null || in_array($item->id, $have, true)) {
+                continue;
+            }
+            $have[] = $item->id;
+            RequestItem::create([
+                'request_id' => $request->id,
+                'position' => ++$position,
+                'parsed_name' => $item->name ?: $line['sku'],
+                'parsed_article' => $line['sku'],
+                'parsed_qty' => $line['qty'],
+                'parsed_unit' => 'шт.',
+                'catalog_item_id' => $item->id,
+                'data_source' => 'bot',
+                'status' => 'parsed',
+                'is_active' => true,
+            ]);
+            $added[] = $line['sku'];
+        }
+        if ($added !== []) {
+            Log::info('BotRequestService: skus added to request from chat', ['request_id' => $request->id, 'skus' => $added]);
+        }
+
+        return $added;
+    }
+
     public function submit(MessengerChat $chat): Request
     {
         /** @var list<array{sku: ?string, qty: float, text: string}> $draft */

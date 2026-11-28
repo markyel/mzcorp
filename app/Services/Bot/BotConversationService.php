@@ -1061,7 +1061,12 @@ class BotConversationService
 
             return;
         }
+        // «Дописать в MZ…» на сообщение из одних артикулов — это позиции заявки, а не только реплика менеджеру.
+        $added = BotPriceService::onlySkus($text) ? $this->requests->addSkusToRequest($request, $text) : [];
         $this->passToManager($chat, $request, $text, $files);
+        if ($added !== []) {
+            $this->say($chat, 'Добавили в заявку <b>'.e((string) $request->internal_code).'</b>: '.e(implode(', ', $added)).'.');
+        }
     }
 
     private function passToManager(MessengerChat $chat, \App\Models\Request $request, string $text, array $files = []): void
