@@ -377,6 +377,51 @@ class BotConversationTest extends TestCase
         $this->assertStringContainsString('Передали менеджеру', $this->send('', 'tomgr:'.$rid));
     }
 
+    public function test_articles_for_the_request_become_its_items(): void
+    {
+        [, $rid] = $this->chatInConversation();
+        $this->itemTables();
+        $cid = \Illuminate\Support\Facades\DB::table('catalog_items')->insertGetId(['sku' => 'M06258', 'name' => 'Ролик', 'is_active' => true]);
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->once();
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+
+        $this->send('M06258 2');
+        $answer = $this->send('', 'tomgr:'.$rid);
+
+        $this->assertStringContainsString('Добавили в заявку <b>M-2026-50003</b>: M06258', $answer);
+        $item = \Illuminate\Support\Facades\DB::table('request_items')->where('request_id', $rid)->first();
+        $this->assertSame($cid, (int) $item->catalog_item_id);
+        $this->assertEquals(2, $item->parsed_qty);
+        $this->assertSame('bot', $item->data_source);
+    }
+
+    private function itemTables(): void
+    {
+        \App\Models\RequestItem::flushEventListeners();
+        Schema::create('catalog_items', function (Blueprint $t) {
+            $t->id();
+            $t->string('sku');
+            $t->string('name')->nullable();
+            $t->boolean('is_active')->default(true);
+            $t->timestamps();
+        });
+        Schema::create('request_items', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('request_id');
+            $t->integer('position')->nullable();
+            $t->string('parsed_name')->nullable();
+            $t->string('parsed_article')->nullable();
+            $t->decimal('parsed_qty', 12, 3)->nullable();
+            $t->string('parsed_unit')->nullable();
+            $t->unsignedBigInteger('catalog_item_id')->nullable();
+            $t->string('data_source')->nullable();
+            $t->string('status')->nullable();
+            $t->boolean('is_active')->default(true);
+            $t->timestamps();
+        });
+    }
+
     private function chatInReplyMode(int $minutesAgo): int
     {
         $chat = MessengerChat::create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77', 'email' => 'a@b.ru', 'email_verified_at' => now()]);

@@ -1062,7 +1062,15 @@ class BotConversationService
             return;
         }
         // «Дописать в MZ…» на сообщение из одних артикулов — это позиции заявки, а не только реплика менеджеру.
-        $added = BotPriceService::onlySkus($text) ? $this->requests->addSkusToRequest($request, $text) : [];
+        $added = [];
+        if (BotPriceService::onlySkus($text)) {
+            try {
+                $added = $this->requests->addSkusToRequest($request, $text);
+            } catch (\Throwable $e) {
+                // Сообщение менеджеру важнее — сбой добавления позиций его не останавливает.
+                Log::warning('BotConversation: adding skus to request failed', ['request_id' => $request->id, 'error' => $e->getMessage()]);
+            }
+        }
         $this->passToManager($chat, $request, $text, $files);
         if ($added !== []) {
             $this->say($chat, 'Добавили в заявку <b>'.e((string) $request->internal_code).'</b>: '.e(implode(', ', $added)).'.');
