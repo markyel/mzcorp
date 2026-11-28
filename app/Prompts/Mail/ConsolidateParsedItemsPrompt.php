@@ -105,7 +105,8 @@ PROMPT;
                     $c['name'] ?? '',
                     $brand,
                     $art,
-                    rtrim(rtrim((string) ($c['qty'] ?? 1), '0'), '.') ?: (string) ($c['qty'] ?? 1),
+                    // Через number_format: (string) 30.0 = «30», и rtrim('0') делал из него «3» (MZ2026-02199: 30 → 3, 40 → 4).
+                    rtrim(rtrim(number_format((float) ($c['qty'] ?? 1), 3, '.', ''), '0'), '.'),
                     $c['unit'] ?? 'шт.',
                     $c['invoice_index'] ?? 1,
                 );
