@@ -375,7 +375,8 @@ class RequestItemParsingService
         '/^упаковк/u',
         '/^жёстк(ая|их|ой) упаковк/u',
         '/^обрешётк/u',
-        '/^паллет/u',
+        // Только транспортный поддон: «Паллета B=1000мм … XOP-NC» — деталь траволатора (MZ2026-01167).
+        '/^паллет\p{L}*\s*(?:$|поддон|транспортн|евро|деревян|для\s+(?:груз|отправк|упаковк))/u',
         '/^палетир/u',
         '/^маркировк[ао] груза/u',
         '/^страхован/u',
@@ -391,7 +392,8 @@ class RequestItemParsingService
         '/^шефмонтаж/u',
         '/^техобслуж/u',
         '/^то\b/u',
-        '/^сервис/u',
+        // «Сервисный прибор Orona», «Сервистул» — товар (MZ2026-01896, MZ2026-01518); услуга — обслуживание/работы.
+        '/^сервисн\p{L}*\s+(?:обслуживан|работ|выезд|ремонт|услуг)/u',
         '/^диагностик/u',
         '/^освидетельствован/u',
         '/^экспертиз/u',
@@ -417,6 +419,13 @@ class RequestItemParsingService
      *     `^паллет` ловил позицию как транспортный поддон, хотя «паллета
      *     траволатора» — это плоская несущая пластина дорожки.
      */
+    /** Бонусная карта клиента: «Бонусная карта №20006176», «Б.карта 10000519», «Карта 20001012». */
+    public static function isBonusCard(?string $name): bool
+    {
+        // «Карта ЩЛЗ 10000036» — допускаем одно короткое слово перед номером.
+        return (bool) preg_match('/^(?:бонусн\p{L}*\s+|б\.\s*)?карт[аы]\b(?:\s+\p{L}{1,4})?[^\p{L}]*(?:№\s*)?\d{6,}|^(?:бонусн\p{L}*\s+карт|б\.\s*карт)/iu', trim((string) $name));
+    }
+
     public static function isServiceItem(?string $name): bool
     {
         $name = mb_strtolower(trim((string) $name));
@@ -424,6 +433,17 @@ class RequestItemParsingService
             return false;
         }
         if (preg_match('/\b(комплект|ремкомплект|материал)\b/u', $name)) {
+            return false;
+        }
+        // Однозначные услуги — до лифтового whitelist: «Модернизация лифтов» (MZ2026-02184) проходила как деталь.
+        if (preg_match('/^(?:модернизац|капремонт|капитальн\p{L}*\s+ремонт|техническ\p{L}*\s+обслуживан)/u', $name)) {
+            return true;
+        }
+        // Код детали в названии (наш M-артикул, OEM-код из букв и цифр) — товар, не услуга.
+        if (preg_match('/(?<![\p{L}\p{N}])(?:m\d{4,6}|[a-z]{2,}[-\s]?\d{3,}[a-z0-9-]*)(?![\p{L}\p{N}])/u', $name)) {
+            return false;
+        }
+        if (preg_match('/\b(прибор|инструмент|тестер|пульт|tool)\b|сервистул/u', $name)) {
             return false;
         }
         // Доменный whitelist: если в name'е есть слово из лифтово-эскалаторной
@@ -632,6 +652,24 @@ class RequestItemParsingService
                 'name' => mb_substr($rawName, 0, 100),
             ]);
             return null;
+        }
+        // Явный ноль — строку не заказывают (столбец «КП 1: 0», MZ2026-02496); количество не указано — промпт ставит 1.
+        if (array_key_exists('qty', $item) && is_numeric($item['qty']) && (float) $item['qty'] <= 0) {
+            Log::info('normalizeParsedItem: zero quantity line skipped', ['name' => mb_substr($rawName, 0, 100)]);
+
+            return null;
+        }
+        // Бонусная карта клиента — не товар («Б.карта 10000519», MZ2026-03428). Если к ней прилип наш артикул
+        // (MZ2026-02429: «Карта 20001012» с артикулом «M20684, 20001012») — это товар без названия.
+        if (self::isBonusCard($rawName)) {
+            $skus = self::ownSkusIn((string) ($item['article'] ?? ''));
+            if ($skus === []) {
+                Log::info('normalizeParsedItem: bonus card skipped', ['name' => mb_substr($rawName, 0, 100)]);
+
+                return null;
+            }
+            $item['name'] = 'Позиция '.implode(', ', $skus);
+            $item['article'] = implode(', ', $skus);
         }
 
         // Phase 2.0+ : `category` (coarse, 19 значений) идёт от ParseItemsPrompt.
@@ -2436,6 +2474,34 @@ PROMPT;
         return $tokens;
     }
 
+    /**
+     * Слова-варианты в названии (сторона, направление, НО/НЗ, цвет, исполнение) — для «тот же ли товар».
+     *
+     * @return list<string>
+     */
+    public static function variantMarks(string $name): array
+    {
+        $n = ' '.mb_strtolower($name).' ';
+        $marks = [];
+        foreach ([
+            'лев' => '/(?<!\p{L})лев\p{L}*/u', 'прав' => '/(?<!\p{L})прав\p{L}*/u',
+            'верх' => '/(?<!\p{L})(?:верх\p{L}*|вверх)/u', 'низ' => '/(?<!\p{L})(?:ниж\p{L}*|вниз|низ)(?!\p{L})/u',
+            'откр' => '/(?<!\p{L})открыт\p{L}*/u', 'закр' => '/(?<!\p{L})закрыт\p{L}*/u',
+            'no' => '/(?<![\p{L}\p{N}])(?:no|но|н\.о\.)(?![\p{L}\p{N}])/u', 'nc' => '/(?<![\p{L}\p{N}])(?:nc|нз|н\.з\.)(?![\p{L}\p{N}])/u',
+            'красн' => '/красн/u', 'син' => '/(?<!\p{L})син\p{L}*/u', 'зел' => '/зел[её]н/u', 'бел' => '/(?<!\p{L})бел\p{L}*/u',
+            'черн' => '/ч[её]рн/u', 'желт' => '/ж[её]лт/u', 'сер' => '/(?<!\p{L})сер(?:ый|ая|ое|ые|ого)/u', 'янтар' => '/янтар/u',
+            'спар' => '/спар[её]н/u', 'одиноч' => '/одиночн/u', 'кабин' => '/(?<!\p{L})кабин/u', 'противовес' => '/противовес/u',
+            'кругл' => '/кругл/u', 'квадр' => '/квадрат/u', 'наруж' => '/наружн/u', 'внутр' => '/внутрен/u',
+            'больш' => '/больш/u', 'мал' => '/(?<!\p{L})мал(?:ый|ая|ое|енький)/u', 'средн' => '/средн/u',
+        ] as $mark => $re) {
+            if (preg_match($re, $n)) {
+                $marks[] = $mark;
+            }
+        }
+
+        return $marks;
+    }
+
     /** «БРО.364.025 ТУ», «НЩО.364.006ТУ», «ГОСТ 12345-78», «ТУ 3428-001-…» — обозначение стандарта. */
     private static function isStandardDesignation(string $article): bool
     {
@@ -2472,6 +2538,13 @@ PROMPT;
                     && self::nameNumbers((string) ($winner['name'] ?? '')) !== self::nameNumbers((string) ($item['name'] ?? ''))) {
                     $key .= '|num='.implode(',', self::nameNumbers((string) ($item['name'] ?? '')));
                 }
+                // Варианты одного артикула — разные товары: «стрелка вверх» и «вниз» (AK-25B) слипались в «вверх» на 20
+                // (MZ2026-02989), NO и NC — в «NO» на 8 (MZ2026-03225), левый и правый VF5+ — в «левый» на 6.
+                $wv = self::variantMarks((string) ($winner['name'] ?? ''));
+                $iv = self::variantMarks((string) ($item['name'] ?? ''));
+                if ($wv !== $iv && ($wv !== [] || $iv !== [])) {
+                    $key .= '|var='.implode(',', $iv);
+                }
             }
             $thisQty = (float) ($item['qty'] ?? 0);
 
@@ -2487,10 +2560,14 @@ PROMPT;
             if (isset($seenIndex[$key])) {
                 // Слияние: суммируем qty в победителя и копим trace.
                 $winnerIdx = $seenIndex[$key];
-                $currentSum = isset($result[$winnerIdx]['__qty_summed'])
-                    ? (float) $result[$winnerIdx]['__qty_summed']
-                    : (float) ($result[$winnerIdx]['qty'] ?? 0);
-                $newSum = $currentSum + $thisQty;
+                // Повтор строки в ОДНОМ источнике (дважды в xlsx) — сумма. Тот же товар из РАЗНЫХ источников (фото и текст,
+                // тело письма и вложение) — одна потребность: максимум (MZ2026-00992: 20 позиций с удвоенным количеством,
+                // MZ2026-03408 5 → 10). Объединённый разбор видит одну деталь на нескольких фото — тоже максимум.
+                $src = (string) ($item['__source'] ?? '');
+                $bySrc = $result[$winnerIdx]['__qty_by_source'] ?? [(string) ($result[$winnerIdx]['__source'] ?? '') => (float) ($result[$winnerIdx]['qty'] ?? 0)];
+                $bySrc[$src] = $src === 'unified' ? max($bySrc[$src] ?? 0.0, $thisQty) : ($bySrc[$src] ?? 0.0) + $thisQty;
+                $newSum = max($bySrc);
+                $result[$winnerIdx]['__qty_by_source'] = $bySrc;
                 $result[$winnerIdx]['__qty_summed'] = $newSum;
 
                 $droppedEntry['qty_summed_into'] = $newSum;

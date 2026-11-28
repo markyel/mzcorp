@@ -147,15 +147,25 @@ class RequestItemPersister
                 $penalty = max(0.0, min(1.0, ($sim - 0.4) * 1.7));
                 $finalConfidence = $vision * (1.0 - $penalty);
 
-                if ($finalConfidence < $suggestThreshold) {
+                // Низкая уверенность — не выбрасываем молча, а предлагаем менеджеру: 17 ответов с 09.11 теряли так позиции,
+                // 6 из них ушли в КП/счёт без позиции (MZ2026-01177 M04231, MZ2026-01218 M18392).
+                if ($sim >= 0.999) {
+                    // Тот же артикул уже есть в заявке — повтор (клиент процитировал позицию), не новая.
                     $newCountSkipped++;
-                    Log::info('RequestItemPersister: reply item skipped (low confidence)', [
+                    Log::info('RequestItemPersister: reply item skipped (same article already in request)', [
+                        'email_message_id' => $message->id,
+                        'article' => $item['article'] ?? null,
+                    ]);
+
+                    continue;
+                }
+                if ($finalConfidence < $suggestThreshold) {
+                    Log::info('RequestItemPersister: reply item low confidence → suggestion', [
                         'email_message_id' => $message->id,
                         'article' => $item['article'] ?? null,
                         'confidence' => $finalConfidence,
                         'similarity_to_existing' => $sim,
                     ]);
-                    continue;
                 }
                 if ($finalConfidence < $autoThreshold) {
                     $suggestionStatus = 'pending';
@@ -732,6 +742,19 @@ class RequestItemPersister
     {
         $a = mb_strtolower(trim($newArticle));
         if ($a === '') {
+            return 0.0;
+        }
+        // Наши M-артикулы и коды Liftway (LW-…) либо совпадают, либо нет: «M04231» и «M04213» по расстоянию
+        // редактирования «похожи», но это разные товары.
+        $codes = fn (string $s) => preg_match_all('/(?<![\p{L}\p{N}])(?:m\d{4,6}|lw-\d+)(?![\p{L}\p{N}])/u', $s, $m) ? array_values(array_unique($m[0])) : [];
+        $mine = $codes($a);
+        if ($mine !== []) {
+            foreach ($existingItems as $ex) {
+                if ($ex->is_active && array_intersect($mine, $codes(mb_strtolower((string) $ex->parsed_article))) !== []) {
+                    return 1.0;
+                }
+            }
+
             return 0.0;
         }
 
