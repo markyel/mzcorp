@@ -78,6 +78,18 @@ class ItemExtractionFixesTest extends TestCase
         $this->assertStringContainsString('M00055', $out[0]['note']);
     }
 
+    public function test_a_reply_item_is_a_clarification_only_of_the_same_product(): void
+    {
+        $t = (object) ['parsed_article' => 'GAA50AHF1', 'parsed_name' => 'Ролик', 'parsed_qty' => '2.000'];
+        $this->assertFalse(RequestItemParsingService::canBeClarificationOf(['name' => 'Ролик', 'article' => 'GAA50AHF1', 'qty' => 4], $t), 'другое количество');
+        $this->assertTrue(RequestItemParsingService::canBeClarificationOf(['name' => 'Ролик 50 мм', 'article' => 'GAA50AHF1', 'qty' => 1], $t));
+        $this->assertFalse(RequestItemParsingService::canBeClarificationOf(['name' => 'Ролик', 'article' => 'DAA263B1', 'qty' => 1], $t), 'другой код');
+        $bare = (object) ['parsed_article' => null, 'parsed_name' => 'Комплект подшипников', 'parsed_qty' => '1.000'];
+        $this->assertTrue(RequestItemParsingService::canBeClarificationOf(['name' => 'Подшипник', 'article' => '22210CCW33', 'qty' => 1], $bare), 'артикул к позиции без артикула');
+        $m = (object) ['parsed_article' => 'M10058', 'parsed_name' => 'Шкив', 'parsed_qty' => '1.000'];
+        $this->assertFalse(RequestItemParsingService::canBeClarificationOf(['name' => 'Шкив', 'article' => 'M10059', 'qty' => 1], $m));
+    }
+
     public function test_reply_codes_are_compared_exactly(): void
     {
         $m = new ReflectionMethod(RequestItemPersister::class, 'bestArticleSimilarity');

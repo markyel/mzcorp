@@ -2948,6 +2948,33 @@ PROMPT;
     }
 
     /**
+     * Может ли позиция из ответа быть уточнением имеющейся, а не новым товаром. Нет, если: у неё наш артикул M…,
+     * а у позиции другой M…; у позиции уже есть артикул, а новый код с ним не пересекается («DAA263B1 … M10058 – 8 шт»
+     * влился в поз. 7, MZ2026-02290); явно другое количество («добавьте 4 шт GAA50AHF1», MZ2026-02051).
+     *
+     * @param  array<string, mixed>  $new
+     */
+    public static function canBeClarificationOf(array $new, object $target): bool
+    {
+        $norm = fn ($s) => array_values(array_filter(array_map(fn ($c) => preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtoupper(trim($c))),
+            preg_split('/[,;]/u', (string) $s) ?: []), fn ($c) => mb_strlen($c) >= 4));
+        $newSkus = self::ownSkusIn((string) ($new['article'] ?? '').' '.($new['name'] ?? ''));
+        $targetSkus = self::ownSkusIn((string) ($target->parsed_article ?? '').' '.($target->parsed_name ?? ''));
+        if ($newSkus !== [] && $targetSkus !== [] && array_intersect($newSkus, $targetSkus) === []) {
+            return false;
+        }
+        $na = $norm($new['article'] ?? '');
+        $ta = $norm($target->parsed_article ?? '');
+        if ($na !== [] && $ta !== [] && array_intersect($na, $ta) === []) {
+            return false;
+        }
+        $nq = (float) ($new['qty'] ?? 1);
+        $tq = (float) ($target->parsed_qty ?? 1);
+
+        return ! ($nq > 1 && abs($nq - $tq) > 0.001);
+    }
+
+    /**
      * Второй проход LLM на reply: разделяем «truly new» позиции и
      * «clarifications» (уточнение артикулов существующих позиций).
      *
@@ -3071,6 +3098,14 @@ PROMPT;
             $targetPos = $d['target_position'] ?? null;
             if (! is_int($targetPos) || ! in_array($targetPos, $validPositions, true)) {
                 continue; // безопасно — пусть item уйдёт как new
+            }
+            $target = $existingItems->first(fn ($e) => (int) $e->position === $targetPos);
+            if ($target !== null && ! self::canBeClarificationOf($newItems[$idx], $target)) {
+                Log::info('decideClarifications: LLM clarification overruled — different product', [
+                    'new' => mb_substr((string) ($newItems[$idx]['name'] ?? ''), 0, 80), 'target_position' => $targetPos,
+                ]);
+
+                continue;
             }
 
             // Безопасное приведение confidence: только явный 'high' открывает

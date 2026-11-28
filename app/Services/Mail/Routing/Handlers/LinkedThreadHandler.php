@@ -247,6 +247,12 @@ final class LinkedThreadHandler implements InboundRoutingHandler
         // отклоняли плашку в 34 случаях из 37 — это та же сделка.
         $intent = $intentResult['payload']['intent'] ?? null;
         $intentConf = (float) ($intentResult['confidence'] ?? 0);
+        // Классификатор уверенно видит «клиент добавляет позиции», а фильтр сигналов не нашёл — разбираем:
+        // 21 такой ответ с 09.11 прошёл без разбора, позиции терялись.
+        if (! $shouldParse && ! $internalOnly && $intent === 'additional_items' && $intentConf >= 0.7) {
+            $shouldParse = true;
+            Log::info('MailRouter: parse forced by intent additional_items', ['email_message_id' => $message->id, 'confidence' => $intentConf]);
+        }
         if ($shouldParse
             && in_array($linkedRequest->status, self::POSSIBLE_NEW_REQUEST_STATUSES, true)
             && ! self::isQuoteEditText($this->cleaner->clientOwnText($message))
@@ -276,7 +282,7 @@ final class LinkedThreadHandler implements InboundRoutingHandler
         // RequestItemPersister идемпотентен: дубликаты по article+name
         // пропускает, новые добавляет к существующей Request.
         if ($shouldParse && ! $internalOnly) {
-            ParseRequestItemsJob::dispatch($message->id, true);
+            ParseRequestItemsJob::dispatch($message->id, true, false, is_string($intent) ? $intent : null);
         }
 
         // Доставка reply'я в личный INBOX менеджера + перенос в подпапку

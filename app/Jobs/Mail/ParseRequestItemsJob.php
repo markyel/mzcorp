@@ -63,6 +63,9 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
         public readonly int $emailMessageId,
         public readonly bool $force = false,
         public readonly bool $reset = false,
+        // Намерение ответа клиента от InboundIntentClassifier (LinkedThreadHandler): «additional_items» — клиент
+        // ДОБАВЛЯЕТ позиции, их нельзя вливать в имеющиеся как уточнения («Еще добавьте 4 шт GAA50AHF1», MZ2026-02051).
+        public readonly ?string $replyIntent = null,
     ) {
     }
 
@@ -354,7 +357,11 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
                 ]);
             }
 
-            if ($hadItemsBefore && ! $this->reset && $message->related_request_id && ! $hasRecentSentBatch) {
+            if ($this->replyIntent === 'additional_items') {
+                Log::info('ParseRequestItemsJob: skip decideClarifications — client adds items', ['email_message_id' => $message->id]);
+            }
+
+            if ($hadItemsBefore && ! $this->reset && $message->related_request_id && ! $hasRecentSentBatch && $this->replyIntent !== 'additional_items') {
                 $existing = \App\Models\RequestItem::query()
                     ->where('request_id', $message->related_request_id)
                     ->orderBy('position')

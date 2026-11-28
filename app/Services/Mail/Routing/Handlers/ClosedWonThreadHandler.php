@@ -40,6 +40,15 @@ final class ClosedWonThreadHandler implements InboundRoutingHandler
     ) {
     }
 
+    /** Просьба выставить счёт / сделать КП и явное количество в собственном тексте клиента. */
+    public static function isExplicitOrder(string $own): bool
+    {
+        $t = mb_strtolower($own);
+
+        return preg_match('/(?:выстав\p{L}*|сдела\p{L}*|подготов\p{L}*|пришл\p{L}*|нужн\p{L}*|направ\p{L}*)\s+(?:\p{L}+\s+){0,2}(?:сч[её]т|кп|коммерческ\p{L}*\s+предложени\p{L}*)/u', $t) === 1
+            && preg_match('/\d+(?:[.,]\d+)?\s*(?:шт|штук|м\b|метр|компл|пар)/u', $t) === 1;
+    }
+
     public function handle(RoutingContext $ctx): ?RoutingDecision
     {
         $message = $ctx->message;
@@ -89,8 +98,11 @@ final class ClosedWonThreadHandler implements InboundRoutingHandler
             $opensNewTopic = ! $wantsNew
                 && $message->category === EmailCategory::ClientRequest->value
                 && $this->postSale->opensNewTopic((string) $message->subject, (string) $linkedRequest->subject, $own);
+            // Явный заказ своими словами — просьба о счёте/КП с количеством («прошу выставить счёт на данное реле
+            // 2 шт», «сделайте КП на 70 метров») — новый заказ и без категории «запрос клиента» (MZ2026-02115, 02113).
+            $explicitOrder = $wantsNew && self::isExplicitOrder($own);
             if ($cited === null && (($wantsNew
-                && ($message->category === EmailCategory::ClientRequest->value || $citedRaw !== null)) || $opensNewTopic)) {
+                && ($message->category === EmailCategory::ClientRequest->value || $citedRaw !== null || $explicitOrder)) || $opensNewTopic)) {
                 // Для новой темы маркер потребности («необходим шкив») и есть
                 // сигнал позиции: артикула и «шт» в таком письме обычно нет.
                 if ($opensNewTopic || $this->parseGate->shouldParse($message)) {
