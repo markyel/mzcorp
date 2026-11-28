@@ -195,10 +195,18 @@
                         </label>
                         <span wire:loading wire:target="uploads" class="text-[12px] text-amber-700">загружаем…</span>
                         @if($uploads && filled($req->client_email))
-                            <label class="text-[12px] text-fg-2" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;"
-                                   title="Бот обещает клиенту КП и счета на почту — файлы уйдут ещё и письмом с вашего ящика">
-                                <input type="checkbox" wire:model="alsoEmail"> копию на {{ $req->client_email }}
-                            </label>
+                            @php($docs = $this->attachedDocs)
+                            @if($docs['own'] > 0)
+                                <span class="text-[12px] text-fg-2" title="Без письма заявка не увидит КП/счёт — он уходит на почту клиента всегда">
+                                    КП/счёт уйдёт и письмом на {{ $req->client_email }}
+                                </span>
+                            @endif
+                            @if($docs['other'] > 0)
+                                <label class="text-[12px] text-fg-2" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;"
+                                       title="Бот обещает клиенту КП и счета на почту — файлы уйдут ещё и письмом с вашего ящика">
+                                    <input type="checkbox" wire:model="alsoEmail"> {{ $docs['own'] > 0 ? 'остальные файлы — копией' : 'копию на '.$req->client_email }}
+                                </label>
+                            @endif
                         @endif
                         <span style="flex: 1;"></span>
                         @if($flash)<span class="text-[12px] text-emerald-700">{{ $flash }}</span>@endif

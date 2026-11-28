@@ -82,6 +82,24 @@ class BotDocumentMailer
         return ['ok' => true, 'message' => 'Копия на '.$email.' отправлена.'];
     }
 
+    /** Наш КП или счёт из 1С: «Предложение МЗ-373752 от 2026-11-16_08-41-53.pdf», «Счет МЗ-12345 от ….xls». */
+    public static function isOwnDocument(string $name): bool
+    {
+        return preg_match('/^\s*(?:Предложение|Сч[её]т)\s+МЗ-\d+/iu', $name) === 1;
+    }
+
+    /**
+     * Что уходит письмом: всё — по галочке «копию на почту», а наши КП и счета — всегда. Только по письму
+     * документ попадает в учёт заявки (распознавание исходящих КП/счетов); файл в одном чате заявка не видит.
+     *
+     * @param  list<array{bytes: string, name: string, mime: ?string}>  $files
+     * @return list<array{bytes: string, name: string, mime: ?string}>
+     */
+    public static function filesToMail(array $files, bool $alsoEmail): array
+    {
+        return $alsoEmail ? $files : array_values(array_filter($files, fn ($f) => self::isOwnDocument((string) $f['name'])));
+    }
+
     /** «[MZ2026-01628] Предложение МЗ-373752 от 2026-11-16_08-41-53» — код заявки и имена файлов без расширения. */
     public static function subject(Request $request, array $files): string
     {

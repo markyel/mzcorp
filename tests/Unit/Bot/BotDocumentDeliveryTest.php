@@ -61,4 +61,20 @@ class BotDocumentDeliveryTest extends TestCase
         $this->assertStringContainsString('Доставка Деловыми линиями.', $body);
         $this->assertStringContainsString('Во вложении — Счет МЗ-12078 от 2026-11-17_09-19-24.pdf по заявке MZ2026-01628', $body);
     }
+
+    public function test_our_quotes_and_invoices_go_by_email_even_without_the_checkbox(): void
+    {
+        $this->assertTrue(BotDocumentMailer::isOwnDocument('Предложение МЗ-373752 от 2026-11-16_08-41-53.pdf'));
+        $this->assertTrue(BotDocumentMailer::isOwnDocument('Счет МЗ-12078 от 2026-11-17_09-19-24.xls'));
+        $this->assertTrue(BotDocumentMailer::isOwnDocument('Счёт МЗ-12078.pdf'));
+        $this->assertFalse(BotDocumentMailer::isOwnDocument('фото ролика.jpg'));
+        $this->assertFalse(BotDocumentMailer::isOwnDocument('Счет на оплату 15.pdf'));
+
+        $kp = ['bytes' => 'x', 'name' => 'Предложение МЗ-373752 от 2026-11-16_08-41-53.pdf', 'mime' => 'application/pdf'];
+        $photo = ['bytes' => 'y', 'name' => 'схема.jpg', 'mime' => 'image/jpeg'];
+
+        $this->assertSame([$kp], BotDocumentMailer::filesToMail([$photo, $kp], false));
+        $this->assertSame([$photo, $kp], BotDocumentMailer::filesToMail([$photo, $kp], true));
+        $this->assertSame([], BotDocumentMailer::filesToMail([$photo], false));
+    }
 }

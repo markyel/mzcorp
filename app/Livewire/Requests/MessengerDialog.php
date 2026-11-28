@@ -199,21 +199,39 @@ class MessengerDialog extends Component
         if ($res['ok']) {
             // Ответил — значит прочитал (даже если отвечает коллега за менеджера).
             MessengerMessage::markReadForRequest($this->requestId);
-            $copy = $files !== [] && $this->alsoEmail && trim((string) $this->request->client_email) !== ''
-                ? app(BotDocumentMailer::class)->send($this->request, auth()->user(), $this->text, $files)
+            // Наши КП и счета — письмом всегда, иначе заявка их не увидит; остальное — по галочке.
+            $mail = BotDocumentMailer::filesToMail($files, $this->alsoEmail);
+            $hasEmail = trim((string) $this->request->client_email) !== '';
+            $copy = $mail !== [] && $hasEmail
+                ? app(BotDocumentMailer::class)->send($this->request, auth()->user(), $this->text, $mail)
                 : null;
+            $ownUnmailed = ! $hasEmail && array_filter($files, fn ($f) => BotDocumentMailer::isOwnDocument($f['name'])) !== [];
             $this->text = '';
             $this->uploads = [];
             $this->alsoEmail = true;
             $this->flash = $res['message'].($copy !== null && $copy['ok'] ? ' '.$copy['message'] : '');
             if ($copy !== null && ! $copy['ok']) {
                 $this->error = $copy['message'];
+            } elseif ($ownUnmailed) {
+                $this->error = 'У клиента нет e-mail: КП/счёт ушёл только в чат, в заявке он не учтён.';
             }
         } else {
             $this->error = $res['message'];
         }
         unset($this->messages, $this->presence);
         $this->dispatch('messenger-sent');
+    }
+
+    /** Среди прикреплённых есть наш КП/счёт — он уйдёт и письмом, галочка касается остальных файлов. */
+    #[Computed]
+    public function attachedDocs(): array
+    {
+        $own = 0;
+        foreach ($this->uploads as $u) {
+            $own += BotDocumentMailer::isOwnDocument((string) $u->getClientOriginalName()) ? 1 : 0;
+        }
+
+        return ['own' => $own, 'other' => count($this->uploads) - $own];
     }
 
     public function render()
