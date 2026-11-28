@@ -67,6 +67,17 @@ class ItemExtractionFixesTest extends TestCase
         $this->assertCount(4, $out);
     }
 
+    public function test_alternatives_stay_one_item(): void
+    {
+        $out = RequestItemParsingService::splitMultiArticleItems([
+            ['name' => 'Ролик или поддерживающий ролик', 'article' => 'M06097, M00055', 'qty' => 6],
+            ['name' => 'Цепь привода поручня + замок', 'article' => 'M00839, M00840', 'qty' => 1],
+        ]);
+        $this->assertCount(3, $out);
+        $this->assertSame('M06097', $out[0]['article']);
+        $this->assertStringContainsString('M00055', $out[0]['note']);
+    }
+
     public function test_reply_codes_are_compared_exactly(): void
     {
         $m = new ReflectionMethod(RequestItemPersister::class, 'bestArticleSimilarity');

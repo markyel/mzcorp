@@ -132,34 +132,62 @@ class RequestItemParsingService
             return $this->parseItemsWithGPT($text);
         }
 
-        $header = array_shift($lines);
+        // Разделы «Приложение №N»: реестр лифтов / адресный перечень — оборудование заказчика, не заказ
+        // (MZ2026-00989: «Плата DCD-23» 9 шт по числу лифтов). Повтор перечня в нескольких приложениях
+        // (MZ2026-02949) ловит dropRepeatedDocumentLists по номеру раздела.
+        $docHead = array_shift($lines);
+        $sections = self::documentSections($lines);
         $chunks = [];
-        $current = [];
-        $length = 0;
-        foreach ($lines as $line) {
-            if ($current !== [] && (count($current) >= self::FILE_CHUNK_LINES || $length + mb_strlen($line) > self::FILE_CHUNK_CHARS)) {
-                $chunks[] = $current;
-                $current = [];
-                $length = 0;
+        $skipped = [];
+        foreach ($sections as $si => $sec) {
+            if (count($sections) > 1 && self::isRegistrySection($sec['title'])) {
+                $skipped[] = mb_substr($sec['title'], 0, 80);
+
+                continue;
             }
-            $current[] = $line;
-            $length += mb_strlen($line) + 1;
-        }
-        if ($current !== []) {
-            $chunks[] = $current;
+            // Шапка части — последняя шапка таблицы ДО первой строки части (если часть сама с неё начинается — не нужна).
+            $tableHead = null;
+            $chunkHead = null;
+            $current = [];
+            $length = 0;
+            foreach ($sec['lines'] as $line) {
+                if ($current !== [] && (count($current) >= self::FILE_CHUNK_LINES || $length + mb_strlen($line) > self::FILE_CHUNK_CHARS)) {
+                    $chunks[] = ['section' => $si, 'title' => $sec['title'], 'head' => $chunkHead, 'lines' => $current];
+                    $current = [];
+                    $length = 0;
+                }
+                if ($current === []) {
+                    $chunkHead = self::looksLikeTableHeader($line) ? null : $tableHead;
+                }
+                if (self::looksLikeTableHeader($line)) {
+                    $tableHead = $line;
+                }
+                $current[] = $line;
+                $length += mb_strlen($line) + 1;
+            }
+            if ($current !== []) {
+                $chunks[] = ['section' => $si, 'title' => $sec['title'], 'head' => $chunkHead, 'lines' => $current];
+            }
         }
 
         $items = [];
         $total = count($chunks);
-        foreach ($chunks as $i => $chunk) {
-            $part = "(Фрагмент ".($i + 1)." из {$total} длинного документа; первая строка — начало документа/шапка таблицы, "
-                ."извлеки позиции только из строк этого фрагмента)\n".$header."\n".implode("\n", $chunk);
-            $items = array_merge($items, $this->parseItemsWithGPT($part));
+        foreach ($chunks as $i => $c) {
+            $part = "(Фрагмент ".($i + 1)." из {$total} длинного документа"
+                .($c['title'] !== '' ? "; раздел: «".mb_substr($c['title'], 0, 120)."»" : '')
+                ."; извлеки позиции только из строк этого фрагмента)\n".$docHead."\n"
+                .($c['head'] ? "Шапка таблицы: ".$c['head']."\n" : '').implode("\n", $c['lines']);
+            foreach ($this->parseItemsWithGPT($part) as $it) {
+                $it['__section'] = $c['section'];
+                $items[] = $it;
+            }
         }
 
         Log::info('parseItemsFromFile: parsed in chunks', [
             'file' => $fileName,
             'lines' => count($lines) + 1,
+            'sections' => count($sections),
+            'skipped_sections' => $skipped,
             'chunks' => $total,
             'items' => count($items),
         ]);
@@ -167,6 +195,46 @@ class RequestItemParsingService
         return $items;
     }
 
+    /**
+     * Разделы документа по заголовкам «Приложение №N» (первый раздел — всё до первого приложения).
+     *
+     * @param  list<string>  $lines
+     * @return list<array{title: string, lines: list<string>}>
+     */
+    public static function documentSections(array $lines): array
+    {
+        $sections = [['title' => '', 'lines' => []]];
+        foreach ($lines as $line) {
+            if (preg_match('/^\s*Приложени[ея]\s*№?\s*\d+/iu', $line)) {
+                $sections[] = ['title' => trim($line), 'lines' => []];
+            }
+            $last = array_key_last($sections);
+            $sections[$last]['lines'][] = $line;
+            // Название раздела — заголовок и следующая строка («Приложение №1» / «Реестр лифтов»).
+            if (count($sections[$last]['lines']) === 2 && $sections[$last]['title'] !== '') {
+                $sections[$last]['title'] .= ' '.trim($line);
+            }
+        }
+
+        return array_values(array_filter($sections, fn ($s) => $s['lines'] !== []));
+    }
+
+    /** Раздел-реестр оборудования заказчика (не заказ): «Реестр лифтов», «Адресный перечень», «Список объектов». */
+    public static function isRegistrySection(string $title): bool
+    {
+        // «Перечень объектов закупки» — это и есть заказ (MZ2026-02949), не реестр.
+        if (preg_match('/закупк|поставк|товар|запасн|зап\.\s*част|спецификац/iu', $title)) {
+            return false;
+        }
+
+        return (bool) preg_match('/реестр|адресн\p{L}*\s+(?:перечень|список)|(?:перечень|список)\s+(?:лифтов|объектов|адресов|оборудования\s+заказчика)/iu', $title);
+    }
+
+    /** Строка-шапка таблицы: «Наименование … Кол-во / Ед. изм.». */
+    public static function looksLikeTableHeader(string $line): bool
+    {
+        return (bool) preg_match('/наименовани/iu', $line) && (bool) preg_match('/кол(?:-?во|ичеств)|ед\.?\s*изм/iu', $line);
+    }
     /**
      * Извлечь текст из загруженного файла.
      */
@@ -607,6 +675,15 @@ class RequestItemParsingService
         foreach ($items as $item) {
             $codes = self::ownSkusIn((string) ($item['article'] ?? ''));
             if (count($codes) < 2) {
+                $out[] = $item;
+
+                continue;
+            }
+            // «Ролик M06097 или поддерживающий ролик M00055 — 6 шт» — варианты одной потребности, не две позиции
+            // по 6 шт (MZ2026-03291, MZ2026-03324): первый код — артикул, остальные — в примечание.
+            if (preg_match('/(?<!\p{L})(?:или|либо|or)(?!\p{L})/iu', ($item['name'] ?? '').' '.($item['article'] ?? '').' '.($item['note'] ?? ''))) {
+                $item['article'] = $codes[0];
+                $item['note'] = trim((string) ($item['note'] ?? '').' Альтернатива: '.implode(', ', array_slice($codes, 1)).'.');
                 $out[] = $item;
 
                 continue;
@@ -1791,11 +1868,57 @@ PROMPT;
      */
     private function dropRepeatedDocumentLists(array $items): array
     {
-        $groups = [];
-        foreach ($items as $it) {
+        // Группа — вложение, раздел вложения («Приложение №N», MZ2026-02949: те же 39 кнопок в трёх приложениях)
+        // или текст письма (MZ2026-00992: список в теле и тот же список в DOCX).
+        $groupOf = function (array $it): ?string {
             $src = (string) ($it['__source'] ?? '');
-            if (preg_match('/^(pdf|docx?|xlsx?)_attachment_\d+$/', $src) === 1) {
-                $groups[$src][] = $it;
+            if (preg_match('/^(pdf|docx?|xlsx?)_attachment_\d+$/', $src) !== 1 && $src !== 'email_body') {
+                return null;
+            }
+
+            return isset($it['__section']) ? $src.'#'.$it['__section'] : $src;
+        };
+        $groups = [];
+        foreach ($items as $i => $it) {
+            if (($g = $groupOf($it)) !== null) {
+                $groups[$g][] = $i;
+            }
+        }
+        // Повтор перечня ВНУТРИ одного документа без заголовков разделов (MZ2026-02949: 39 кнопок трижды подряд):
+        // ≥5 строк подряд, каждая из которых уже была выше, — повторённый блок, отбрасываем без суммирования.
+        // Одиночная повторная строка (та же деталь для другого лифта) остаётся и суммируется как раньше.
+        $blockDrop = [];
+        foreach ($groups as $idx) {
+            $run = [];
+            $flush = function () use (&$run, &$blockDrop) {
+                if (count($run) >= 5) {
+                    foreach ($run as $r) {
+                        $blockDrop[$r] = true;
+                    }
+                }
+                $run = [];
+            };
+            foreach ($idx as $n => $i) {
+                $seen = false;
+                for ($k = 0; $k < $n && ! $seen; $k++) {
+                    $seen = self::sameListedItem($items[$i], $items[$idx[$k]]);
+                }
+                if ($seen) {
+                    $run[] = $i;
+                } else {
+                    $flush();
+                }
+            }
+            $flush();
+        }
+        if ($blockDrop !== []) {
+            Log::info('parseItems: list repeated inside one document — repeated block dropped', ['rows' => count($blockDrop)]);
+            $items = array_values(array_filter($items, fn ($it, $i) => ! isset($blockDrop[$i]), ARRAY_FILTER_USE_BOTH));
+            $groups = [];
+            foreach ($items as $i => $it) {
+                if (($g = $groupOf($it)) !== null) {
+                    $groups[$g][] = $i;
+                }
             }
         }
         if (count($groups) < 2) {
@@ -1803,33 +1926,120 @@ PROMPT;
         }
         uasort($groups, fn ($a, $b) => count($b) <=> count($a));
 
-        $keyOf = function (array $it): string {
-            $k = $this->normalizeArticle($it['article'] ?? null);
-
-            return $k !== '' ? 'a:'.$k : 'n:'.mb_strtolower((string) preg_replace('/\W+/u', '', (string) ($it['name'] ?? '')));
-        };
+        // Повтор строки — по смыслу, а не по точной записи: в разных приложениях одна кнопка записана то с
+        // артикулом, то без, «62×40×11» и «62х40х11», «1x4R52366A+2x4R52367A» и «4R52366A, 4R52367A».
         $kept = [];
         $drop = [];
-        foreach ($groups as $src => $list) {
-            $keys = array_unique(array_map($keyOf, $list));
-            foreach ($kept as $keptKeys) {
-                $overlap = count(array_intersect($keys, $keptKeys));
-                if ($keys !== [] && $overlap / count($keys) >= 0.6) {
-                    $drop[$src] = ['items' => count($list), 'overlap' => $overlap];
+        $log = [];
+        foreach ($groups as $g => $idx) {
+            $rep = [];
+            foreach ($idx as $i) {
+                foreach ($kept as $k) {
+                    if (self::sameListedItem($items[$i], $items[$k])) {
+                        $rep[] = $i;
 
-                    continue 2;
+                        break;
+                    }
                 }
             }
-            $kept[$src] = $keys;
+            // Перечень на ≥60% повторяет уже взятый — его повторы отбрасываем (без суммирования),
+            // уникальные строки оставляем. Разные перечни не трогаем.
+            if ($kept !== [] && count($rep) / max(1, count($idx)) >= 0.6) {
+                foreach ($rep as $i) {
+                    $drop[$i] = true;
+                }
+                $log[$g] = ['items' => count($idx), 'repeated' => count($rep)];
+            }
+            foreach ($idx as $i) {
+                if (! isset($drop[$i])) {
+                    $kept[] = $i;
+                }
+            }
         }
         if ($drop === []) {
             return $items;
         }
-        Log::info('parseItems: same list in several attachments — kept the fullest', ['kept' => array_keys($kept), 'dropped' => $drop]);
+        Log::info('parseItems: same list repeated (attachments / sections / email body) — repeats dropped', ['groups' => $log]);
 
-        return array_values(array_filter($items, fn ($it) => ! isset($drop[(string) ($it['__source'] ?? '')])));
+        return array_values(array_filter($items, fn ($it, $i) => ! isset($drop[$i]), ARRAY_FILTER_USE_BOTH));
     }
+    /**
+     * Одна и та же строка перечня, записанная по-разному: общий код (буквы+цифры) или ≥60% общих значащих слов при
+     * тех же числах (у короткой записи — подмножество чисел длинной) и тех же словах варианта (верх/низ, НО/НЗ…).
+     */
+    public static function sameListedItem(array $a, array $b): bool
+    {
+        $norm = fn ($s) => (string) preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtoupper(str_replace('×', 'X', (string) $s)));
+        // Артикулы строки: «1x4R52366A+2x4R52367A» → 4R52366A, 4R52367A.
+        $arts = fn (array $it) => array_values(array_filter(array_map(
+            fn ($p) => (string) preg_replace('/^\d{1,2}X(?=[\p{L}\p{N}]{4})/u', '', $norm($p)),
+            preg_split('/[,;+]|\s+(?:или|либо)\s+/u', (string) ($it['article'] ?? '')) ?: []
+        ), fn ($c) => mb_strlen($c) >= 4));
+        // Маркировка в кавычках: «1», «P», «Двери открыть» — разная маркировка — разные товары.
+        $marks = fn (array $it) => preg_match_all('/[«"„]([^»"“]{1,40})[»"“]/u', (string) ($it['name'] ?? ''), $m) ? array_map('mb_strtolower', $m[1]) : [];
+        $qa = $marks($a);
+        $qb = $marks($b);
+        if ($qa !== [] && $qb !== [] && $qa !== $qb) {
+            return false;
+        }
+        if (self::variantConflict((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''))) {
+            return false;
+        }
+        $aa = $arts($a);
+        $ab = $arts($b);
+        if ($aa !== [] && $ab !== []) {
+            return array_intersect($aa, $ab) !== []; // артикулы есть у обеих — решают они (серия BBP-R430 у всех кнопок не довод)
+        }
+        if ($aa !== [] || $ab !== []) {
+            $other = $norm(($aa !== [] ? $b : $a)['name'] ?? '');
+            foreach ($aa !== [] ? $aa : $ab as $c) {
+                if (str_contains($other, $c)) {
+                    return true;
+                }
+            }
+        }
+        $words = function (string $s): array {
+            preg_match_all('/\p{L}{3,}/u', mb_strtolower(str_replace('×', 'х', $s)), $m);
 
+            return array_values(array_unique(array_map(fn ($w) => mb_substr($w, 0, 5), array_diff($m[0], ['для', 'лифта', 'лифт', 'шт', 'мм']))));
+        };
+        $wa = $words((string) ($a['name'] ?? ''));
+        $wb = $words((string) ($b['name'] ?? ''));
+        if ($wa === [] || $wb === []) {
+            return false;
+        }
+
+        return count(array_intersect($wa, $wb)) / min(count($wa), count($wb)) >= 0.6
+            && self::sameNumbers((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
+    }
+    /**
+     * Разные значения ОДНОГО признака (левый ≠ правый, белый ≠ красный, круглый ≠ квадратный). Признак, названный
+     * только в одной записи, не различие: «кнопка круглая» и «кнопка» в разных приложениях ТЗ — одна кнопка.
+     */
+    public static function variantConflict(string $a, string $b): bool
+    {
+        $dims = [['лев', 'прав'], ['верх', 'низ'], ['откр', 'закр'], ['no', 'nc'], ['красн', 'син', 'зел', 'бел', 'черн', 'желт', 'сер', 'янтар'],
+            ['спар', 'одиноч'], ['кабин', 'противовес'], ['кругл', 'квадр'], ['наруж', 'внутр'], ['больш', 'мал', 'средн']];
+        $ma = self::variantMarks($a);
+        $mb = self::variantMarks($b);
+        foreach ($dims as $dim) {
+            $da = array_values(array_intersect($dim, $ma));
+            $db = array_values(array_intersect($dim, $mb));
+            if ($da !== [] && $db !== [] && $da !== $db) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    /** Числа короткой записи — среди чисел длинной («62х40х11» ⊆ «62×40×11 мм»; «1» ≠ «10», «-1» ≠ «1»). */
+    private static function sameNumbers(string $a, string $b): bool
+    {
+        $na = self::nameNumbers(str_replace('×', 'х', $a));
+        $nb = self::nameNumbers(str_replace('×', 'х', $b));
+
+        return array_diff($na, $nb) === [] || array_diff($nb, $na) === [];
+    }
     /**
      * Часть B: финальная консолидация позиций split-пути одним LLM-агентом.
      *
