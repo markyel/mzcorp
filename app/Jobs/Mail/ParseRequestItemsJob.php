@@ -389,6 +389,22 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
 
             $result = $persister->persist($message, $items, $clarifications);
 
+            // «Обновите КП» с нашим документом: своих позиций в письме нет (наш PDF не разбирается) — заявка
+            // оставалась пустой (MZ2026-02897, 01507). Засеваем из нашего КП/счёта по номеру; гарды внутри сидера.
+            if ($result['request'] === null && $items === [] && $clarifications === [] && $message->related_request_id) {
+                try {
+                    $req = \App\Models\Request::query()->find($message->related_request_id);
+                    if ($req !== null) {
+                        app(\App\Services\Request\OwnQuoteRequestItemSeeder::class)->seedForRequest($req, $message->id);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('ParseRequestItemsJob: seed from cited own document failed (non-fatal)', [
+                        'email_message_id' => $message->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
             // Extra-info из структурных вложений (xlsx/pdf/docx): серийник
             // лифта, модель, объект, договор, желаемая дата. Складывается
             // в requests.parsing_meta.attachment_extracted[] для блока

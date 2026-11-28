@@ -55,6 +55,12 @@ class CitedInvoiceChildService
             ->first();
     }
 
+    /** Свой текст клиента называет товар сверх цитируемого документа: наш артикул, количество или «счёт на <товар>». */
+    public static function ownTextNamesItems(string $own): bool
+    {
+        return preg_match('/(?<![\p{L}\p{N}])m\d{4,6}(?![\p{L}\p{N}])|\d+(?:[.,]\d+)?\s*(?:шт|штук|л(?!\p{L})|литр|кг|м(?!\p{L})|метр|компл)|(?:нужн\p{L}*|заявк\p{L}*\s+на)\s+(?:по\s+)?\d+|сч[её]т\p{L}*\s+на\s+(?!оплат|данн|эт|него|нее|неё|них|компани|организац|ооо|ипb|юр)\p{L}{4,}/iu', $own) === 1;
+    }
+
     /**
      * Создать дочернюю заявку на счёт по процитированному КП/счёту.
      */
@@ -176,6 +182,18 @@ class CitedInvoiceChildService
 
         // Менеджер родителя в отпуске — заявку ведёт коллега (как при обычном назначении).
         app(ManagerUnavailabilityService::class)->delegateIfUnavailable($child);
+
+        // Клиент дописал своими словами то, чего нет в КП («счёт на редукторное масло 12л», MZ2026-02597;
+        // «фрикционное колесо 2 шт», MZ2026-01270; «M02014 — 124 шт», MZ2026-00776) — разбираем письмо, новые
+        // позиции добавятся к скопированным (повторы строк КП отсеет сверка с имеющимися).
+        try {
+            $own = app(\App\Services\Mail\CitedOutboundQuoteRouter::class)->ownBodyText($message);
+            if (self::ownTextNamesItems($own)) {
+                \App\Jobs\Mail\ParseRequestItemsJob::dispatch($message->id, true);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('CitedInvoiceChildService: own-text parse dispatch failed (non-fatal)', ['child_request_id' => $child->id, 'error' => $e->getMessage()]);
+        }
 
         Log::info('CitedInvoiceChildService: invoice child created from won parent', [
             'parent_request_id' => $parent->id,

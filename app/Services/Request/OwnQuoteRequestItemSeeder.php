@@ -29,6 +29,33 @@ class OwnQuoteRequestItemSeeder
     public const SOURCE = 'own_quote_seed';
 
     /**
+     * Наш документ, который клиент прислал или назвал в письме («Обновите КП» с «Предложение МЗ-371022…pdf»,
+     * «актуален ли счёт» со «Счет МЗ-10706…», MZ2026-01507, 02897, 02641): ищем по номеру в любой заявке, КП или счёт.
+     */
+    private function citedDocument(?int $messageId): ?OutboundQuote
+    {
+        $m = $messageId ? \App\Models\EmailMessage::query()->find($messageId) : null;
+        if ($m === null) {
+            return null;
+        }
+        $text = implode("\n", array_merge(
+            $m->attachments()->pluck('filename')->all(),
+            [(string) $m->subject, mb_substr((string) $m->body_plain, 0, 20000)],
+        ));
+        if (! preg_match_all('/(?:МЗ|MZ)-(\d{4,6})|(?:КП|предложени\p{L}*|сч[её]т\p{L}*)\s*(?:№|N)?\s*(\d{5,6})(?!\d)/iu', $text, $mm, PREG_SET_ORDER)) {
+            return null;
+        }
+        $numbers = array_values(array_unique(array_filter(array_map(fn ($x) => $x[1] !== '' ? $x[1] : ($x[2] ?? ''), $mm))));
+
+        return $numbers === [] ? null : OutboundQuote::query()
+            ->whereIn('document_number', $numbers)
+            ->whereIn('document_type', [DetectorType::OutboundQuotationFull->value, DetectorType::OutboundInvoice->value])
+            ->whereIn('status', [OutboundQuote::STATUS_MATCHED, OutboundQuote::STATUS_PARSED])
+            ->latest('id')
+            ->first();
+    }
+
+    /**
      * @param  ?int  $sourceMessageId  письмо-источник КП: несматченный авто-шум
      *                                 ИЗ ЭТОГО ЖЕ письма (позиции из процитированного
      *                                 КП-треда) деактивируется; позиции из других
@@ -43,7 +70,8 @@ class OwnQuoteRequestItemSeeder
             ->where('document_type', DetectorType::OutboundQuotationFull->value)
             ->whereIn('status', [OutboundQuote::STATUS_MATCHED, OutboundQuote::STATUS_PARSED])
             ->latest('id')
-            ->first();
+            ->first()
+            ?? $this->citedDocument($sourceMessageId);
         if (! $quote) {
             return 0;
         }
