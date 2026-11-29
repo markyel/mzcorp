@@ -55,6 +55,13 @@ class RequestActivityService
             }
         }
 
+        // Картина заявки поддерживается по событиям — любое событие ставит пересборку (одну на пачку событий).
+        try {
+            \App\Jobs\Request\BuildRequestPictureJob::dispatchFor($id);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('RequestActivityService: picture dispatch failed', ['request_id' => $id, 'error' => $e->getMessage()]);
+        }
+
         // Auto-silence: «ход передан» → снимаем info-flag, если стоял.
         if ($type !== null && $type->silencesAttention()) {
             $fresh = $request instanceof Request ? $request->fresh() : Request::find($id);

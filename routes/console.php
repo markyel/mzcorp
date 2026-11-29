@@ -183,6 +183,13 @@ Schedule::command('identification:assess')
     ->onOneServer()
     ->runInBackground();
 
+// Картина заявки поддерживается по событиям; ночью — досборка пропустивших событие и картин старой версии.
+Schedule::command('requests:picture --stale')
+    ->dailyAt('03:20')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Баланс RouterAI: на нуле все задачи ИИ уходили в OpenAI (18.11 и 23.11.2026) — предупреждаем заранее.
 Schedule::command('llm:routerai-balance')
     ->hourly()

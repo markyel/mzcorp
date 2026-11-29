@@ -36,6 +36,11 @@ class AppServiceProvider extends ServiceProvider
         // Переход статуса заявки из бота — уведомление клиенту в мессенджер.
         \App\Models\RequestStateChange::observe(\App\Observers\RequestStateChangeObserver::class);
 
+        // Картина заявки: события, которые не поднимают last_activity_at (оплата из 1С, разбор КП, цены поставщиков).
+        foreach ([\App\Models\Invoice::class, \App\Models\OutboundQuote::class, \App\Models\QuotePartsOffer::class, \App\Models\SupplierOffer::class] as $model) {
+            $model::observe(\App\Observers\RequestPictureObserver::class);
+        }
+
         // Временный сбой Яндекса пишется WARNING (bootstrap/app.php), пока задача повторяется;
         // не прошла и после всех повторов — это уже ERROR.
         \Illuminate\Support\Facades\Event::listen(function (\Illuminate\Queue\Events\JobFailed $event) {

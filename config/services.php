@@ -1478,4 +1478,15 @@ return [
         ],
     ],
 
+    /*
+    | Картина заявки (App\Services\Request\Picture): текущее состояние заявки — позиции и работа по ним, кто кому что
+    | должен, хроника — отправная точка для совета ИИ менеджеру («Мой план»). Собирается фоном по событиям заявки
+    | (RequestActivityService::touch) не чаще раза в debounce_seconds; заявки, созданные раньше since, не собираются.
+    */
+    'request_picture' => [
+        'enabled' => (bool) env('REQUEST_PICTURE_ENABLED', true),
+        'since' => env('REQUEST_PICTURE_SINCE', '2026-11-09'),
+        'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 120),
+    ],
+
 ];
