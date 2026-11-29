@@ -33,7 +33,8 @@ class QuotesLinkNewCardsCommand extends Command
         $dry = (bool) $this->option('dry-run');
         $lines = OutboundQuoteItem::query()
             ->whereNull('matched_catalog_item_id')
-            ->whereHas('quote', fn ($q) => $q->whereNotNull('request_id')->where('created_at', '>=', now()->subDays(max(1, (int) $this->option('days')))))
+            ->whereHas('quote', fn ($q) => $q->whereNotNull('request_id')->where('created_at', '>=', now()->subDays(max(1, (int) $this->option('days'))))
+                ->whereHas('request', fn ($r) => $r->where('created_at', '>=', (string) config('services.quotes.link_new_cards_since', '2026-11-09'))))
             ->where(fn ($q) => $q->where('raw_article', '~*', '[MМ][0-9]{4,6}')->orWhere('raw_name', '~*', '[MМ][0-9]{4,6}'))
             ->get();
 

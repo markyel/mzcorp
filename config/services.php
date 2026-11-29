@@ -310,6 +310,9 @@ return [
         // Порог при котором LLM-fallback matcher'а считает позицию сматченной
         // (см. LLM_CONFIDENCE_SCORES в OutboundQuoteItemMatcher). Ниже — игнор.
         'match_score_threshold' => (float) env('QUOTE_MATCH_SCORE_THRESHOLD', 0.6),
+        // quotes:link-new-cards — карточки из КП только заявкам не раньше этой даты (решение заказчика 29.11.2026:
+        // переставлять карточки живых заявок — с 09.11).
+        'link_new_cards_since' => env('QUOTES_LINK_NEW_CARDS_SINCE', '2026-11-09'),
         // Максимальный размер вложения для парсинга (PDF/XLSX/DOCX).
         'max_attachment_bytes' => (int) env('QUOTE_MAX_ATTACHMENT_BYTES', 15 * 1024 * 1024),
         // Расширения, на которых триггерится ParseOutboundQuoteJob.
