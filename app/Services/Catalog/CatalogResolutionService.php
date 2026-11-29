@@ -169,7 +169,7 @@ class CatalogResolutionService
                 \App\Models\ArticleCodeInsight::KIND_MODEL,
                 \App\Models\ArticleCodeInsight::KIND_INTERNAL,
             ], true)) {
-                $learned = app(LearnedAliasService::class)->lookup($norm);
+                $learned = app(LearnedAliasService::class)->lookup($norm, (string) $item->parsed_name);
                 if ($learned !== null) {
                     $this->applyCatalogToItem($item, $learned, promoteStatus: false, matchMethod: 'D_learned_alias', extraPayload: [
                         'matched_token' => $tok,
@@ -243,7 +243,7 @@ class CatalogResolutionService
                 // этот код к конкретной M-позиции руками (LearnedAliasService).
                 // Точный матч бессилен (код в склейке/названии/опечатке 1С),
                 // а подтверждённое людьми соответствие — надёжный сигнал.
-                $learned = app(LearnedAliasService::class)->lookup($norm);
+                $learned = app(LearnedAliasService::class)->lookup($norm, (string) $item->parsed_name);
                 if ($learned !== null) {
                     $this->applyCatalogToItem(
                         $item,

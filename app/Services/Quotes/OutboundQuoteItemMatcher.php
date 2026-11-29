@@ -104,6 +104,9 @@ class OutboundQuoteItemMatcher
         // Step 3.3: аналог вместо запрошенного — одна строка ↔ одна свободная позиция, даже с карточкой оригинала.
         $this->matchSingleAnalog($items, $request);
 
+        // Step 3.4: несколько вариантов на одну позицию — все несвязанные строки похожи на единственную свободную.
+        $this->matchVariantsOfSingleItem($items, $request);
+
         // Step 3.5: строка КП резолвится в каталог (M-SKU), но ни одна позиция
         // заявки к ней не привязалась — клиент описал деталь своими словами и
         // без M-кода. Раньше такая строка оставалась «catalog hit без request
@@ -650,6 +653,53 @@ class OutboundQuoteItemMatcher
             ->reject(fn (RequestItem $ri) => in_array($ri->id, $taken, true))->values();
 
         return $free->count() === 1 ? [$open->first(), $free->first()] : null;
+    }
+
+    /**
+     * Step 3.4. Варианты на выбор под одну позицию: в КП 375058 три поручня разных производителей (M14262, M15556,
+     * M17412) на единственную позицию «Поручень XO-508» — у строк свои карточки, у позиции другая (ошибочная), и ни
+     * один шаг их не связывал: позиция считалась «без КП» (MZ2026-03129). Связываем все строки с позицией, если
+     * свободная позиция одна, строк две и больше и каждая похожа на неё (общие слова или артикул клиента).
+     *
+     * @param  Collection<int, OutboundQuoteItem>  $items
+     */
+    private function matchVariantsOfSingleItem(Collection $items, Request $request): void
+    {
+        $found = self::variantsOfSingleItem($items, $request->items, fn (OutboundQuoteItem $qi, RequestItem $ri) => $this->looksLikeSameItem($qi, $ri));
+        if ($found === null) {
+            return;
+        }
+        [$lines, $ri] = $found;
+        foreach ($lines as $qi) {
+            $qi->matched_request_item_id = $ri->id;
+            $qi->match_score = 0.75;
+            $qi->match_source = OutboundQuoteItem::MATCH_SOURCE_SINGLE_PAIR;
+            $qi->match_reason = sprintf('вариант из %d на единственную свободную позицию #%d', $lines->count(), $ri->id);
+            $qi->save();
+        }
+    }
+
+    /**
+     * @param  Collection<int, OutboundQuoteItem>  $items
+     * @param  Collection<int, RequestItem>  $requestItems
+     * @param  callable(OutboundQuoteItem, RequestItem): bool  $same
+     * @return array{0: Collection<int, OutboundQuoteItem>, 1: RequestItem}|null
+     */
+    public static function variantsOfSingleItem(Collection $items, Collection $requestItems, callable $same): ?array
+    {
+        // Доставка, упаковка, услуги — не варианты товара.
+        $open = $items->filter(fn (OutboundQuoteItem $it) => $it->matched_request_item_id === null
+            && ! preg_match('/^\s*(?:доставк|транспортн|упаковк|услуг|отправк)/iu', (string) $it->raw_name))->values();
+        if ($open->count() < 2) {
+            return null;
+        }
+        $taken = $items->pluck('matched_request_item_id')->filter()->all();
+        $free = $requestItems->where('is_active', true)->reject(fn (RequestItem $ri) => in_array($ri->id, $taken, true))->values();
+        if ($free->count() !== 1 || ! $open->every(fn (OutboundQuoteItem $qi) => $same($qi, $free->first()))) {
+            return null;
+        }
+
+        return [$open, $free->first()];
     }
 
     /**

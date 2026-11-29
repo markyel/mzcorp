@@ -103,18 +103,25 @@ class LearnedAliasService
      * MIN_CONFIRMATIONS и строгое лидерство (конфликтующие привязки одного
      * кода к разным позициям с равным счётом — не применяем, ждём перевеса).
      */
-    public function lookup(string $norm): ?CatalogItem
+    public function lookup(string $norm, ?string $itemName = null): ?CatalogItem
     {
-        $top = LearnedArticleAlias::query()
+        $all = LearnedArticleAlias::query()
             ->where('article_normalized', $norm)
             ->whereHas('catalogItem', fn ($q) => $q->where('is_active', true))
+            ->with('catalogItem:id,sku,part_type')
             ->orderByDesc('confirmations')
             ->orderByDesc('last_confirmed_at')
-            ->limit(2)
             ->get();
-        if ($top->isEmpty()) {
+        if ($all->isEmpty()) {
             return null;
         }
+        // Код привязан к товарам РАЗНЫХ типов — это модель или серия оборудования, не артикул: «XO-508» (эскалатор
+        // XIZI Otis) выучился на датчик и на башмак, и поручень этого эскалатора получил карточку датчика M11915
+        // (MZ2026-03129, 29.11.2026).
+        if ($all->map(fn ($a) => self::typeStem($a->catalogItem?->part_type))->filter()->unique()->count() > 1) {
+            return null;
+        }
+        $top = $all->take(2)->values();
         /** @var LearnedArticleAlias $best */
         $best = $top->first();
         if ($best->confirmations < self::MIN_CONFIRMATIONS) {
@@ -123,8 +130,36 @@ class LearnedAliasService
         if ($top->count() > 1 && (int) $top[1]->confirmations >= (int) $best->confirmations) {
             return null; // конфликт без явного лидера
         }
+        $catalog = CatalogItem::query()->find($best->catalog_item_id);
+        // Позиция и товар должны говорить об одной детали: хоть одно общее слово кроме кода и «лифт / эскалатор».
+        // «Поручень эскалатора XO-508» и «Датчик … эскалатора XO508» общего не имеют. Название без слов детали
+        // («Запасная часть 591876») — не помеха.
+        if ($itemName !== null && $catalog !== null) {
+            $mine = self::wordStems($itemName);
+            if ($mine !== [] && array_intersect($mine, self::wordStems($catalog->name.' '.$catalog->part_type)) === []) {
+                return null;
+            }
+        }
 
-        return $best->catalogItem;
+        return $catalog;
+    }
+
+    /** Основы значимых слов (5 букв), без кодов, чисел и общих слов. @return list<string> */
+    public static function wordStems(string $text): array
+    {
+        static $generic = ['лифт', 'лифта', 'лифто', 'эскал', 'травол', 'запас', 'часть', 'детал', 'издел', 'товар', 'позиц', 'комплек', 'компл', 'новый', 'новая', 'оригин'];
+        preg_match_all('/(?<![\p{L}\p{N}])\p{L}{4,}(?![\p{L}\p{N}])/u', str_replace('ё', 'е', mb_strtolower($text)), $m);
+
+        return array_values(array_unique(array_filter(array_map(fn ($w) => mb_substr($w, 0, 5), $m[0]),
+            fn ($s) => ! in_array($s, $generic, true) && ! in_array(mb_substr($s, 0, 4), ['лифт', 'эска'], true))));
+    }
+
+    /** Основа первого слова типа товара («Датчик индуктивный» → «датчи»); null — типа нет или слово короткое. */
+    public static function typeStem(?string $partType): ?string
+    {
+        $first = preg_split('/[^\p{L}]+/u', str_replace('ё', 'е', mb_strtolower(trim((string) $partType))), -1, PREG_SPLIT_NO_EMPTY)[0] ?? '';
+
+        return mb_strlen($first) >= 4 ? mb_substr($first, 0, 5) : null;
     }
 
     /** Нашёлся бы код точным матчем (sku / brand_article / articles[]) у этой позиции? */

@@ -40,6 +40,16 @@ class PriceRefreshCandidates
             ->where('catalog_items.is_price_actual', false)
             ->whereNull('requests.merged_into_id')
             ->where('requests.created_at', '>=', $since)
+            // Клиенту предложили другой товар (замену, аналог), а исходного в КП нет — спрос закрыт заменой, цену
+            // исходного актуализировать незачем: CPI48 M27101 ушёл КП на замену CT60G M34950 и висел бы в списке
+            // (MZ2026-03007). Исходный в КП есть (рядом с аналогом) — позиция остаётся.
+            ->where(fn (Builder $q) => $q
+                ->whereNotExists(fn (Builder $s) => $s->selectRaw('1')->from('outbound_quote_items as l')
+                    ->whereColumn('l.matched_request_item_id', 'request_items.id'))
+                ->orWhereExists(fn (Builder $s) => $s->selectRaw('1')->from('outbound_quote_items as l')
+                    ->whereColumn('l.matched_request_item_id', 'request_items.id')
+                    ->where(fn (Builder $w) => $w->whereColumn('l.matched_catalog_item_id', 'request_items.catalog_item_id')
+                        ->orWhereRaw("coalesce(l.raw_article, '') || ' ' || coalesce(l.raw_name, '') ilike '%' || catalog_items.sku || '%'"))))
             ->when($tap, fn (Builder $q) => $tap($q))
             ->select(
                 'catalog_items.id as cid',
