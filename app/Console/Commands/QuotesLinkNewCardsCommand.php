@@ -52,7 +52,7 @@ class QuotesLinkNewCardsCommand extends Command
                 continue;
             }
             $line->matched_catalog_item_id = $card->id;
-            $line->match_reason = trim(($line->match_reason ? $line->match_reason.' · ' : '').'карточка '.$sku.' появилась в каталоге после разбора');
+            $line->match_reason = mb_substr(trim('карточка '.$sku.' появилась в каталоге после разбора'.($line->match_reason ? ' · '.$line->match_reason : '')), 0, 500);
             $line->save();
             $quotes[$line->outbound_quote_id] = true;
         }
