@@ -465,6 +465,14 @@ Schedule::command('quotes:partial-price-ready')
     ->onOneServer()
     ->runInBackground();
 
+// Строки КП/счетов с M-артикулом, чья карточка пришла в каталог после разбора документа, — карточку строке, КП —
+// карточку позиции (иначе позиция навсегда на старой карточке, MZ2026-03007).
+Schedule::command('quotes:link-new-cards')
+    ->hourlyAt(35)
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Сторож цены «закупка + наценка»: документы со строками на неактуальной цене
 // каталога ждут импорта из 1С и перепроверяются здесь (CostPlusPriceGuard).
 Schedule::command('quotes:cost-plus-recheck')

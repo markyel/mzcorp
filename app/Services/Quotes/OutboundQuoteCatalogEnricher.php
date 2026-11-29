@@ -134,8 +134,25 @@ class OutboundQuoteCatalogEnricher
      */
     public static function quoteOverridesCard(OutboundQuoteItem $qi, RequestItem $ri, ?\Illuminate\Support\Collection $linesOfItem): bool
     {
-        if (! $ri->is_active || $linesOfItem === null || $linesOfItem->count() !== 1) {
+        if (! $ri->is_active || $linesOfItem === null || $linesOfItem->isEmpty()) {
             return false;
+        }
+        // Снятая карточка («(ЗАМЕНЕН НА M27245 + M31084) Блок управления…») позицию не перебивает: у позиции, как
+        // правило, уже её замена (MZ2026-02342).
+        if (\App\Services\Catalog\CatalogResolutionService::replacementSku($qi->catalogItem?->name) !== null) {
+            return false;
+        }
+        // Несколько строк на позицию — варианты или аксессуар: карточку не меняем, если она среди предложенных или
+        // похожа на позицию. Явно чужую (с позицией ни одного общего слова, среди вариантов её нет) — меняем на первый
+        // вариант: поручень с карточкой датчика M11915, в КП три поручня (MZ2026-03129, 29.11.2026).
+        if ($linesOfItem->count() > 1) {
+            $current = $ri->catalogItem;
+            if ($current === null
+                || $linesOfItem->contains(fn ($l) => (int) $l->matched_catalog_item_id === (int) $current->id)
+                || OutboundQuoteItemMatcher::nameSimilarity((string) $current->name, (string) $ri->parsed_name) > 0
+                || (int) $linesOfItem->sortBy('position')->first()->id !== (int) $qi->id) {
+                return false;
+            }
         }
         if ($qi->match_source === OutboundQuoteItem::MATCH_SOURCE_MANUAL) {
             return true;
