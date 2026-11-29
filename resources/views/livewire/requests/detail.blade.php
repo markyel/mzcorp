@@ -1825,7 +1825,7 @@
                             <h3 class="text-amber-900">Предложенные уточнения</h3>
                             <span class="text-[10.5px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded-full">{{ count($pendingClarifications) }}</span>
                             <span class="flex-1"></span>
-                            <span class="text-[11.5px] text-amber-800">LLM нашёл в reply'е уточнения к существующим позициям — проверьте и примите или отклоните</span>
+                            <span class="text-[11.5px] text-amber-800">В ответе клиента — уточнения к позициям заявки (название, артикул, количество): примените или отклоните</span>
                         </div>
                         <div class="divide-y divide-amber-200">
                             @foreach($pendingClarifications as $clr)
@@ -1836,6 +1836,7 @@
                                     $addArticle = $clr['additional_article'] ?? null;
                                     $addBrand = $clr['additional_brand'] ?? null;
                                     $reasoning = $clr['reasoning'] ?? '';
+                                    $clrChanges = $targetItem ? \App\Services\Request\ClarificationEntry::changes($clr, $targetItem) : [];
                                 @endphp
                                 <div class="px-[18px] py-3 text-[12.5px]" wire:key="clr-{{ $clrId }}">
                                     <div class="flex items-start gap-3">
@@ -1853,15 +1854,21 @@
                                                 @endif
                                             </div>
                                             <div class="mt-1.5 flex items-center gap-2 flex-wrap">
-                                                <span class="text-fg-3 text-[11px]">Добавить:</span>
-                                                @if($addArticle)
-                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-amber-100 text-amber-900 font-semibold text-[11.5px] mono">{{ $addArticle }}</span>
+                                                <span class="text-fg-3 text-[11px]">Применить:</span>
+                                                @if(isset($clrChanges['name']))
+                                                    <span class="text-fg-1 text-[11.5px]">название → «{{ $clrChanges['name'] }}»</span>
                                                 @endif
-                                                @if($addBrand)
-                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-emerald-100 text-emerald-900 font-medium text-[11.5px]">{{ $addBrand }}</span>
+                                                @if(isset($clrChanges['article']))
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-amber-100 text-amber-900 font-semibold text-[11.5px] mono">+ {{ $clrChanges['article'] }}</span>
                                                 @endif
-                                                @if(! $addArticle && ! $addBrand)
-                                                    <span class="text-fg-3 italic">пусто (можно только отклонить)</span>
+                                                @if(isset($clrChanges['brand']))
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-emerald-100 text-emerald-900 font-medium text-[11.5px]">{{ $clrChanges['brand'] }}</span>
+                                                @endif
+                                                @if(isset($clrChanges['qty']))
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-sm bg-amber-100 text-amber-900 font-semibold text-[11.5px]">количество {{ \App\Services\Request\ClarificationEntry::num((float) $targetItem->parsed_qty) }} → {{ \App\Services\Request\ClarificationEntry::num($clrChanges['qty']) }}</span>
+                                                @endif
+                                                @if($clrChanges === [])
+                                                    <span class="text-fg-3 italic">нового для позиции нет — можно отклонить</span>
                                                 @endif
                                             </div>
                                             @if($reasoning !== '')
@@ -1872,7 +1879,7 @@
                                             <button type="button"
                                                     wire:click="applyClarification({{ Js::from($clrId) }})"
                                                     wire:loading.attr="disabled"
-                                                    @disabled(! $targetItem || (! $addArticle && ! $addBrand))
+                                                    @disabled($clrChanges === [])
                                                     class="btn btn-sm bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700 disabled:opacity-50">
                                                 Применить
                                             </button>

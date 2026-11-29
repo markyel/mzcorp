@@ -603,6 +603,17 @@ class Detail extends Component
                     $item->parsed_brand = $addBrand;
                     $dirty = true;
                 }
+                // Название и количество применялись только автоматически — ручное «Применить» их теряло
+                // (119 из 199 содержательных записей на 29.11.2026 — уточнение названия).
+                $changes = \App\Services\Request\ClarificationEntry::changes($target, $item);
+                if (isset($changes['name'])) {
+                    $item->parsed_name = mb_substr($changes['name'], 0, 255);
+                    $dirty = true;
+                }
+                if (isset($changes['qty'])) {
+                    $item->parsed_qty = $changes['qty'];
+                    $dirty = true;
+                }
                 if ($dirty) {
                     $item->save();
                     if (is_string($addArt) && $addArt !== '') {

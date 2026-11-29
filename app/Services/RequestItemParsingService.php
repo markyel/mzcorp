@@ -3114,7 +3114,7 @@ PROMPT;
             $confidence = ($d['confidence'] ?? null) === 'high' ? 'high' : 'low';
 
             $consumedAsClar[$idx] = true;
-            $clarifications[] = [
+            $entry = [
                 'id' => 'clr_' . substr(bin2hex(random_bytes(8)), 0, 12),
                 'source_email_message_id' => $sourceEmailMessageId,
                 'target_position' => $targetPos,
@@ -3137,6 +3137,12 @@ PROMPT;
                     : '',
                 'created_at' => now()->toIso8601String(),
             ];
+            // Повтор позиции без нового артикула, бренда и названия: новой позицией не станет (consumed), но и
+            // менеджеру нечего применять — не храним (половина записей до 29.11.2026).
+            if ($target !== null && \App\Services\Request\ClarificationEntry::isNoOp($entry, $target)) {
+                continue;
+            }
+            $clarifications[] = $entry;
         }
 
         $remainingNew = array_values(array_filter($newIndexes, fn ($i) => ! isset($consumedAsClar[$i])));

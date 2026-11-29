@@ -132,6 +132,8 @@ class RequestItemPersister
         $newCountPending = 0;
         $newCountSkipped = 0;
         $createdItems = [];
+        // Позиции ответа, совпавшие артикулом с имеющейся (отсеяны как повтор) — проверка «клиент изменил количество».
+        $repeats = $isReplyContext ? array_values(array_filter($items, fn ($i) => ! in_array($i, $filtered['new'], true))) : [];
 
         foreach ($filtered['new'] as $item) {
             $suggestionStatus = null;
@@ -152,6 +154,7 @@ class RequestItemPersister
                 if ($sim >= 0.999) {
                     // Тот же артикул уже есть в заявке — повтор (клиент процитировал позицию), не новая.
                     $newCountSkipped++;
+                    $repeats[] = $item;
                     Log::info('RequestItemPersister: reply item skipped (same article already in request)', [
                         'email_message_id' => $message->id,
                         'article' => $item['article'] ?? null,
@@ -386,6 +389,13 @@ class RequestItemPersister
         // данных, не противоречие от клиента.
         $clarStoredCount = 0;
         $clarAutoApplied = 0;
+        // «M00398 — 4 шт» при 2 шт в заявке: повтор артикула отсеян, но количество другое — менеджеру на решение.
+        $pendingNow = is_array($existing->pending_clarifications) ? $existing->pending_clarifications : [];
+        foreach (ClarificationEntry::qtyChanges($repeats, $existingItems, $message->id) as $qtyEntry) {
+            if (! ClarificationEntry::alreadyPending($qtyEntry, $pendingNow)) {
+                $clarifications[] = $qtyEntry;
+            }
+        }
         if (! empty($clarifications)) {
             $existing->load('items');
             $isReparseOfOriginal = $existing->email_message_id === $message->id;
