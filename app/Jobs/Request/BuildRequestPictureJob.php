@@ -45,7 +45,15 @@ class BuildRequestPictureJob implements ShouldQueue, ShouldBeUniqueUntilProcessi
         if (! config('services.request_picture.enabled', true)) {
             return;
         }
-        self::dispatch($requestId)->delay(now()->addSeconds((int) config('services.request_picture.debounce_seconds', 120)));
+        // Только после фиксации транзакции: блокировка уникальности — строка в таблице кэша, и на втором событии
+        // той же заявки в одной транзакции её вставка падала, а PostgreSQL обрывал всю транзакцию вызывающего (29.11).
+        \Illuminate\Support\Facades\DB::afterCommit(function () use ($requestId) {
+            try {
+                self::dispatch($requestId)->delay(now()->addSeconds((int) config('services.request_picture.debounce_seconds', 120)));
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('BuildRequestPictureJob: dispatch failed', ['request_id' => $requestId, 'error' => $e->getMessage()]);
+            }
+        });
     }
 
     public function handle(RequestPictureService $pictures): void

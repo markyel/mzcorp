@@ -47,7 +47,14 @@ class AnalyzeRequestDialogJob implements ShouldQueue, ShouldBeUniqueUntilProcess
         if (! config('services.request_picture.dialog_enabled', true)) {
             return;
         }
-        self::dispatch($requestId);
+        // Только после фиксации транзакции — см. BuildRequestPictureJob::dispatchFor.
+        \Illuminate\Support\Facades\DB::afterCommit(function () use ($requestId) {
+            try {
+                self::dispatch($requestId);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('AnalyzeRequestDialogJob: dispatch failed', ['request_id' => $requestId, 'error' => $e->getMessage()]);
+            }
+        });
     }
 
     public function handle(RequestPictureService $pictures): void
