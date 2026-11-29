@@ -2,6 +2,7 @@
 
 namespace App\Services\Request\Picture;
 
+use App\Jobs\Request\AnalyzeRequestDialogJob;
 use App\Models\Request;
 use App\Models\RequestPicture;
 use Illuminate\Support\Carbon;
@@ -9,14 +10,17 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Картина заявки поддерживается по событиям: сборка из базы (RequestPictureBuilder) → сверка с прошлой
- * (RequestPictureDiff) → изменения в историю (request_picture_events) → история в хронику → запись.
+ * Картина заявки поддерживается по событиям: сборка из базы (RequestPictureBuilder) → разбор переписки ИИ
+ * (RequestPictureDialog: новый — только при новых письмах и только в задаче разбора, иначе прошлый) → сверка с
+ * прошлой картиной (RequestPictureDiff) → изменения в историю (request_picture_events) → история в хронику → запись.
  * Ничего не изменилось (тот же отпечаток) — только время проверки.
  */
 class RequestPictureService
 {
-    public function __construct(private readonly RequestPictureBuilder $builder)
-    {
+    public function __construct(
+        private readonly RequestPictureBuilder $builder,
+        private readonly RequestPictureDialog $dialog,
+    ) {
     }
 
     /** Заявка в охвате картины: создана не раньше services.request_picture.since. */
@@ -28,28 +32,35 @@ class RequestPictureService
     }
 
     /** @return array{picture: array, text: string, events: list<array>} собранное без записи */
-    public function preview(Request $r): array
+    public function preview(Request $r, bool $analyze = false): array
     {
-        $picture = $this->builder->build($r);
         $old = RequestPicture::query()->where('request_id', $r->id)->first();
+        [$picture] = $this->assemble($r, $old, $analyze);
         $events = $old !== null && (int) $old->version === RequestPictureBuilder::VERSION ? RequestPictureDiff::events($old->picture, $picture) : [];
         $picture = $this->withHistory($r, $picture, $events);
 
         return ['picture' => $picture, 'text' => RequestPictureText::render($picture), 'events' => $events];
     }
 
-    public function rebuild(Request $r): ?RequestPicture
+    /**
+     * @param  bool  $analyze  разобрать новые письма моделью сейчас (задача разбора); false — прошлый разбор, а при
+     *                         новых письмах поставить задачу разбора (если $queueDialog)
+     */
+    public function rebuild(Request $r, bool $analyze = false, bool $queueDialog = true): ?RequestPicture
     {
+        $old = RequestPicture::query()->where('request_id', $r->id)->first();
         try {
-            $picture = $this->builder->build($r);
+            [$picture, $needsDialog] = $this->assemble($r, $old, $analyze);
         } catch (\Throwable $e) {
             Log::error('RequestPicture: build failed', ['request_id' => $r->id, 'error' => $e->getMessage()]);
 
             return null;
         }
-        // Отпечаток — по собранному из базы, без истории: история сама меняет хронику.
+        if ($needsDialog && $queueDialog && ! $analyze) {
+            AnalyzeRequestDialogJob::dispatchFor($r->id);
+        }
+        // Отпечаток — по собранному, без истории: история сама меняет хронику.
         $fingerprint = hash('sha256', json_encode($picture, JSON_UNESCAPED_UNICODE));
-        $old = RequestPicture::query()->where('request_id', $r->id)->first();
         if ($old !== null && $old->fingerprint === $fingerprint && (int) $old->version === RequestPictureBuilder::VERSION) {
             $old->forceFill(['built_at' => now()])->save();
 
@@ -77,6 +88,25 @@ class RequestPictureService
                 'changed_at' => $now,
             ]);
         });
+    }
+
+    /** @return array{0: array, 1: bool} картина и «нужен новый разбор переписки» */
+    private function assemble(Request $r, ?RequestPicture $old, bool $analyze): array
+    {
+        $facts = $this->builder->build($r);
+        $previous = $old?->picture['dialog'] ?? null;
+        if (is_array($previous)) {
+            unset($previous['stale']);
+        }
+        $fp = RequestPictureDialog::fingerprint($facts);
+        $current = is_array($previous) && ($previous['fingerprint'] ?? null) === $fp;
+        $dialog = $previous;
+        if ($analyze && ! $current) {
+            $dialog = $this->dialog->analyze($facts, $previous) ?? $previous;
+        }
+        $needsDialog = RequestPictureDialog::humanLetters($facts) !== [] && ($dialog['fingerprint'] ?? null) !== $fp;
+
+        return [RequestPictureDialog::apply($facts, $dialog), $needsDialog];
     }
 
     /** История картины (что менялось между сборками) — в хронику, по времени. */

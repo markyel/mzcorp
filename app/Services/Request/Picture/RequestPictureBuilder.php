@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\DB;
 class RequestPictureBuilder
 {
     /** Меняется вместе со структурой картины — картины прошлой версии пересобираются. */
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     public const WHO_CLIENT = 'client';
     public const WHO_WE = 'we';
@@ -200,7 +200,7 @@ class RequestPictureBuilder
             }
             if ($copyOf !== null) {
                 if ($letters[$copyOf]['snippet'] === '') {
-                    $letters[$copyOf]['snippet'] = mb_substr($text, 0, 600);
+                    $letters[$copyOf]['snippet'] = mb_substr($text, 0, 900);
                 }
                 $letters[$copyOf]['files'] = array_values(array_unique(array_merge($letters[$copyOf]['files'], $files)));
                 $letters[$copyOf]['copies']++;
@@ -209,7 +209,7 @@ class RequestPictureBuilder
                 continue;
             }
             $letters[] = ['id' => (int) $m->id, 'at' => self::at($m->sent_at), 'who' => $who, 'from' => mb_strtolower((string) $m->from_email), 'to' => $external,
-                'subject' => (string) $m->subject, 'snippet' => mb_substr($text, 0, 600), 'files' => $files, 'request' => $req, 'copies' => 1,
+                'subject' => (string) $m->subject, 'snippet' => mb_substr($text, 0, 900), 'files' => $files, 'request' => $req, 'copies' => 1,
                 'origin' => (int) $m->id === (int) $r->email_message_id, 'channel' => 'почта'];
         }
         // Мессенджер (заявки из ботов Telegram/MAX): сообщения чата по этой заявке, без служебных сообщений бота.
@@ -221,7 +221,7 @@ class RequestPictureBuilder
             foreach ($chat as $mm) {
                 $letters[] = ['id' => 'm'.$mm->id, 'at' => self::at($mm->created_at), 'who' => in_array($mm->direction, ['in', 'inbound'], true) ? 'client' : 'we_client',
                     'from' => $r->source ?: 'мессенджер', 'to' => [], 'subject' => '',
-                    'snippet' => mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $mm->text)).($mm->kind && $mm->kind !== 'text' ? ' ['.$mm->kind.']' : ''), 0, 600),
+                    'snippet' => mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $mm->text)).($mm->kind && $mm->kind !== 'text' ? ' ['.$mm->kind.']' : ''), 0, 900),
                     'files' => [], 'request' => null, 'copies' => 1, 'origin' => false, 'channel' => $r->source ?: 'мессенджер'];
             }
             usort($letters, fn ($a, $b) => strcmp($a['at'], $b['at']));
@@ -585,7 +585,7 @@ class RequestPictureBuilder
         foreach ($invoices->whereNull('cancelled_at') as $i) {
             if ($i->paid_at === null) {
                 $out[] = ['key' => 'payment:'.$i->invoice_number, 'who' => self::WHO_CLIENT, 'to' => self::WHO_WE, 'what' => 'оплату счёта №'.$i->invoice_number.($i->partially_paid_at ? ' (оплачен частично)' : ''),
-                    'since' => self::at($i->issued_at ?? $i->created_at), 'positions' => [], 'detail' => $i->expires_at ? 'срок счёта до '.self::human(self::at($i->expires_at)) : null];
+                    'since' => self::at($i->issued_at ?? $i->created_at), 'positions' => [], 'detail' => null, 'due' => self::at($i->expires_at)];
             } elseif ($st === 'paid') {
                 $out[] = ['key' => 'shipment:'.$i->invoice_number, 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'отгрузку по оплаченному счёту №'.$i->invoice_number, 'since' => self::at($i->paid_at), 'positions' => [], 'detail' => null];
             }
@@ -614,9 +614,10 @@ class RequestPictureBuilder
         foreach ($letters as $l) {
             $party = $who[$l['who']].(in_array($l['who'], ['supplier', 'other'], true) ? ' '.$l['from'] : ($l['who'] === 'we_supplier' ? ' '.implode(', ', $l['to']) : ''));
             $text = $l['who'] === 'auto' ? mb_substr($l['subject'], 0, 100) : mb_substr($l['snippet'] !== '' ? $l['snippet'] : '(без текста)', 0, $l['origin'] ? 600 : 160);
-            $out[] = ['at' => $l['at'], 'kind' => 'letter', 'letter_id' => $l['id'],
-                'text' => ($l['request'] ? '['.$l['request'].'] ' : '').($l['origin'] ? 'заявка: ' : '').$party.($l['channel'] !== 'почта' ? ' ('.$l['channel'].')' : '').': '.$text
-                    .($l['files'] ? ' [вложений '.count($l['files']).']' : '')];
+            // head / tail — чтобы разбор переписки (RequestPictureDialog) подставил суть письма вместо начала текста.
+            $head = ($l['request'] ? '['.$l['request'].'] ' : '').($l['origin'] ? 'заявка: ' : '').$party.($l['channel'] !== 'почта' ? ' ('.$l['channel'].')' : '');
+            $tail = $l['files'] ? ' [вложений '.count($l['files']).']' : '';
+            $out[] = ['at' => $l['at'], 'kind' => 'letter', 'letter_id' => $l['id'], 'head' => $head, 'tail' => $tail, 'text' => $head.': '.$text.$tail];
         }
         foreach ($positions as $p) {
             if ($p['added_later']) {
@@ -685,6 +686,13 @@ class RequestPictureBuilder
             return false; // разные карточки — разные детали (ролик концентрический ≠ эксцентриковый, MZ2026-03139)
         }
         if (abs((float) $a->parsed_qty - (float) $b->parsed_qty) > 0.001) {
+            return false;
+        }
+        // Разные артикулы — разные детали, даже при общих словах («Этажный индикатор Sigma M11675» и «Плафон
+        // этажный Sigma LZS04373», MZ2026-03330).
+        $codes = fn ($x) => array_values(array_filter(array_map(fn ($c) => (string) preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtoupper($c)),
+            preg_split('/[,;]+/u', (string) ($x->parsed_article ?? '')) ?: []), fn ($c) => mb_strlen($c) >= 4));
+        if ($codes($a) !== [] && $codes($b) !== [] && array_intersect($codes($a), $codes($b)) === []) {
             return false;
         }
         [$ta, $na] = self::tokens((string) $a->parsed_name);

@@ -1,0 +1,47 @@
+<?php
+
+namespace Tests\Unit\Request;
+
+use App\Services\Request\Picture\RequestPictureDialog;
+use Tests\TestCase;
+
+class RequestPictureDialogApplyTest extends TestCase
+{
+    public function test_dialog_becomes_debts_without_duplicating_the_quote_flow(): void
+    {
+        $letter = fn (int $id, string $who, string $at, ?string $request = null) => ['id' => $id, 'who' => $who, 'at' => $at, 'copies' => 1, 'request' => $request,
+            'from' => 'x@y.ru', 'to' => [], 'subject' => '', 'snippet' => 'текст', 'files' => [], 'origin' => $id === 1, 'channel' => 'почта'];
+        $picture = [
+            'request' => ['id' => 1, 'code' => 'MZ2026-00001', 'status' => 'in_progress'],
+            'positions' => [['n' => 1, 'active' => true]],
+            'documents' => [['type' => 'счёт', 'number' => '12305', 'at' => '2026-11-23 09:18', 'payment' => ['state' => 'unpaid']]],
+            'owed' => [['key' => 'reply:client', 'who' => 'we', 'to' => 'client', 'what' => 'ответ на письмо клиента', 'since' => '2026-11-27 08:16', 'positions' => [], 'detail' => null]],
+            'discrepancies' => [],
+            'letters' => [$letter(1, 'client', '2026-11-20 10:00'), $letter(2, 'supplier', '2026-11-21 10:00'), $letter(3, 'we_client', '2026-08-17 00:01', 'MZ2026-00000'),
+                $letter(4, 'client', '2026-11-27 08:16')],
+            'chronicle' => [['at' => '2026-11-27 08:16', 'kind' => 'letter', 'letter_id' => 4, 'head' => 'клиент', 'tail' => '', 'text' => 'клиент: длинный текст']],
+        ];
+        $dialog = [
+            'fingerprint' => RequestPictureDialog::fingerprint($picture), 'letter_ids' => [1, 2, 3, 4], 'analyzed_until' => '2026-11-27 08:16',
+            'gists' => ['4' => 'пишет, что 4 шт вчера оплатили'],
+            'questions' => [
+                ['letter_id' => 1, 'at' => '2026-11-20 10:00', 'from' => 'клиент', 'to' => 'мы', 'q' => 'Прошу КП на ролики', 'answer_letter_id' => null],
+                ['letter_id' => 3, 'at' => '2026-08-17 00:01', 'from' => 'мы', 'to' => 'клиент', 'q' => 'Есть ли вопросы по КП', 'answer_letter_id' => null],
+                ['letter_id' => 4, 'at' => '2026-11-27 08:16', 'from' => 'клиент', 'to' => 'мы', 'q' => 'Можно привезти 2 шт раньше?', 'answer_letter_id' => null],
+            ],
+            'claims' => [
+                ['letter_id' => 2, 'at' => '2026-11-21 10:00', 'who' => 'поставщик', 'kind' => 'отказались', 'text' => 'не можем поставить'],
+                ['letter_id' => 4, 'at' => '2026-11-27 08:16', 'who' => 'клиент', 'kind' => 'оплатили', 'text' => '4 шт вчера оплатили'],
+            ],
+            'chains' => [['letter_id' => 2, 'at' => '2026-11-21 10:00', 'q' => 'номер лифта', 'asked_client_at' => null, 'client_answered_at' => null, 'passed_back_at' => null]],
+        ];
+
+        $p = RequestPictureDialog::apply($picture, $dialog);
+        $what = array_column($p['owed'], 'what');
+
+        $this->assertSame(['передать клиенту вопрос поставщика: номер лифта', 'ответ на вопрос клиента: Можно привезти 2 шт раньше?'], $what);
+        $this->assertSame(['Клиент 27.11.26 08:16 пишет «4 шт вчера оплатили», а счёт 12305 в системе не оплачен'], $p['discrepancies']);
+        $this->assertSame('клиент: пишет, что 4 шт вчера оплатили', $p['chronicle'][0]['text']);
+        $this->assertFalse($p['dialog']['stale']);
+    }
+}

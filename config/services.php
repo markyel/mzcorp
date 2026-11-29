@@ -1487,6 +1487,15 @@ return [
         'enabled' => (bool) env('REQUEST_PICTURE_ENABLED', true),
         'since' => env('REQUEST_PICTURE_SINCE', '2026-11-09'),
         'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 120),
+        // Разбор переписки моделью (вопросы, утверждения, цепочки) — задачей в очереди heavy при новых письмах.
+        'dialog_enabled' => (bool) env('REQUEST_PICTURE_DIALOG_ENABLED', true),
+        // Совет «напомнить» — когда прошло столько дней (RequestNextStepRules); оплата — за столько дней до срока счёта.
+        'remind_days' => [
+            'quote_decision' => (float) env('REQUEST_PICTURE_REMIND_QUOTE_DAYS', 3),
+            'client_answer' => (float) env('REQUEST_PICTURE_REMIND_ANSWER_DAYS', 2),
+            'supplier_price' => (float) env('REQUEST_PICTURE_REMIND_SUPPLIER_DAYS', 2),
+            'payment_due' => (float) env('REQUEST_PICTURE_REMIND_PAYMENT_DAYS', 1),
+        ],
     ],
 
 ];

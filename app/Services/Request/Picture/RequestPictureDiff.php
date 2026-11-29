@@ -76,7 +76,8 @@ class RequestPictureDiff
             $was = $oldOwed[$key] ?? null;
             if ($was === null) {
                 $out[] = self::event('owed_opened', $owedText($o), ['key' => $key]);
-            } elseif ($was['what'] !== $o['what']) {
+            } elseif ($was['what'] !== $o['what'] && ! str_starts_with((string) $key, 'ai:')) {
+                // Долги из разбора переписки: модель при новом письме пересказывает старый вопрос другими словами — не событие.
                 $out[] = self::event('owed_changed', $owedText($was).' → '.$o['what'], ['key' => $key]);
             }
         }

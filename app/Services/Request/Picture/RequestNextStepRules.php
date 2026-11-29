@@ -1,0 +1,123 @@
+<?php
+
+namespace App\Services\Request\Picture;
+
+use Illuminate\Support\Carbon;
+
+/**
+ * Следующий шаг менеджера по картине заявки — правилами, не моделью: модель путала стороны и порядок («Решить: дубли»,
+ * когда не передан поставщику ответ клиента; «Напомнить об оплате», когда до срока 5 дней — проба 29.11.2026), как и
+ * в макете «Мой план» (13.11.2026). Модель потом пишет только предмет и комментарий (RequestNextStepService).
+ *
+ * Порядок: расхождения «оплатили / отказались» → наши долги по важности → напоминания, когда пора (по дням,
+ * services.request_picture.remind_days) → ожидание → ничего.
+ */
+class RequestNextStepRules
+{
+    /** Ответ клиенту: модель может уточнить глагол внутри этой семьи — по сути просьбы клиента. */
+    public const REPLY_FAMILY = ['Ответить клиенту', 'Выставить счёт', 'Исправить счёт', 'Подготовить отгрузку'];
+
+    /** Наши долги по важности (меньше — раньше). */
+    private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'supplier' => 7];
+
+    /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
+    public static function decide(array $picture, Carbon $now): array
+    {
+        $owed = (array) ($picture['owed'] ?? []);
+        $step = fn (string $verb, ?array $o, string $why, array $family = []) => ['verb' => $verb, 'owed' => $o, 'family' => $family ?: [$verb], 'why' => $why];
+
+        foreach ((array) ($picture['dialog']['claims'] ?? []) as $c) {
+            if ($c['who'] !== 'клиент') {
+                continue;
+            }
+            $unpaid = collect($picture['documents'] ?? [])->contains(fn ($d) => $d['type'] === 'счёт' && ($d['payment']['state'] ?? null) === 'unpaid');
+            if ($c['kind'] === 'оплатили' && $unpaid) {
+                return $step('Сверить оплату', null, 'клиент '.RequestPictureBuilder::human($c['at']).' пишет: '.$c['text']);
+            }
+            if ($c['kind'] === 'отказались' && $owed !== []) {
+                return $step('Закрыть заявку', null, 'клиент '.RequestPictureBuilder::human($c['at']).' отказался: '.$c['text']);
+            }
+        }
+
+        $ours = array_values(array_filter($owed, fn ($o) => $o['who'] === RequestPictureBuilder::WHO_WE));
+        usort($ours, fn ($a, $b) => [self::WE_ORDER[self::type($a)], (string) $a['since']] <=> [self::WE_ORDER[self::type($b)], (string) $b['since']]);
+        if ($ours !== []) {
+            $o = $ours[0];
+
+            return match (self::type($o)) {
+                'reply' => $step('Ответить клиенту', $o, $o['what'], self::REPLY_FAMILY),
+                'shipment' => $step('Подготовить отгрузку', $o, $o['what']),
+                'chain' => $step($o['to'] === RequestPictureBuilder::WHO_SUPPLIER ? 'Переслать поставщику ответ клиента' : 'Спросить клиента (вопрос поставщика)', $o, $o['what']),
+                'rejected' => $step('Предложить замену', $o, $o['what']),
+                'invoice' => $step('Выставить счёт', $o, $o['what']),
+                'quote' => $step(self::quoteVerb($picture, $o), $o, $o['what'].($o['detail'] ? ' — '.$o['detail'] : '')),
+                default => $step('Ответить поставщику', $o, $o['what']),
+            };
+        }
+
+        $days = (array) config('services.request_picture.remind_days', []);
+        $age = fn (?string $at) => $at ? Carbon::parse($at)->diffInHours($now, false) / 24 : 0.0;
+        $waitClient = $waitSupplier = null;
+        foreach ($owed as $o) {
+            $key = (string) $o['key'];
+            if ($o['who'] === RequestPictureBuilder::WHO_CLIENT) {
+                $waitClient ??= $o;
+                if (str_starts_with($key, 'payment:') && ($o['due'] ?? null) && Carbon::parse($o['due'])->diffInHours($now, false) > -24 * (float) ($days['payment_due'] ?? 1)) {
+                    return $step('Напомнить об оплате', $o, $o['what'].', срок до '.RequestPictureBuilder::human($o['due']));
+                }
+                if (str_starts_with($key, 'decision:') && $age($o['since']) >= (float) ($days['quote_decision'] ?? 3)) {
+                    return $step('Напомнить клиенту о КП', $o, $o['what']);
+                }
+                if ((str_starts_with($key, 'ai:q:') || $key === 'clarification') && $age($o['since']) >= (float) ($days['client_answer'] ?? 2)) {
+                    return $step('Напомнить про уточнение', $o, $o['what']);
+                }
+            } elseif ($o['who'] === RequestPictureBuilder::WHO_SUPPLIER) {
+                $waitSupplier ??= $o;
+                // Запрос через QuoteParts менеджер не напоминает (поставщикам пишет площадка) — только ждём.
+                if (! str_contains((string) $o['what'], 'QuoteParts') && $age($o['since']) >= (float) ($days['supplier_price'] ?? 2)) {
+                    return $step('Напомнить поставщику', $o, $o['what']);
+                }
+            }
+        }
+        if ($waitClient !== null) {
+            return $step('Ждать клиента', $waitClient, $waitClient['what'].' — напоминать рано');
+        }
+        if ($waitSupplier !== null) {
+            return $step('Ждать поставщика', $waitSupplier, $waitSupplier['what'].' — напоминать рано');
+        }
+
+        return $step('Ничего не делать', null, 'долгов нет');
+    }
+
+    /** КП по позициям: дубли → решить; есть цена или карточка → КП; без артикула и данных для опознания → спросить клиента; иначе — цены поставщиков. */
+    private static function quoteVerb(array $picture, array $o): string
+    {
+        $ps = collect($picture['positions'] ?? [])->whereIn('n', (array) $o['positions'])->where('active', true);
+        if ($ps->contains(fn ($p) => collect($p['flags'])->contains(fn ($f) => str_starts_with($f, 'похоже на дубль')))) {
+            return 'Решить: дубли позиций';
+        }
+        if ($ps->contains(fn ($p) => in_array($p['state'], ['supplier_price', 'matched'], true))) {
+            return 'Подготовить КП';
+        }
+        if ($ps->contains(fn ($p) => $p['state'] === 'unmatched' && trim((string) $p['article']) === '' && ($p['identification']['missing'] ?? []) !== [])) {
+            return 'Запросить данные у клиента';
+        }
+
+        return 'Запросить цену у поставщиков';
+    }
+
+    private static function type(array $o): string
+    {
+        $key = (string) $o['key'];
+
+        return match (true) {
+            $key === 'reply:client' || (str_starts_with($key, 'ai:q:') && $o['to'] === RequestPictureBuilder::WHO_CLIENT) => 'reply',
+            str_starts_with($key, 'shipment:') => 'shipment',
+            str_starts_with($key, 'ai:chain:') => 'chain',
+            str_starts_with($key, 'ai:rejected:') => 'rejected',
+            $key === 'invoice' => 'invoice',
+            $key === 'quote' => 'quote',
+            default => 'supplier',
+        };
+    }
+}

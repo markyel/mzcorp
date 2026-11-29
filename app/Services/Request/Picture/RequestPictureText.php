@@ -11,11 +11,17 @@ class RequestPictureText
 {
     public const CHRONICLE_LIMIT = 40;
 
-    public static function render(array $p): string
+    /**
+     * @param  \DateTimeInterface|null  $now  для совета: к долгам и срокам счетов — сколько дней прошло / осталось
+     *                                        (считает код: модель ошибается в днях — «более 2 дней» через 1,5 дня)
+     */
+    public static function render(array $p, ?\DateTimeInterface $now = null): string
     {
         $h = $p['request'];
         $t = RequestPictureBuilder::class;
         $d = fn (?string $at) => $t::human($at);
+        $ago = fn (?string $at) => $now === null || $at === null ? '' : self::ago(\Illuminate\Support\Carbon::parse($at), \Illuminate\Support\Carbon::instance($now));
+        $left = fn (?string $at) => $now === null || $at === null ? '' : self::left(\Illuminate\Support\Carbon::parse($at), \Illuminate\Support\Carbon::instance($now));
         $lines = [];
         $lines[] = 'Заявка '.$h['code'].' · '.($h['status_label'] ?? $h['status']).' · менеджер: '.($h['manager'] ?? 'не назначен').' · канал: '.$h['channel'].' · создана '.$d($h['created_at']);
         $client = array_filter([$h['client']['organization'] ?? null, $h['client']['company'] ?? null, $h['client']['name'] ?? null, $h['client']['email'] ?? null]);
@@ -73,10 +79,31 @@ class RequestPictureText
         $party = ['we' => 'Мы', 'client' => 'Клиент', 'supplier' => 'Поставщик'];
         $to = ['we' => 'нам', 'client' => 'клиенту', 'supplier' => 'поставщику'];
         foreach ($p['owed'] as $o) {
-            $lines[] = '- '.$party[$o['who']].' → '.$to[$o['to']].': '.$o['what'].' (с '.$d($o['since']).')'.($o['detail'] ? ' — '.$o['detail'] : '');
+            $lines[] = '- '.$party[$o['who']].' → '.$to[$o['to']].': '.$o['what'].' (с '.$d($o['since']).$ago($o['since']).')'
+                .(($o['due'] ?? null) ? ', срок до '.$d($o['due']).$left($o['due']) : '').($o['detail'] ? ' — '.$o['detail'] : '');
         }
         if ($p['owed'] === []) {
             $lines[] = '- никто никому (заявка закрыта или работа завершена)';
+        }
+
+        $dialog = $p['dialog'] ?? null;
+        if ($dialog !== null) {
+            $open = array_values(array_filter($dialog['questions'], fn ($q) => $q['answer_letter_id'] === null));
+            $lines[] = '';
+            $lines[] = 'ПЕРЕПИСКА'.($dialog['stale'] ? ' (разобрана до письма от '.$d($dialog['analyzed_until']).'; более новые письма — в хронике)' : '').':';
+            foreach ($open as $q) {
+                $lines[] = '- без ответа: '.$q['from'].' → '.$q['to'].', '.$d($q['at']).': '.$q['q'];
+            }
+            foreach ($dialog['claims'] as $c) {
+                $lines[] = '- '.$c['who'].' '.$d($c['at']).': '.$c['kind'].' — '.$c['text'];
+            }
+            foreach ($dialog['chains'] as $c) {
+                $lines[] = '- поставщик '.$d($c['at']).' спросил «'.$c['q'].'»: клиента спросили '.($c['asked_client_at'] ? $d($c['asked_client_at']) : 'нет')
+                    .', клиент ответил '.($c['client_answered_at'] ? $d($c['client_answered_at']) : 'нет').', поставщику передали '.($c['passed_back_at'] ? $d($c['passed_back_at']) : 'нет');
+            }
+            if ($open === [] && $dialog['claims'] === [] && $dialog['chains'] === []) {
+                $lines[] = '- открытых вопросов и утверждений нет';
+            }
         }
 
         if ($p['discrepancies'] !== []) {
@@ -95,7 +122,7 @@ class RequestPictureText
                 $lines[] = '- '.$doc['type'].' №'.$doc['number'].' от '.$d($doc['at']).' на '.$t::money($doc['total'], $doc['currency'])
                     .($doc['versions'] > 1 ? ' (версий '.$doc['versions'].')' : '')
                     .($doc['unmatched_lines'] ? ', строк без позиции: '.$doc['unmatched_lines'] : '')
-                    .($pay ? ' · '.['paid' => 'оплачен '.$d($pay['at']), 'partial' => 'оплачен частично', 'cancelled' => 'отменён', 'unpaid' => 'не оплачен'.($pay['expires_at'] ? ', срок до '.$d($pay['expires_at']) : '')][$pay['state']] : '');
+                    .($pay ? ' · '.['paid' => 'оплачен '.$d($pay['at']), 'partial' => 'оплачен частично', 'cancelled' => 'отменён', 'unpaid' => 'не оплачен'.($pay['expires_at'] ? ', срок до '.$d($pay['expires_at']).$left($pay['expires_at']) : '')][$pay['state']] : '');
             }
         }
 
@@ -117,6 +144,25 @@ class RequestPictureText
         }
 
         return implode("\n", $lines);
+    }
+
+    /** «, 2 дн. назад» / «, меньше суток назад» */
+    private static function ago(\Illuminate\Support\Carbon $at, \Illuminate\Support\Carbon $now): string
+    {
+        $days = intdiv(max(0, (int) $at->diffInHours($now, false)), 24);
+
+        return $days === 0 ? ', меньше суток назад' : ', '.$days.' дн. назад';
+    }
+
+    /** «, осталось 2 дн.» / «, просрочен на 3 дн.» */
+    private static function left(\Illuminate\Support\Carbon $due, \Illuminate\Support\Carbon $now): string
+    {
+        $hours = (int) $now->diffInHours($due, false);
+        if ($hours < 0) {
+            return ', просрочен на '.max(1, intdiv(-$hours, 24)).' дн.';
+        }
+
+        return $hours < 24 ? ', истекает в ближайшие сутки' : ', осталось '.intdiv($hours, 24).' дн.';
     }
 
     private static function num(mixed $v): string
