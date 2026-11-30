@@ -1655,20 +1655,6 @@
                         @endif
 
                         <div class="ds-card">
-                            <div class="ds-card-header"><h3>Refresh цен</h3></div>
-                            <div class="ds-card-body text-sm text-fg-3">
-                                Привязка поставщиков и refresh-цикл — Phase 2.
-                            </div>
-                        </div>
-
-                        <div class="ds-card">
-                            <div class="ds-card-header"><h3>Sticky-цепочка</h3></div>
-                            <div class="ds-card-body text-sm text-fg-3">
-                                История связей менеджер↔клиент — Phase 2.
-                            </div>
-                        </div>
-
-                        <div class="ds-card">
                             <div class="ds-card-header">
                                 <h3>Активность</h3>
                                 <span class="text-[10.5px] font-semibold text-fg-2 bg-neutral-100 px-1.5 py-0.5 rounded-full">{{ $tabs['activity']['count'] }}</span>
