@@ -354,7 +354,7 @@ class PriceOffers extends Component
     /** Сбросить посчитанное: решения, список выгрузки, разделы. */
     private function forget(): void
     {
-        unset($this->rows, $this->readyRows, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems,
+        unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems,
             $this->positions, $this->newItems, $this->readyList, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
@@ -881,7 +881,7 @@ class PriceOffers extends Component
     {
         if ($o = $this->dialogOffer) {
             $o->forceFill(['clarify_asked_at' => now()])->save();
-            unset($this->dialogOffer, $this->rows, $this->readyRows, $this->clarifications, $this->readyItems, $this->items, $this->groups);
+            unset($this->dialogOffer, $this->rows, $this->readyRows, $this->readyModels, $this->clarifications, $this->readyItems, $this->items, $this->groups);
         }
     }
 
@@ -921,7 +921,7 @@ class PriceOffers extends Component
     public function clearClarification(int $offerId): void
     {
         QuotePartsOffer::query()->whereKey($offerId)->update(['clarify_cleared_at' => now()]);
-        unset($this->rows, $this->readyRows, $this->clarifications, $this->readyItems, $this->items, $this->groups);
+        unset($this->rows, $this->readyRows, $this->readyModels, $this->clarifications, $this->readyItems, $this->items, $this->groups);
     }
 
     /**
@@ -932,7 +932,9 @@ class PriceOffers extends Component
     #[Computed]
     public function clarifications(): array
     {
-        return app(OfferClarifications::class)->states($this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id')->values());
+        // Снимки запросов — уже разобранные для страницы (windowRfqs): заново грузить и разбирать — 0,3 с (30.11.2026).
+        return app(OfferClarifications::class)->states($this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id')->values(),
+            null, $this->windowRfqs->filter(fn ($r) => $r->remote_id)->mapWithKeys(fn ($r) => [$r->remote_id => $r->snapshot])->all());
     }
 
     /**
@@ -1044,13 +1046,62 @@ class PriceOffers extends Component
      */
     private static function rowsOf(Collection $offers): Collection
     {
-        $draftCodes = $offers->filter(fn (QuotePartsOffer $o) => $o->catalogItem === null && $o->sku)->pluck('sku')->unique()->values();
-        $draftNames = $draftCodes->isEmpty() ? collect() : \App\Models\RequestItem::query()
-            ->whereIn('quoteparts_code', $draftCodes)->whereNotNull('parsed_name')
-            ->orderBy('id')->get(['quoteparts_code', 'parsed_name'])->unique('quoteparts_code')->pluck('parsed_name', 'quoteparts_code');
+        $draftNames = self::draftNamesOf($offers);
 
         // toBase: пустая выборка иначе остаётся Eloquent-коллекцией, и её merge() со строками-массивами падает (getKey() on array).
         return $offers->toBase()->map(fn (QuotePartsOffer $o) => self::row($o, $draftNames->get((string) $o->sku)))->values();
+    }
+
+    /** Новый товар (T-…) — название из заявки. @return Collection<string, string> код => название */
+    private static function draftNamesOf(Collection $offers): Collection
+    {
+        $draftCodes = $offers->filter(fn (QuotePartsOffer $o) => $o->catalogItem === null && $o->sku)->pluck('sku')->unique()->values();
+
+        return $draftCodes->isEmpty() ? collect() : \App\Models\RequestItem::query()
+            ->whereIn('quoteparts_code', $draftCodes)->whereNotNull('parsed_name')
+            ->orderBy('id')->get(['quoteparts_code', 'parsed_name'])->unique('quoteparts_code')->pluck('parsed_name', 'quoteparts_code');
+    }
+
+    /**
+     * Лёгкие строки предложений: только то, что нужно счётчикам разделов, решению по позиции (stateOf), лучшей цене,
+     * уточнениям, переписке и порядку. 'light' — details() заменит строку полной, когда позиция на экране.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    private static function lightRowsOf(Collection $offers): Collection
+    {
+        $draftNames = self::draftNamesOf($offers);
+
+        return $offers->toBase()->map(function (QuotePartsOffer $o) use ($draftNames) {
+            $ci = $o->catalogItem;
+            $rub = IqotCurrencyConverter::toRub($o->exportPrice(), $o->currency);
+
+            return [
+                'id' => $o->id,
+                'light' => true,
+                'at' => $o->remote_updated_at ?? $o->created_at,
+                'created' => $o->created_at,
+                'request_id' => $o->request_id,
+                'request' => $o->request,
+                'rfq_tag' => $o->rfq_tag,
+                'rfq_remote_id' => $o->rfq_remote_id,
+                'cid' => $o->catalog_item_id,
+                'sku' => $ci?->sku ?? $o->sku,
+                'name' => $ci?->name ?? $draftNames->get((string) $o->sku) ?? ($o->product_name ?: null),
+                'supplier' => (string) ($o->supplier_name ?: $o->supplier_key),
+                'key' => $o->supplier_key,
+                'counts' => $o->countsAsItemPrice(),
+                'clarify_asked_at' => $o->clarify_asked_at,
+                'clarify_cleared_at' => $o->clarify_cleared_at,
+                'kind' => $o->kind ?? 'original',
+                'ignored' => $o->ignored_at !== null,
+                'rub' => $rub['known'] ? $rub['rub'] : null,
+                'stale' => ! $o->isUsable(),
+                'purchase' => $ci?->purchase_price !== null ? (float) $ci->purchase_price : null,
+                'sale' => $ci?->price !== null ? (float) $ci->price : null,
+                'actual' => (bool) ($ci?->is_price_actual ?? false),
+            ];
+        })->values();
     }
 
     private function query()
@@ -1104,6 +1155,20 @@ class PriceOffers extends Component
     #[Computed]
     public function readyRows(): Collection
     {
+        // Лёгкие строки: для счётчиков, решения по позиции, лучшей цены и порядка. Строку целиком (фото, переводы,
+        // ступени цен, комментарий для 1С) собирает details() для позиций на экране — по всем 1 757 предложениям
+        // это было 0,6 с открытия, и с ростом очереди нерешённого время росло бы (30.11.2026).
+        return self::lightRowsOf($this->readyModels->values());
+    }
+
+    /**
+     * Предложения «Готово к актуализации» моделями (со связями) — источник строк, лёгких и полных.
+     *
+     * @return Collection<int, QuotePartsOffer> id => предложение
+     */
+    #[Computed]
+    public function readyModels(): Collection
+    {
         $checker = app(PriceRefreshReadiness::class);
         $ready = array_keys(array_filter($this->readiness, fn ($st) => $checker->isReady($st)));
         if ($ready === []) {
@@ -1112,7 +1177,12 @@ class PriceOffers extends Component
 
         return $this->query()->whereIn('sku', $ready)
             ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
-            ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
+            // Сбор цен по позиции завершён и выгружен — пришедшие до этого предложения не нужны (новые после — раздел
+            // «Новое предложение», он грузит их сам).
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('price_positions as pp')
+                ->whereColumn('pp.sku', 'quoteparts_offers.sku')->whereNotNull('pp.closed_at')
+                ->whereColumn('quoteparts_offers.created_at', '<=', 'pp.closed_at'))
+            ->get()->keyBy('id');
     }
 
     /** @return Collection<int, array<string, mixed>> позиция и все предложения на неё */
@@ -1210,6 +1280,12 @@ class PriceOffers extends Component
     {
         if ($it['detailed'] ?? true) {
             return $it;
+        }
+        // Предложения «Готово» лёгкие — для позиции на экране строим полные из уже загруженных моделей (порядок тот же).
+        if ($it['offers']->contains(fn ($r) => $r['light'] ?? false)) {
+            $models = $this->readyModels;
+            $full = self::rowsOf(collect($it['offers']->filter(fn ($r) => $r['light'] ?? false)->map(fn ($r) => $models->get($r['id']))->filter()->values()))->keyBy('id');
+            $it['offers'] = $it['offers']->map(fn ($r) => ($r['light'] ?? false) ? ($full[$r['id']] ?? $r) : $r)->values();
         }
         $sku = (string) $it['sku'];
         $alias = $it['alias'] ?? null;

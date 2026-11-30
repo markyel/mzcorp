@@ -34,17 +34,26 @@ class OfferClarifications
      * @param  Collection<int, array<string, mixed>>  $rows  строки вкладки (id, key, sku, at, rfq_remote_id, clarify_asked_at, clarify_cleared_at)
      * @return array<int, array{state:string, asked_at:Carbon, until:Carbon, answered_at:?Carbon}> по id предложения; без уточнения — нет ключа
      */
-    public function states(Collection $rows, ?CarbonInterface $now = null): array
+    /**
+     * @param  array<int, mixed>|null  $loaded  уже разобранные снимки: remote_id запроса => snapshot («Актуализация цен» —
+     *                                         windowRfqs); недостающие догружаем
+     */
+    public function states(Collection $rows, ?CarbonInterface $now = null, ?array $loaded = null): array
     {
         $now ??= now();
-        $snapshots = QuotePartsRfq::query()->whereIn('remote_id', $rows->pluck('rfq_remote_id')->filter()->unique()->values())
-            ->get(['remote_id', 'snapshot'])->keyBy('remote_id');
+        $snapshots = $loaded ?? [];
+        $missing = $rows->pluck('rfq_remote_id')->filter()->unique()->reject(fn ($id) => isset($snapshots[$id]))->values();
+        if ($missing->isNotEmpty()) {
+            foreach (QuotePartsRfq::query()->whereIn('remote_id', $missing)->get(['remote_id', 'snapshot']) as $rfq) {
+                $snapshots[$rfq->remote_id] = $rfq->snapshot;
+            }
+        }
 
         $out = [];
         foreach ($rows as $r) {
             $thread = collect();
-            if ($r['rfq_remote_id'] && ($rfq = $snapshots->get($r['rfq_remote_id']))) {
-                $s = collect($rfq->snapshot['suppliers'] ?? [])->firstWhere('external_id', $r['key']);
+            if ($r['rfq_remote_id'] && ($snap = $snapshots[$r['rfq_remote_id']] ?? null)) {
+                $s = collect($snap['suppliers'] ?? [])->firstWhere('external_id', $r['key']);
                 $thread = collect($s['thread'] ?? [])->filter(fn ($m) => ! empty($m['at']))
                     ->map(fn ($m) => $m + ['ts' => Carbon::parse($m['at'])]);
             }
