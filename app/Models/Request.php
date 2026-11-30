@@ -388,6 +388,12 @@ class Request extends Model
         return $this->hasOne(RequestAssignment::class)->latestOfMany('id');
     }
 
+    /** Картина заявки (App\Services\Request\Picture) и шаг «Моего плана». */
+    public function picture(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(RequestPicture::class);
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(RequestItem::class)->orderBy('position');

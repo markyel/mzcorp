@@ -19,9 +19,19 @@ class RequestNextStepService
     /** @return array{verb: string, object: string, comment: string, basis: string, acts: bool} */
     public function advise(array $picture): array
     {
-        $rule = RequestNextStepRules::decide($picture, now());
+        return $this->describe($picture, RequestNextStepRules::decide($picture, now(), \App\Models\ClientNotificationTemplate::enabledTypes()));
+    }
+
+    /**
+     * Шаг, выбранный правилами, — с предметом и комментарием от модели.
+     *
+     * @param  array{verb: string, owed: ?array, family: list<string>, why: string}  $rule
+     * @return array{verb: string, object: string, comment: string, basis: string, acts: bool}
+     */
+    public function describe(array $picture, array $rule): array
+    {
         $step = ['verb' => $rule['verb'], 'object' => '', 'comment' => '', 'basis' => $rule['why'],
-            'acts' => ! in_array($rule['verb'], ['Ждать клиента', 'Ждать поставщика', 'Ничего не делать'], true)];
+            'acts' => ! in_array($rule['verb'], RequestNextStepRules::IDLE, true)];
         if ($rule['verb'] === 'Ничего не делать') {
             return $step;
         }

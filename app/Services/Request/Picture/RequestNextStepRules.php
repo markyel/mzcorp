@@ -14,6 +14,9 @@ use Illuminate\Support\Carbon;
  */
 class RequestNextStepRules
 {
+    /** Шага нет — ход не за нами. */
+    public const IDLE = ['Ждать клиента', 'Ждать поставщика', 'Ничего не делать'];
+
     /** Ответ клиенту: модель может уточнить глагол внутри этой семьи — по сути просьбы клиента. */
     public const REPLY_FAMILY = ['Ответить клиенту', 'Выставить счёт', 'Исправить счёт', 'Подготовить отгрузку'];
 
@@ -21,7 +24,12 @@ class RequestNextStepRules
     private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'supplier' => 7];
 
     /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
-    public static function decide(array $picture, Carbon $now): array
+    /**
+     * @param  list<string>  $auto  включённые автописьма клиенту (ClientNotificationTemplate::enabledTypes): что система шлёт
+     *                              сама, менеджеру не напоминать — «Напоминание после КП» уходит на 3-й день, дальше заявка
+     *                              закрывается сама (343 лишних шага «Напомнить о КП» на пробе 30.11.2026)
+     */
+    public static function decide(array $picture, Carbon $now, array $auto = []): array
     {
         $owed = (array) ($picture['owed'] ?? []);
         $step = fn (string $verb, ?array $o, string $why, array $family = []) => ['verb' => $verb, 'owed' => $o, 'family' => $family ?: [$verb], 'why' => $why];
@@ -65,7 +73,7 @@ class RequestNextStepRules
                 if (str_starts_with($key, 'payment:') && ($o['due'] ?? null) && Carbon::parse($o['due'])->diffInHours($now, false) > -24 * (float) ($days['payment_due'] ?? 1)) {
                     return $step('Напомнить об оплате', $o, $o['what'].', срок до '.RequestPictureBuilder::human($o['due']));
                 }
-                if (str_starts_with($key, 'decision:') && $age($o['since']) >= (float) ($days['quote_decision'] ?? 3)) {
+                if (str_starts_with($key, 'decision:') && ! in_array('quote_followup_reminder', $auto, true) && $age($o['since']) >= (float) ($days['quote_decision'] ?? 3)) {
                     return $step('Напомнить клиенту о КП', $o, $o['what']);
                 }
                 if ((str_starts_with($key, 'ai:q:') || $key === 'clarification') && $age($o['since']) >= (float) ($days['client_answer'] ?? 2)) {
@@ -80,7 +88,12 @@ class RequestNextStepRules
             }
         }
         if ($waitClient !== null) {
-            return $step('Ждать клиента', $waitClient, $waitClient['what'].' — напоминать рано');
+            $autoKp = str_starts_with((string) $waitClient['key'], 'decision:') && in_array('quote_followup_reminder', $auto, true);
+            $sent = $autoKp ? collect($picture['letters'] ?? [])->last(fn ($l) => $l['who'] === 'auto' && $l['at'] > (string) $waitClient['since']) : null;
+
+            return $step('Ждать клиента', $waitClient, $waitClient['what'].' — '.($autoKp
+                ? ($sent ? 'автонапоминание ушло '.RequestPictureBuilder::human($sent['at']).', без ответа заявка закроется сама' : 'автонапоминание уйдёт само')
+                : 'напоминать рано'));
         }
         if ($waitSupplier !== null) {
             return $step('Ждать поставщика', $waitSupplier, $waitSupplier['what'].' — напоминать рано');

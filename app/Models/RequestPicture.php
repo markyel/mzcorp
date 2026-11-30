@@ -21,6 +21,10 @@ class RequestPicture extends Model
         'fingerprint',
         'built_at',
         'changed_at',
+        'next_step',
+        'next_step_key',
+        'next_step_priority',
+        'next_step_at',
     ];
 
     protected function casts(): array
@@ -30,6 +34,9 @@ class RequestPicture extends Model
             'version' => 'integer',
             'built_at' => 'datetime',
             'changed_at' => 'datetime',
+            'next_step' => 'array',
+            'next_step_priority' => 'integer',
+            'next_step_at' => 'datetime',
         ];
     }
 

@@ -63,11 +63,12 @@ class RequestPictureService
         $fingerprint = hash('sha256', json_encode($picture, JSON_UNESCAPED_UNICODE));
         if ($old !== null && $old->fingerprint === $fingerprint && (int) $old->version === RequestPictureBuilder::VERSION) {
             $old->forceFill(['built_at' => now()])->save();
+            $this->refreshStep($r, $old);
 
             return $old;
         }
 
-        return DB::transaction(function () use ($r, $picture, $fingerprint, $old) {
+        $saved = DB::transaction(function () use ($r, $picture, $fingerprint, $old) {
             // Прошлая версия структуры — сравнивать нечего: пересобираем без событий.
             $events = $old !== null && (int) $old->version === RequestPictureBuilder::VERSION ? RequestPictureDiff::events($old->picture, $picture) : [];
             $now = now();
@@ -88,6 +89,19 @@ class RequestPictureService
                 'changed_at' => $now,
             ]);
         });
+        $this->refreshStep($r, $saved);
+
+        return $saved;
+    }
+
+    /** Шаг «Моего плана» по свежей картине (правилами; комментарий модели — фоном). Сбой не мешает картине. */
+    private function refreshStep(Request $r, RequestPicture $picture): void
+    {
+        try {
+            app(\App\Services\Plan\PlanStepService::class)->refresh($r, $picture);
+        } catch (\Throwable $e) {
+            Log::warning('RequestPicture: plan step refresh failed', ['request_id' => $r->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /** @return array{0: array, 1: bool} картина и «нужен новый разбор переписки» */

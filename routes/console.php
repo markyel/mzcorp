@@ -190,6 +190,14 @@ Schedule::command('requests:picture --stale')
     ->onOneServer()
     ->runInBackground();
 
+// «Мой план»: шаги по открытым заявкам пересчитываются по событиям (картина), а раз в час — по прошедшим дням
+// («ждать клиента» становится «напомнить»).
+Schedule::command('plan:refresh')
+    ->hourlyAt(10)
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Баланс RouterAI: на нуле все задачи ИИ уходили в OpenAI (18.11 и 23.11.2026) — предупреждаем заранее.
 Schedule::command('llm:routerai-balance')
     ->hourly()

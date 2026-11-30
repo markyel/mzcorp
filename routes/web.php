@@ -427,6 +427,14 @@ Route::middleware('auth')->group(function () {
             return view('reports.weekly-page');
         })->name('reports.weekly');
 
+        // «Мой план» — следующий шаг по каждой открытой заявке менеджера (App\Livewire\Plan\MyPlan). РОП, директор и
+        // админ выбирают менеджера внутри компонента.
+        Route::get('/dashboard/plan', function () {
+            abort_unless(auth()->user()?->hasAnyRole(['manager', 'head_of_sales', 'director', 'admin']), 403);
+
+            return view('plan.index');
+        })->name('plan.index');
+
         // «Не найдено в каталоге» — топ повторяющихся OEM-кодов из заявок без
         // совпадения в каталоге: пробелы базы синонимов + кандидаты на
         // расширение ассортимента.

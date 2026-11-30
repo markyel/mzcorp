@@ -68,6 +68,12 @@ class RequestNextStepRulesTest extends TestCase
         $kp = fn (string $since) => $this->picture([$this->owed('decision:1', 'client', 'we', 'решение по КП №1', $since)]);
         $this->assertSame('Ждать клиента', RequestNextStepRules::decide($kp('2026-11-27 16:57'), $this->now)['verb']);
         $this->assertSame('Напомнить клиенту о КП', RequestNextStepRules::decide($kp('2026-11-25 14:27'), $this->now)['verb']);
+
+        // Автонапоминание после КП включено — менеджеру не напоминать: система напомнит и закроет сама.
+        $auto = RequestNextStepRules::decide($kp('2026-11-25 14:27') + ['letters' => [['who' => 'auto', 'at' => '2026-11-28 08:00']]], $this->now, ['quote_followup_reminder']);
+        $this->assertSame('Ждать клиента', $auto['verb']);
+        $this->assertStringContainsString('автонапоминание ушло 28.11.26 08:00', $auto['why']);
+        $this->assertStringContainsString('уйдёт само', RequestNextStepRules::decide($kp('2026-11-25 14:27'), $this->now, ['quote_followup_reminder'])['why']);
     }
 
     public function test_quoteparts_is_waited_not_reminded_and_a_supplier_refusal_is_not_the_client_refusing(): void

@@ -34,6 +34,11 @@
         ['icon' => '⌕', 'label' => 'Поиск по каталогу', 'href' => route('catalog.search'),   'key' => 'catalog'],
     ]));
 
+    // «Мой план» — следующий шаг по каждой открытой заявке (менеджер — свои, РОП/директор/админ — любого менеджера).
+    if ($railUser?->hasAnyRole(['manager', 'head_of_sales', 'admin', 'director'])) {
+        array_splice($rail, 1, 0, [['icon' => '➤', 'label' => 'Мой план', 'href' => route('plan.index'), 'key' => 'plan']]);
+    }
+
     if ($railUser?->hasAnyRole(['manager', 'head_of_sales', 'admin', 'director'])) {
         // Менеджер / РОП / админ / директорат — почтовый клиент. У менеджера
         // видимость = свои ящики; у РОПа/админа/директората — переключалка по ВСЕМ.

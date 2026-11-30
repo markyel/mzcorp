@@ -49,6 +49,7 @@
                 // Auto-detect active по route name если не передано явно.
                 $resolvedRailActive = ($railActive ?? null) ?: match (true) {
                     request()->routeIs('dashboard')         => 'dashboard',
+                    request()->routeIs('plan.*')            => 'plan',
                     request()->routeIs('requests.*')        => 'requests',
                     request()->routeIs('catalog-sync.*')    => 'catalog-sync',
                     request()->routeIs('catalog.*')         => 'catalog',

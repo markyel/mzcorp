@@ -35,6 +35,18 @@ class ClientNotificationTemplate extends Model
         ];
     }
 
+    /**
+     * Типы автописем клиенту, которые сейчас включены: что система шлёт сама — «Мой план» не просит менеджера
+     * напоминать (RequestNextStepRules). Один запрос на процесс.
+     *
+     * @return list<string>
+     */
+    public static function enabledTypes(): array
+    {
+        return once(fn () => self::query()->where('is_enabled', true)->get(['type'])
+            ->map(fn (self $t) => $t->type instanceof ClientNotificationType ? $t->type->value : (string) $t->type)->values()->all());
+    }
+
     public function updatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by_user_id');
