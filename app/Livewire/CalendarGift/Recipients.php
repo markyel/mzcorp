@@ -62,11 +62,11 @@ class Recipients extends Component
             ->with('organization:id,name')->orderByDesc('id')->get();
     }
 
-    /** @return array{total:int, sent:int, unsubscribed:int, cancelled:int} */
+    /** @return array{total:int, sent:int, unsubscribed:int, cancelled:int, pickup:int, with_order:int} */
     #[Computed]
     public function counts(): array
     {
-        $all = CalendarGiftRecipient::query()->where('campaign', $this->campaign())->get(['status', 'subscribed']);
+        $all = CalendarGiftRecipient::query()->where('campaign', $this->campaign())->get(['status', 'subscribed', 'delivery']);
         $active = $all->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED);
 
         return [
@@ -74,6 +74,8 @@ class Recipients extends Component
             'sent' => $active->where('status', CalendarGiftRecipient::STATUS_SENT)->count(),
             'unsubscribed' => $active->where('subscribed', false)->count(),
             'cancelled' => $all->where('status', CalendarGiftRecipient::STATUS_CANCELLED)->count(),
+            'pickup' => $active->where('delivery', CalendarGiftRecipient::DELIVERY_PICKUP)->count(),
+            'with_order' => $active->where('delivery', CalendarGiftRecipient::DELIVERY_WITH_ORDER)->count(),
         ];
     }
 

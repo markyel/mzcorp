@@ -610,7 +610,7 @@ class BotConversationTest extends TestCase
     public function test_calendar_gift_checks_the_subscription_and_takes_the_name_company_and_contact(): void
     {
         // Календарь в подарок подписчикам канала (18.11.2026): ?start=calendar, проверка подписки, анкета, список.
-        // Адрес и способ передачи согласуем отдельно (19.11.2026): бот спрашивает ФИО, организацию и контакт.
+        // Бот спрашивает ФИО, организацию, контакт и способ получения: самовывоз или с очередным заказом (30.11.2026).
         Schema::create('calendar_gift_recipients', function (Blueprint $t) {
             $t->id();
             $t->string('campaign', 20);
@@ -628,9 +628,10 @@ class BotConversationTest extends TestCase
             $t->timestamp('subscription_checked_at')->nullable();
             $t->timestamp('sent_at')->nullable();
             $t->text('note')->nullable();
+            $t->string('delivery', 16)->nullable();
             $t->timestamps();
         });
-        config(['services.calendar_gift.campaign' => '2027', 'services.calendar_gift.until' => null]);
+        config(['services.calendar_gift.campaign' => '2027', 'services.calendar_gift.until' => null, 'services.calendar_gift.pickup_address' => 'Москва, ул. Бибиревская, д. 2']);
         $subscribed = false;
         $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
         $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
@@ -661,20 +662,36 @@ class BotConversationTest extends TestCase
         $this->assertStringContainsString('Организация', $this->send('Иван Петров'));
         $this->assertStringContainsString('Телефон или e-mail', $this->send('ООО «Лифт-Сервис»'));
         $this->assertStringContainsString('Напишите телефон', $this->send('123'));
-        $summary = html_entity_decode($this->send(phone: '+79001234567'));
+        $this->assertStringContainsString('Как вам удобнее получить календарь', $this->send(phone: '+79001234567'));
+        $this->assertTrue(collect($this->messenger->lastButtons())->flatten(1)->contains(fn ($b) => ($b['data'] ?? null) === 'cal_dlv_pickup'));
+        // Без выбора способа запись не сохраняется.
+        $this->assertStringContainsString('Как вам удобнее', $this->send(callback: 'cal_ok'));
+        $summary = html_entity_decode($this->send(callback: 'cal_dlv_pickup'));
         $this->assertStringContainsString('ООО «Лифт-Сервис»', $summary);
+        $this->assertStringContainsString('самовывоз', $summary);
         $this->assertStringNotContainsString('📍', $summary);
-        $this->assertStringContainsString('Готово', $this->send(callback: 'cal_ok'));
+        $done = html_entity_decode($this->send(callback: 'cal_ok'));
+        $this->assertStringContainsString('Готово', $done);
+        $this->assertStringContainsString('Бибиревская', $done);
 
         $r = \App\Models\CalendarGiftRecipient::query()->sole();
-        $this->assertSame(['Иван Петров', 'ООО «Лифт-Сервис»', '+79001234567', null, 'new', true],
-            [$r->contact_name, $r->company_name, $r->phone, $r->address, $r->status, $r->subscribed]);
+        $this->assertSame(['Иван Петров', 'ООО «Лифт-Сервис»', '+79001234567', null, 'new', true, 'pickup'],
+            [$r->contact_name, $r->company_name, $r->phone, $r->address, $r->status, $r->subscribed, $r->delivery]);
         $this->assertNotNull($r->consent_at);
         $this->assertFalse($this->chat()->isVerified());
 
-        // Повторный вход — «вы уже в списке», вторую запись не заводим.
-        $this->assertStringContainsString('уже в списке', $start());
+        // Повторный вход — «вы уже в списке», вторую запись не заводим; способ можно сменить.
+        $again = html_entity_decode($start());
+        $this->assertStringContainsString('уже в списке', $again);
+        $this->assertStringContainsString('самовывоз', $again);
         $this->assertSame(1, \App\Models\CalendarGiftRecipient::query()->count());
+        $this->send(callback: 'cal_dlv');
+        $this->assertStringContainsString('очередной заказ', $this->send(callback: 'cal_dlv_order'));
+        $this->assertSame('with_order', $r->fresh()->delivery);
+
+        // Записавшийся до выбора способа — при заходе бот спрашивает способ.
+        $r->forceFill(['delivery' => null])->save();
+        $this->assertStringContainsString('Как вам удобнее получить календарь', $start());
     }
 }
 

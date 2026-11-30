@@ -3,17 +3,17 @@
     $tz = config('app.timezone');
     $rows = $this->recipients;
     $c = $this->counts;
-    $filters = ['active' => 'Все', 'new' => 'Записаны', 'sent' => 'Отправлены', 'cancelled' => 'Отменены'];
+    $filters = ['active' => 'Все', 'new' => 'Записаны', 'sent' => 'Переданы', 'cancelled' => 'Отменены'];
 @endphp
 <div style="display: flex; flex-direction: column; gap: 12px;">
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <h1 style="font-size: 18px; font-weight: 600; margin: 0;">Календарь {{ $this->campaign() }} в подарок</h1>
         <span class="chip {{ $open ? 'chip-ok' : 'chip-neutral' }}">{{ $open ? 'запись открыта' : 'запись закрыта' }}{{ $until ? ' · до '.\Illuminate\Support\Carbon::parse($until)->format('d.m.Y') : '' }}</span>
-        <span style="font-size: 13px; color: var(--fg-3);">записались {{ $c['total'] }} · отправлено {{ $c['sent'] }}@if($c['unsubscribed']) · <span style="color: var(--red-700);">отписались {{ $c['unsubscribed'] }}</span>@endif @if($c['cancelled'])· отменены {{ $c['cancelled'] }}@endif</span>
+        <span style="font-size: 13px; color: var(--fg-3);">записались {{ $c['total'] }} · самовывоз {{ $c['pickup'] }} · с заказом {{ $c['with_order'] }} · передано {{ $c['sent'] }}@if($c['unsubscribed']) · <span style="color: var(--red-700);">отписались {{ $c['unsubscribed'] }}</span>@endif @if($c['cancelled'])· отменены {{ $c['cancelled'] }}@endif</span>
     </div>
 
     <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface-2); font-size: 13px;">
-        <div style="color: var(--fg-2);">Ссылки для письма клиентам и поста в канале: бот попросит подписаться на канал, проверит подписку и спросит ФИО, организацию и контакт; адрес и способ передачи согласуем отдельно.</div>
+        <div style="color: var(--fg-2);">Ссылки для письма клиентам и поста в канале: бот попросит подписаться на канал, проверит подписку и спросит ФИО, организацию, контакт и способ получения: самовывоз из офиса или вместе с очередным заказом.</div>
         @foreach($this->links as $label => $url)
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;" x-data="{ copied: false }">
                 <b style="width: 70px;">{{ $label }}</b>
@@ -44,7 +44,7 @@
         <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
             <thead>
                 <tr style="text-align: left; color: var(--fg-3); font-size: 12px; border-bottom: 1px solid var(--border-strong);">
-                    <th style="padding: 8px 10px;">Получатель</th><th style="padding: 8px 10px;">Контакт</th><th style="padding: 8px 10px;">Адрес</th>
+                    <th style="padding: 8px 10px;">Получатель</th><th style="padding: 8px 10px;">Контакт</th><th style="padding: 8px 10px;">Получение</th>
                     <th style="padding: 8px 10px;">Канал</th><th style="padding: 8px 10px;">Подписка</th><th style="padding: 8px 10px;">Записался</th><th style="padding: 8px 10px;">Статус</th>
                 </tr>
             </thead>
@@ -57,7 +57,10 @@
                             @if($r->organization)<a href="{{ route('clients.show', $r->organization_id) }}" style="font-size: 12px; color: var(--sky-700);">{{ $r->organization->name }}</a>@endif
                         </td>
                         <td style="padding: 8px 10px; white-space: nowrap;">{{ $r->phone }}</td>
-                        <td style="padding: 8px 10px; max-width: 360px;">{{ $r->address }}</td>
+                        <td style="padding: 8px 10px; max-width: 360px;">
+                            <span class="chip {{ $r->delivery ? 'chip-info' : 'chip-warn' }}">{{ $r->deliveryLabel() }}</span>
+                            @if($r->address)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->address }}</div>@endif
+                        </td>
                         <td style="padding: 8px 10px;">{{ $r->channel->label() }}</td>
                         <td style="padding: 8px 10px; white-space: nowrap;">
                             <span class="chip {{ $r->subscribed ? 'chip-ok' : 'chip-danger' }}">{{ $r->subscribed ? 'подписан' : 'отписался' }}</span>
@@ -66,7 +69,7 @@
                         <td style="padding: 8px 10px; white-space: nowrap; color: var(--fg-3);">{{ $r->created_at?->timezone($tz)->format('d.m.Y H:i') }}</td>
                         <td style="padding: 8px 10px; white-space: nowrap;">
                             <select wire:change="setStatus({{ $r->id }}, $event.target.value)" style="font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--border-strong); border-radius: 6px;"
-                                    title="«Отправлен» — получателю уйдёт сообщение в бот">
+                                    title="«Передан» — получателю уйдёт сообщение в бот: самовывоз — календарь ждёт в офисе, с заказом — положили в заказ">
                                 @foreach(\App\Models\CalendarGiftRecipient::STATUSES as $key => $label)
                                     <option value="{{ $key }}" @selected($r->status === $key)>{{ $label }}</option>
                                 @endforeach

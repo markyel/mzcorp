@@ -34,7 +34,13 @@ class CalendarGiftService
         if ($chat === null || $messenger === null || $chat->blocked_at !== null) {
             return false;
         }
-        $text = 'Календарь MyZip '.$r->campaign.' отправлен 🎁 Ждите по адресу: '.e($r->address).'. Спасибо, что вы с нами!';
+        // По способу получения (самовывоз / с очередным заказом — CalendarGiftFlow); у старых записей без выбора — общий текст.
+        $text = match ($r->delivery) {
+            CalendarGiftRecipient::DELIVERY_PICKUP => 'Календарь MyZip '.$r->campaign.' готов 🎁 Забрать можно в нашем офисе: '
+                .e(CalendarGiftRecipient::pickupAddress()).'. Спасибо, что вы с нами!',
+            CalendarGiftRecipient::DELIVERY_WITH_ORDER => 'Календарь MyZip '.$r->campaign.' положили в ваш заказ 🎁 Спасибо, что вы с нами!',
+            default => 'Календарь MyZip '.$r->campaign.' передан 🎁 Спасибо, что вы с нами!',
+        };
         try {
             $ok = $messenger->sendText((string) $chat->chat_id, $text);
         } catch (\Throwable $e) {

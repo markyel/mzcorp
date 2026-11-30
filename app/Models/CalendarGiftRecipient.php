@@ -15,11 +15,20 @@ class CalendarGiftRecipient extends Model
 
     public const STATUS_CANCELLED = 'cancelled';
 
-    public const STATUSES = [self::STATUS_NEW => 'записан', self::STATUS_SENT => 'отправлен', self::STATUS_CANCELLED => 'отменён'];
+    public const STATUSES = [self::STATUS_NEW => 'записан', self::STATUS_SENT => 'передан', self::STATUS_CANCELLED => 'отменён'];
+
+    /** Самовывоз из офиса. */
+    public const DELIVERY_PICKUP = 'pickup';
+
+    /** Вместе с очередным заказом клиента. */
+    public const DELIVERY_WITH_ORDER = 'with_order';
+
+    /** Как получить календарь — условия кампании (решение заказчика 30.11.2026): других способов нет. */
+    public const DELIVERIES = [self::DELIVERY_PICKUP => 'самовывоз', self::DELIVERY_WITH_ORDER => 'с очередным заказом'];
 
     protected $fillable = [
         'campaign', 'messenger_chat_id', 'channel', 'external_user_id', 'contact_name', 'company_name', 'phone', 'address',
-        'organization_id', 'status', 'consent_at', 'subscribed', 'subscription_checked_at', 'sent_at', 'note',
+        'organization_id', 'status', 'consent_at', 'subscribed', 'subscription_checked_at', 'sent_at', 'note', 'delivery',
     ];
 
     protected $casts = [
@@ -43,5 +52,16 @@ class CalendarGiftRecipient extends Model
     public function statusLabel(): string
     {
         return self::STATUSES[$this->status] ?? $this->status;
+    }
+
+    public function deliveryLabel(): string
+    {
+        return self::DELIVERIES[$this->delivery] ?? 'не выбрано';
+    }
+
+    /** Адрес самовывоза — офис компании (config services.company.brand_address). */
+    public static function pickupAddress(): string
+    {
+        return (string) config('services.calendar_gift.pickup_address') ?: (string) config('services.company.brand_address');
     }
 }

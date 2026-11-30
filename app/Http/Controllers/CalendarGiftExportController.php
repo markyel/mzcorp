@@ -10,7 +10,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** Список получателей календаря в Excel — для отправки (курьер, почта). Отменённые не выгружаются. */
 class CalendarGiftExportController extends Controller
 {
-    public const HEADER = ['№', 'Получатель', 'Компания', 'Контакт (телефон или e-mail)', 'Адрес', 'Канал', 'Подписка', 'Статус', 'Записался'];
+    public const HEADER = ['№', 'Получатель', 'Компания', 'Контакт (телефон или e-mail)', 'Получение', 'Канал', 'Подписка', 'Статус', 'Записался'];
 
     public function __invoke(): StreamedResponse
     {
@@ -27,7 +27,7 @@ class CalendarGiftExportController extends Controller
         $i = 2;
         foreach ($rows as $n => $r) {
             $sheet->fromArray([
-                $n + 1, $r->contact_name, $r->company_name, $r->phone, $r->address, $r->channel->label(),
+                $n + 1, $r->contact_name, $r->company_name, $r->phone, $r->deliveryLabel().($r->address ? ' · '.$r->address : ''), $r->channel->label(),
                 ($r->subscribed ? 'да' : 'нет').($r->subscription_checked_at ? ', '.$r->subscription_checked_at->timezone($tz)->format('d.m.Y') : ''),
                 $r->statusLabel(), $r->created_at?->timezone($tz)->format('d.m.Y H:i'),
             ], null, 'A'.$i, true);

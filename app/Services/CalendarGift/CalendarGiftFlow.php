@@ -9,9 +9,10 @@ use Illuminate\Support\Carbon;
 
 /**
  * Сценарий бота «Календарь в подарок» (ссылка ?start=calendar): подписаться на канал → «Я подписался» (бот канала
- * проверяет подписку) → согласие на обработку данных → ФИО, организация, контакт (телефон или e-mail) → запись в список
- * получателей (CalendarGiftRecipient). Адрес и способ передачи календаря согласуем с человеком отдельно (решение заказчика
- * 19.11.2026) — бот их не спрашивает. Лимита на организацию нет.
+ * проверяет подписку) → согласие на обработку данных → ФИО, организация, контакт (телефон или e-mail) → как получить
+ * календарь → запись в список получателей (CalendarGiftRecipient). Способов получения два (решение заказчика 30.11.2026):
+ * самовывоз из офиса или вместе с очередным заказом — доставки отдельно нет, адрес бот не спрашивает. Записавшихся раньше
+ * без выбора бот спрашивает при заходе. Лимита на организацию нет.
  *
  * Кнопки — «cal_…», шаги анкеты — awaiting «cal_…»; BotConversationService передаёт их сюда до общих правил
  * (в т.ч. до проверки e-mail). $say — его отправка с журналом: fn (string $html, array $buttons = []).
@@ -54,8 +55,13 @@ class CalendarGiftFlow
             return;
         }
         if (($mine = $this->recipient($chat)) !== null) {
-            $say('Вы уже в списке получателей календаря '.$this->campaign().".\n\n".$this->summary($mine->only(['contact_name', 'company_name', 'phone'])),
-                [[['text' => '✏️ Изменить данные', 'data' => 'cal_edit']], [['text' => 'Меню', 'data' => 'menu']]]);
+            if ($mine->delivery === null) {
+                $say('Вы в списке получателей календаря '.$this->campaign().".\n\n".self::DELIVERY_QUESTION, self::deliveryButtons());
+
+                return;
+            }
+            $say('Вы уже в списке получателей календаря '.$this->campaign().".\n\n".$this->summary($mine->only(['contact_name', 'company_name', 'phone', 'delivery'])),
+                [[['text' => '🔁 Сменить способ получения', 'data' => 'cal_dlv']], [['text' => '✏️ Изменить данные', 'data' => 'cal_edit']], [['text' => 'Меню', 'data' => 'menu']]]);
 
             return;
         }
@@ -68,7 +74,8 @@ class CalendarGiftFlow
         $say('<b>Фирменный календарь MyZip '.$this->campaign().' в подарок</b> 🎁'."\n\n"
             .'Отправим календарь подписчикам нашего канала в '.$chat->channel->label().". Два шага:\n"
             ."1. Подпишитесь на канал — кнопка ниже.\n"
-            .'2. Нажмите «Я подписался» и оставьте контакты — как передать календарь, согласуем с вами отдельно.', $buttons);
+            .'2. Нажмите «Я подписался», оставьте контакты и выберите, как получить календарь: '
+            .'<b>самовывоз</b> из нашего офиса или <b>вместе с вашим очередным заказом</b>.', $buttons);
     }
 
     public function onButton(MessengerChat $chat, string $action, Closure $say): void
@@ -80,6 +87,9 @@ class CalendarGiftFlow
             'cal_keep' => $this->keep($chat, $say),
             'cal_ok' => $this->save($chat, $say),
             'cal_edit' => $this->edit($chat, $say),
+            'cal_dlv' => $say(self::DELIVERY_QUESTION, self::deliveryButtons()),
+            'cal_dlv_pickup' => $this->chooseDelivery($chat, CalendarGiftRecipient::DELIVERY_PICKUP, $say),
+            'cal_dlv_order' => $this->chooseDelivery($chat, CalendarGiftRecipient::DELIVERY_WITH_ORDER, $say),
             default => $this->start($chat, $say),
         };
     }
@@ -139,7 +149,7 @@ class CalendarGiftFlow
 
         $chat->stateSet('cal', ['subscribed_at' => now()->toIso8601String()]);
         $chat->save();
-        $say("Спасибо за подписку! Чтобы отправить календарь, нам нужны имя, компания, телефон и адрес получателя.\n\n"
+        $say("Спасибо за подписку! Чтобы передать календарь, нам нужны имя, компания и телефон получателя.\n\n"
             .'Нажимая «Согласен», вы соглашаетесь на обработку этих данных для передачи календаря.',
             [[['text' => '✅ Согласен', 'data' => 'cal_consent']], [['text' => 'Отмена', 'data' => 'menu']]]);
     }
@@ -191,8 +201,60 @@ class CalendarGiftFlow
         }
         $chat->stateForget('awaiting');
         $chat->save();
+        if (empty(((array) $chat->stateGet('cal', []))['delivery'])) {
+            $say(self::DELIVERY_QUESTION, self::deliveryButtons());
+
+            return;
+        }
+        $this->confirm($chat, $say);
+    }
+
+    private const DELIVERY_QUESTION = 'Как вам удобнее получить календарь?';
+
+    /** @return list<list<array{text: string, data: string}>> */
+    private static function deliveryButtons(): array
+    {
+        return [
+            [['text' => '🏢 Самовывоз из офиса', 'data' => 'cal_dlv_pickup']],
+            [['text' => '📦 Вместе с очередным заказом', 'data' => 'cal_dlv_order']],
+        ];
+    }
+
+    /** Выбор способа: в анкете — в черновик и к проверке; у записавшегося — сразу в запись. */
+    private function chooseDelivery(MessengerChat $chat, string $delivery, Closure $say): void
+    {
+        $draft = (array) $chat->stateGet('cal', []);
+        if (! empty($draft['contact_name']) && ! empty($draft['subscribed_at'])) {
+            $draft['delivery'] = $delivery;
+            $chat->stateSet('cal', $draft);
+            $chat->save();
+            $this->confirm($chat, $say);
+
+            return;
+        }
+        $mine = $this->recipient($chat);
+        if ($mine === null) {
+            $this->start($chat, $say);
+
+            return;
+        }
+        $mine->forceFill(['delivery' => $delivery])->save();
+        $say('Записали. Получение: '.self::deliveryText($delivery), [[['text' => 'Меню', 'data' => 'menu']]]);
+    }
+
+    private function confirm(MessengerChat $chat, Closure $say): void
+    {
         $say("Проверьте, всё ли верно:\n\n".$this->summary((array) $chat->stateGet('cal', [])),
-            [[['text' => '✅ Всё верно', 'data' => 'cal_ok']], [['text' => '✏️ Заполнить заново', 'data' => 'cal_edit']]]);
+            [[['text' => '✅ Всё верно', 'data' => 'cal_ok']], [['text' => '🔁 Сменить способ получения', 'data' => 'cal_dlv']],
+                [['text' => '✏️ Заполнить заново', 'data' => 'cal_edit']]]);
+    }
+
+    /** Что будет дальше при выбранном способе. */
+    public static function deliveryText(string $delivery): string
+    {
+        return $delivery === CalendarGiftRecipient::DELIVERY_PICKUP
+            ? 'самовывоз из нашего офиса — '.e(CalendarGiftRecipient::pickupAddress()).'. Напишем вам сюда, когда календарь будет готов к выдаче.'
+            : 'положим календарь в ваш очередной заказ у нас.';
     }
 
     private function save(MessengerChat $chat, Closure $say): void
@@ -203,6 +265,11 @@ class CalendarGiftFlow
 
             return;
         }
+        if (! isset(CalendarGiftRecipient::DELIVERIES[$draft['delivery'] ?? ''])) {
+            $say(self::DELIVERY_QUESTION, self::deliveryButtons());
+
+            return;
+        }
         CalendarGiftRecipient::query()->updateOrCreate(
             ['campaign' => $this->campaign(), 'channel' => $chat->channel->value, 'external_user_id' => (string) $chat->external_user_id],
             [
@@ -210,6 +277,7 @@ class CalendarGiftFlow
                 'contact_name' => $draft['contact_name'],
                 'company_name' => $draft['company_name'] ?? null,
                 'phone' => $draft['phone'] ?? null,
+                'delivery' => $draft['delivery'],
                 'organization_id' => $chat->organization_id,
                 'status' => CalendarGiftRecipient::STATUS_NEW,
                 'consent_at' => $draft['consent_at'] ?? now(),
@@ -219,8 +287,8 @@ class CalendarGiftFlow
         );
         $chat->stateForget('awaiting', 'cal');
         $chat->save();
-        $say('Готово! Вы в списке получателей календаря '.$this->campaign().'. Мы свяжемся с вами, чтобы согласовать, '
-            .'куда и как передать календарь. Оставайтесь с нами в канале 🙂', [[['text' => 'Меню', 'data' => 'menu']]]);
+        $say('Готово! Вы в списке получателей календаря '.$this->campaign().'. Получение: '.self::deliveryText($draft['delivery'])
+            .' Оставайтесь с нами в канале 🙂', [[['text' => 'Меню', 'data' => 'menu']]]);
     }
 
     /** «Изменить данные» — анкета заново; подписку проверяем снова (могла пропасть). */
@@ -256,6 +324,7 @@ class CalendarGiftFlow
     {
         $e = fn ($v) => e((string) ($v ?? '—'));
 
-        return '👤 '.$e($d['contact_name'] ?? null)."\n🏢 ".$e($d['company_name'] ?? null)."\n📞 ".$e($d['phone'] ?? null);
+        return '👤 '.$e($d['contact_name'] ?? null)."\n🏢 ".$e($d['company_name'] ?? null)."\n📞 ".$e($d['phone'] ?? null)
+            ."\n🎁 ".$e(CalendarGiftRecipient::DELIVERIES[$d['delivery'] ?? ''] ?? 'способ получения не выбран');
     }
 }

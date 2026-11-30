@@ -575,6 +575,9 @@ return [
     'calendar_gift' => [
         'campaign' => (string) env('CALENDAR_GIFT_CAMPAIGN', '2027'),
         'until' => env('CALENDAR_GIFT_UNTIL') ?: null,
+        // Способы получения — самовывоз или с очередным заказом (решение заказчика 30.11.2026). Адрес самовывоза; пусто —
+        // адрес офиса из services.company.brand_address.
+        'pickup_address' => env('CALENDAR_GIFT_PICKUP_ADDRESS') ?: null,
     ],
 
     // Сайт mylift.ru: страница товара по M-артикулу (?code=M…&fn=view). Товар там появляется сразу после заведения в 1С —
