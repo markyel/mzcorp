@@ -50,7 +50,10 @@ class MyPlan extends Component
     #[Computed]
     public function managers(): Collection
     {
-        return $this->canChoose() ? User::role('manager')->orderBy('name')->get(['id', 'name']) : collect();
+        // Все, у кого есть открытые заявки, — не только роль «менеджер» (у Ильи Курзаева другая роль, а заявок больше всех).
+        return $this->canChoose() ? User::query()->whereIn('id', Request::query()->whereNull('merged_into_id')
+            ->whereNotIn('status', ['closed_won', 'closed_lost'])->whereNotNull('assigned_user_id')->distinct()->pluck('assigned_user_id'))
+            ->orderBy('name')->get(['id', 'name']) : collect();
     }
 
     #[Computed]

@@ -1610,8 +1610,9 @@
                         @include('livewire.requests.partials.thread')
                     </div>
 
-                    {{-- Right: Сводка / Refresh / Sticky / Активность --}}
+                    {{-- Right: Рекомендуемый шаг / Сводка / Refresh / Sticky / Активность --}}
                     <div class="space-y-4">
+                        @include('livewire.requests.partials.plan-step')
                         <div class="ds-card">
                             <div class="ds-card-header"><h3>Сводка</h3></div>
                             <div class="ds-card-body">

@@ -96,6 +96,18 @@ class PlanBoard
         return $groups;
     }
 
+    /** Шаг одной заявки — блок «Рекомендуемый шаг» в карточке; null — заявка закрыта или шага ещё нет. */
+    public function forRequest(Request $r, User $viewer): ?array
+    {
+        $pic = \App\Models\RequestPicture::query()->where('request_id', $r->id)->first(['id', 'next_step', 'next_step_key', 'next_step_priority']);
+        if ($pic === null || $pic->next_step === null || in_array($r->status?->value, ['closed_won', 'closed_lost'], true)) {
+            return null;
+        }
+        $mark = PlanStepMark::query()->where('request_id', $r->id)->where('step_key', $pic->next_step_key)->first();
+
+        return $this->row($r, (array) $pic->next_step, (string) $pic->next_step_key, (int) $pic->next_step_priority, $mark, $viewer);
+    }
+
     private function row(Request $r, array $step, string $key, int $priority, ?PlanStepMark $mark, User $viewer): array
     {
         [$label, $tab] = self::ACTIONS[$step['verb'] ?? ''] ?? ['Открыть заявку', 'overview'];
@@ -116,6 +128,8 @@ class PlanBoard
             'described' => (bool) ($step['described'] ?? false),
             'since' => $step['since'] ?? null,
             'button' => $label,
+            'tab' => $tab,
+            'acts' => (bool) ($step['acts'] ?? false),
             'url' => route('requests.show', ['request' => $r->id, 'tab' => $tab]),
             'mark' => $mark ? ['kind' => $mark->kind, 'reason' => $mark->reason, 'until' => $mark->until] : null,
         ];

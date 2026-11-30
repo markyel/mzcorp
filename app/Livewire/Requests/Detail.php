@@ -3090,6 +3090,41 @@ class Detail extends Component
         return $query->firstOrFail();
     }
 
+    /** Рекомендуемый шаг «Моего плана» по этой заявке — блок над «Сводкой» (App\Services\Plan\PlanBoard). */
+    #[Computed]
+    public function planStep(): ?array
+    {
+        try {
+            return app(\App\Services\Plan\PlanBoard::class)->forRequest($this->request, auth()->user());
+        } catch (\Throwable $e) {
+            return null; // шаг — подсказка: без него карточка работает
+        }
+    }
+
+    /** Главная кнопка шага: вкладка заявки, шаг ждёт, когда система увидит результат. */
+    public function planStart(string $stepKey, string $tab): void
+    {
+        abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
+        app(\App\Services\Plan\PlanMarkService::class)->start(auth()->user(), $this->request, $stepKey);
+        $this->tab = in_array($tab, self::TABS, true) ? $tab : 'overview';
+        unset($this->planStep);
+    }
+
+    public function planOffline(string $stepKey, string $reason): void
+    {
+        abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
+        app(\App\Services\Plan\PlanMarkService::class)->offline(auth()->user(), $this->request, $stepKey, $reason);
+        unset($this->planStep);
+    }
+
+    public function planWrong(string $stepKey, string $reason, string $stepText): void
+    {
+        abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
+        app(\App\Services\Plan\PlanMarkService::class)->wrong(auth()->user(), $this->request, $stepKey, $reason, $stepText);
+        unset($this->planStep);
+        $this->dispatch('toast', type: 'success', message: 'Передано РОПу на разбор.');
+    }
+
     public function render()
     {
         // Livewire при ре-гидратации $this->request между запросами теряет

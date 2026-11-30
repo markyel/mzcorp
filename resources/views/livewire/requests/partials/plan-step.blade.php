@@ -1,0 +1,58 @@
+{{-- Рекомендуемый шаг по заявке (тот же, что в «Моём плане») — над «Сводкой». Detail::planStep / planStart / planOffline / planWrong. --}}
+@php
+    $ps = $this->planStep;
+    $M = \App\Services\Plan\PlanMarkService::class;
+    $markKind = $ps['mark']['kind'] ?? null;
+@endphp
+@if($ps)
+    <div class="ds-card" wire:key="plan-step-{{ $ps['step_key'] }}" style="{{ $ps['acts'] && ! $markKind ? 'border-color: var(--accent);' : '' }}">
+        <div class="ds-card-header">
+            <h3>Рекомендуемый шаг</h3>
+            <span class="flex-1"></span>
+            @if($markKind === 'started')
+                <span class="chip chip-info">в работе — ждём результата</span>
+            @elseif($markKind === 'offline')
+                <span class="chip chip-neutral">{{ $ps['mark']['reason'] }}</span>
+            @elseif($markKind === 'wrong')
+                <span class="chip chip-warn">отмечено неверным</span>
+            @elseif($markKind === 'postponed')
+                <span class="chip chip-neutral">отложено</span>
+            @elseif(! $ps['acts'])
+                <span class="chip chip-neutral">ход не за нами</span>
+            @endif
+        </div>
+        <div class="ds-card-body" style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="font-size: 14px; font-weight: 600; color: var(--fg-1);">{{ $ps['action'] }}</div>
+            @if($ps['comment'] !== '')
+                <div style="font-size: 13px; color: var(--fg-1); line-height: 1.45;">{{ $ps['comment'] }}</div>
+            @endif
+            <div style="font-size: 12px; color: var(--fg-3);">Основание: {{ $ps['basis'] }}</div>
+            @if($ps['acts'] && ! in_array($markKind, ['started', 'offline', 'wrong'], true))
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" class="btn btn-sm btn-primary" wire:click="planStart(@js($ps['step_key']), @js($ps['tab']))">{{ $ps['button'] }}</button>
+                    <div x-data="{ open: false }" style="position: relative;" x-on:click.outside="open = false">
+                        <button type="button" class="btn btn-sm" x-on:click="open = ! open">Сделал вне системы</button>
+                        <div x-show="open" x-cloak style="position: absolute; top: 30px; right: 0; z-index: 20; min-width: 210px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
+                            @foreach($M::OFFLINE_REASONS as $key => $text)
+                                <button type="button" x-on:click="open = false" wire:click="planOffline(@js($ps['step_key']), @js($key))"
+                                        style="display: block; width: 100%; text-align: left; padding: 6px 10px; font-size: 13px; border-radius: 6px; background: none; border: 0; cursor: pointer;"
+                                        onmouseover="this.style.background='var(--bg-hover)'" onmouseout="this.style.background='none'">{{ \Illuminate\Support\Str::ucfirst($text) }}</button>
+                            @endforeach
+                        </div>
+                    </div>
+                    <div x-data="{ open: false }" style="position: relative;" x-on:click.outside="open = false">
+                        <button type="button" class="btn btn-sm" x-on:click="open = ! open">Неверно</button>
+                        <div x-show="open" x-cloak style="position: absolute; top: 30px; right: 0; z-index: 20; min-width: 250px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
+                            <div style="padding: 6px 10px; font-size: 11.5px; color: var(--fg-3);">Что не так — уйдёт РОПу</div>
+                            @foreach($M::WRONG_REASONS as $key => $text)
+                                <button type="button" x-on:click="open = false" wire:click="planWrong(@js($ps['step_key']), @js($key), @js($ps['action']))"
+                                        style="display: block; width: 100%; text-align: left; padding: 6px 10px; font-size: 13px; border-radius: 6px; background: none; border: 0; cursor: pointer;"
+                                        onmouseover="this.style.background='var(--bg-hover)'" onmouseout="this.style.background='none'">{{ \Illuminate\Support\Str::ucfirst($text) }}</button>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
+            @endif
+        </div>
+    </div>
+@endif
