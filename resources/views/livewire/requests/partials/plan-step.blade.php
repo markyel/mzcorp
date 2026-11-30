@@ -9,7 +9,9 @@
         <div class="ds-card-header">
             <h3>Рекомендуемый шаг</h3>
             <span class="flex-1"></span>
-            @if($markKind === 'started')
+            @if($ps['stale'])
+                <span class="chip chip-neutral">обновляется</span>
+            @elseif($markKind === 'started')
                 <span class="chip chip-info">в работе — ждём результата</span>
             @elseif($markKind === 'offline')
                 <span class="chip chip-neutral">{{ $ps['mark']['reason'] }}</span>
@@ -21,10 +23,22 @@
                 <span class="chip chip-neutral">ход не за нами</span>
             @endif
         </div>
+        {{-- Шаг устарел (событие после сборки картины) или комментарий ещё пишется — блок сам перепроверяет раз в 15 с,
+             чтобы прежний совет не висел рядом с новым статусом, пока страницу не перезагрузят (MZ2026-03503). --}}
+        @if($ps['stale'] || ($ps['acts'] && ! $ps['described']))
+            <div wire:poll.15s style="display: none"></div>
+        @endif
+        @if($ps['stale'])
+        <div class="ds-card-body" style="font-size: 13px; color: var(--fg-2);">
+            Заявка изменилась — шаг пересчитывается, обычно за несколько секунд. Блок обновится сам.
+        </div>
+        @else
         <div class="ds-card-body" style="display: flex; flex-direction: column; gap: 8px;">
             <div style="font-size: 14px; font-weight: 600; color: var(--fg-1);">{{ $ps['action'] }}</div>
             @if($ps['comment'] !== '')
                 <div style="font-size: 13px; color: var(--fg-1); line-height: 1.45;">{{ $ps['comment'] }}</div>
+            @elseif($ps['acts'] && ! $ps['described'])
+                <div style="font-size: 12px; color: var(--fg-3);">Комментарий готовится…</div>
             @endif
             <div style="font-size: 12px; color: var(--fg-3);">Основание: {{ $ps['basis'] }}</div>
             @if($ps['acts'] && ! in_array($markKind, ['started', 'offline', 'wrong'], true))
@@ -54,5 +68,6 @@
                 </div>
             @endif
         </div>
+        @endif
     </div>
 @endif

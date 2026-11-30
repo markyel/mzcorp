@@ -1498,7 +1498,7 @@ return [
     'request_picture' => [
         'enabled' => (bool) env('REQUEST_PICTURE_ENABLED', true),
         'since' => env('REQUEST_PICTURE_SINCE', '2026-11-09'),
-        'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 120),
+        'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 10),
         // Разбор переписки моделью (вопросы, утверждения, цепочки) — задачей в очереди heavy при новых письмах.
         'dialog_enabled' => (bool) env('REQUEST_PICTURE_DIALOG_ENABLED', true),
         // Совет «напомнить» — когда прошло столько дней (RequestNextStepRules); оплата — за столько дней до срока счёта.

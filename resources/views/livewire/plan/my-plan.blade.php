@@ -38,6 +38,7 @@
                 <h3>Шаг 1 из {{ count($b['next']) + 1 }}</h3>
                 <span class="chip chip-info">{{ $now['verb'] }}</span>
                 @if($now['mark']['kind'] ?? null)<span class="chip chip-neutral">отложено {{ $now['mark']['reason'] }}</span>@endif
+                @if($now['stale'])<span class="chip chip-neutral" title="По заявке было событие — шаг пересчитывается">обновляется</span>@endif
                 @if($now['delegated'])<span class="chip chip-neutral" title="Заявка коллеги, вы её замещаете">замещаете</span>@endif
                 <span style="flex: 1"></span>
                 @if($age($now['since']))<span style="font-size: 12px; color: var(--fg-3);">ждёт {{ $age($now['since']) }}</span>@endif
@@ -112,6 +113,7 @@
                             <div style="font-size: 12px; color: var(--fg-3); max-width: 220px; overflow: hidden; text-overflow: ellipsis;">{{ $r['client'] }}</div>
                         </td>
                         <td style="padding: 8px 12px; white-space: nowrap; text-align: right;">
+                            @if($r['stale'])<span class="chip chip-neutral" title="По заявке было событие — шаг пересчитывается">обновляется</span>@endif
                             @if(($r['mark']['kind'] ?? null) === 'postponed')<span class="chip chip-neutral">отложено</span>@endif
                             @if($age($r['since']))<span class="chip chip-neutral">{{ $age($r['since']) }}</span>@endif
                         </td>
