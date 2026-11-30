@@ -740,7 +740,10 @@ class PriceOffers extends Component
             ->where(fn ($q) => $q->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
                 // Карточка заявки: её запросы — и старше окна.
                 ->when($this->requestId !== null, fn ($q) => $q->orWhere('request_id', $this->requestId)))
-            ->get();
+            ->get()
+            // Снимок — объектом, который модель запоминает: «array» разбирал JSON при каждом обращении, а снимки
+            // 1 311 запросов читают пять вычислений страницы (30.11.2026).
+            ->each(fn (QuotePartsRfq $r) => $r->mergeCasts(['snapshot' => \Illuminate\Database\Eloquent\Casts\AsArrayObject::class]));
     }
 
     /**
@@ -1072,7 +1075,10 @@ class PriceOffers extends Component
     #[Computed]
     public function readiness(): array
     {
-        return app(PriceRefreshReadiness::class)->stats();
+        // Те же запросы, что уже загружены для страницы (снимки разобраны один раз), — только окно запросов.
+        $since = now()->subDays(PriceRefreshReadiness::WINDOW_DAYS);
+
+        return app(PriceRefreshReadiness::class)->stats($this->windowRfqs->filter(fn ($r) => $r->created_at >= $since));
     }
 
     /**
@@ -1542,7 +1548,9 @@ class PriceOffers extends Component
             'review' => $o->review_status,
             'ignored' => $o->ignored_at !== null,
             // Комментарий в выгрузке 1С: поправленный снабжением или собранный.
-            'export_comment' => $o->export_comment ?? \App\Services\Procurement\PriceExportService::offerComment($o),
+            // Собранный комментарий строится в строке на экране (_po-offer): по всем 1 757 предложениям — зря (30.11.2026).
+            'export_comment' => $o->export_comment,
+            'offer' => $o,
             'comment_edited' => $o->export_comment !== null,
             'tiers' => array_map(fn ($t) => isset($t['price']) ? ['price' => (float) $t['price'] * $factor] + $t : $t, (array) ($o->tiers ?? [])),
             'price' => $o->exportPrice(),

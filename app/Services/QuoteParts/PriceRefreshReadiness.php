@@ -28,10 +28,11 @@ class PriceRefreshReadiness
      *
      * @return array<string, array{asked: list<string>, offered: list<string>, declined: list<string>, requested_at: Carbon, rfqs: list<string>}>
      */
-    public function stats(): array
+    /** @param  iterable<QuotePartsRfq>|null  $rfqs  уже загруженные запросы окна (страница «Актуализация цен») */
+    public function stats(?iterable $rfqs = null): array
     {
         $out = [];
-        $rfqs = QuotePartsRfq::query()->where('created_at', '>=', now()->subDays(self::WINDOW_DAYS))->get(['id', 'tag', 'snapshot', 'created_at']);
+        $rfqs ??= QuotePartsRfq::query()->where('created_at', '>=', now()->subDays(self::WINDOW_DAYS))->get(['id', 'tag', 'snapshot', 'created_at']);
         foreach ($rfqs as $rfq) {
             foreach ((array) ($rfq->snapshot['suppliers'] ?? []) as $s) {
                 $key = (string) ($s['external_id'] ?? '');

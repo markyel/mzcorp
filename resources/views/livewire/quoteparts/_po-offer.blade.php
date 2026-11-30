@@ -157,7 +157,8 @@
                 <span class="pa-note" style="color: var(--status-attn-fg)">Нет в каталоге 1С — укажите M-артикул в шапке позиции, когда он станет известен.</span>
             @else
                 {{-- Комментарий в выгрузке 1С: собран из предложения, снабжение может поправить (сохраняется при уходе из поля). --}}
-                <div x-data="{ v: @js((string) ($r['export_comment'] ?? '')), saved: @js((string) ($r['export_comment'] ?? '')) }" class="pa-col" style="gap: 2px">
+                @php $exportComment = (string) ($r['export_comment'] ?? (isset($r['offer']) ? \App\Services\Procurement\PriceExportService::offerComment($r['offer']) : '')); @endphp
+                <div x-data="{ v: @js($exportComment), saved: @js($exportComment) }" class="pa-col" style="gap: 2px">
                     <input type="text" x-model="v" placeholder="комментарий для 1С" class="pa-input" title="Комментарий к этой цене в выгрузке 1С"
                            x-on:blur="if (v !== saved) { saved = v; $wire.saveComment({{ $r['id'] }}, v) }" x-on:keydown.enter="$el.blur()">
                     @if($r['comment_edited'] ?? false)
