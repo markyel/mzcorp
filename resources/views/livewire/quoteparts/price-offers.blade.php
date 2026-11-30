@@ -80,11 +80,20 @@
                 <div class="pa-grid pa-colhead">
                     <span>Поставщик · ответ</span><span style="text-align: right">Цена</span><span>Условия</span><span>Комментарий для 1С</span><span style="text-align: right">Решение</span>
                 </div>
-                @forelse($s['items'] as $it)
+                @php $limit = $shown[$s['key']] ?? \App\Livewire\QuoteParts\PriceOffers::PAGE; $total = $s['items']->count(); @endphp
+                @forelse($s['items']->take($limit) as $it)
                     @include('livewire.quoteparts._po-item', ['it' => $it, 'section' => $s['key']])
                 @empty
                     <div class="pa-empty">{{ $s['empty'] }}</div>
                 @endforelse
+                @if($total > $limit)
+                    <div style="padding: 10px 14px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border-subtle);">
+                        <button type="button" class="btn btn-sm" wire:click="showMore('{{ $s['key'] }}')" wire:loading.attr="disabled">
+                            Показать ещё {{ min(\App\Livewire\QuoteParts\PriceOffers::PAGE, $total - $limit) }}
+                        </button>
+                        <span style="font-size: 12px; color: var(--fg-3);">показано {{ $limit }} из {{ $total }} · поиск ищет по всем</span>
+                    </div>
+                @endif
             </div>
         </div>
     @endforeach

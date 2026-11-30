@@ -12,7 +12,16 @@ use Illuminate\Support\Collection;
  */
 class SupplierKeys
 {
+    /** @var array<string, ?SupplierOrganization> организации по ключу, уже найденные в этом запросе / задаче (scoped, AppServiceProvider) */
+    private array $orgs = [];
+
     public function organization(string $key): ?SupplierOrganization
+    {
+        // Страница «Актуализация цен» спрашивала одни и те же ключи по 180 раз за открытие (30.11.2026).
+        return array_key_exists($key, $this->orgs) ? $this->orgs[$key] : ($this->orgs[$key] = $this->findOrganization($key));
+    }
+
+    private function findOrganization(string $key): ?SupplierOrganization
     {
         $org = SupplierOrganization::query()->where('qp_key', $key)->first();
         if ($org !== null) {

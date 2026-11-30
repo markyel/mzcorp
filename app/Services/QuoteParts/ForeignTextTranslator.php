@@ -20,6 +20,9 @@ class ForeignTextTranslator
 {
     private const CACHE_PREFIX = 'qp:ru:';
 
+    /** @var array<string, string> переводы, уже прочитанные в этом процессе */
+    private static array $memo = [];
+
     public function __construct(private readonly OpenAIChatService $openai) {}
 
     /** Есть иероглифы, кана или хангыль — без перевода не прочитать. */
@@ -37,10 +40,21 @@ class ForeignTextTranslator
     {
         $out = [];
         $todo = [];
-        foreach (array_unique(array_filter($texts, fn ($t) => self::needs($t))) as $text) {
-            $cached = Cache::get(self::CACHE_PREFIX.sha1($text));
-            if (is_string($cached)) {
-                $out[$text] = $cached;
+        $need = array_values(array_unique(array_filter($texts, fn ($t) => self::needs($t))));
+        // Переводы — одним запросом к кэшу и с памятью на процесс: страница «Актуализация цен» читала кэш по одной
+        // фразе — 2 360 запросов и 6–7 с на открытие (30.11.2026).
+        $miss = array_values(array_filter($need, fn ($t) => ! isset(self::$memo[$t])));
+        if ($miss !== []) {
+            $keys = array_combine(array_map(fn ($t) => self::CACHE_PREFIX.sha1($t), $miss), $miss);
+            foreach (Cache::many(array_keys($keys)) as $key => $cached) {
+                if (is_string($cached)) {
+                    self::$memo[$keys[$key]] = $cached;
+                }
+            }
+        }
+        foreach ($need as $text) {
+            if (isset(self::$memo[$text])) {
+                $out[$text] = self::$memo[$text];
             } else {
                 $todo[] = $text;
             }
@@ -49,6 +63,7 @@ class ForeignTextTranslator
         foreach (array_chunk($todo, 40) as $chunk) {
             foreach ($this->ask($chunk) as $text => $ru) {
                 Cache::forever(self::CACHE_PREFIX.sha1($text), $ru);
+                self::$memo[$text] = $ru;
                 $out[$text] = $ru;
             }
         }

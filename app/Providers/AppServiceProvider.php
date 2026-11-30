@@ -15,6 +15,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Один экземпляр на запрос / задачу: память найденных поставщиков не переживает задачу в воркере очереди.
+        $this->app->scoped(\App\Services\Supplier\SupplierKeys::class);
         // Перевод примечания к запросу поставщикам — один на рассылку (запрос / job), не на каждого поставщика.
         $this->app->scoped(\App\Services\Supplier\SupplierNoteTranslator::class);
     }

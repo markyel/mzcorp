@@ -59,6 +59,17 @@ class PriceOffers extends Component
     #[Url(as: 'pf', except: 'all')]
     public string $decision = 'all';
 
+    /** Сколько позиций раздела рисуем сразу (остальные — «Показать ещё»): все 774 давали 16 МБ HTML и 6–7 с (30.11.2026). */
+    public const PAGE = 40;
+
+    /** @var array<string, int> раздел => сколько позиций показано */
+    public array $shown = [];
+
+    public function showMore(string $section): void
+    {
+        $this->shown[$section] = ($this->shown[$section] ?? self::PAGE) + self::PAGE;
+    }
+
     /** Поиск вкладки: артикул, позиция, поставщик, заявка, QP. */
     #[Url(as: 'pq', except: '')]
     public string $q = '';
