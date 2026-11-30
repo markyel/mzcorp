@@ -49,16 +49,6 @@ class RequestNextStepRules
 
         $ours = array_values(array_filter($owed, fn ($o) => $o['who'] === RequestPictureBuilder::WHO_WE));
         usort($ours, fn ($a, $b) => [self::WE_ORDER[self::type($a)], (string) $a['since']] <=> [self::WE_ORDER[self::type($b)], (string) $b['since']]);
-        // КП ждёт ответа на наш вопрос клиенту, заданный уже после того, как КП стало нужно: менеджер сначала уточняет,
-        // статус «Жду клиента» — шаг «Подготовить КП» рядом с ним противоречил (MZ2026-03621, 30.11.2026).
-        $deferredQuote = null;
-        $quote = collect($ours)->first(fn ($o) => self::type($o) === 'quote');
-        if ($quote !== null && collect($owed)->contains(fn ($o) => $o['who'] === RequestPictureBuilder::WHO_CLIENT
-            && (str_starts_with((string) $o['key'], 'ai:q:') || $o['key'] === 'clarification')
-            && (string) $o['since'] >= (string) $quote['since'])) {
-            $deferredQuote = $quote;
-            $ours = array_values(array_filter($ours, fn ($o) => $o !== $quote));
-        }
         if ($ours !== []) {
             $o = $ours[0];
 
@@ -103,7 +93,7 @@ class RequestNextStepRules
 
             return $step('Ждать клиента', $waitClient, $waitClient['what'].' — '.($autoKp
                 ? ($sent ? 'автонапоминание ушло '.RequestPictureBuilder::human($sent['at']).', без ответа заявка закроется сама' : 'автонапоминание уйдёт само')
-                : 'напоминать рано').($deferredQuote !== null ? '; после ответа — '.$deferredQuote['what'] : ''));
+                : 'напоминать рано'));
         }
         if ($waitSupplier !== null) {
             return $step('Ждать поставщика', $waitSupplier, $waitSupplier['what'].' — напоминать рано');
