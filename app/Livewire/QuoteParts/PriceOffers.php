@@ -891,7 +891,16 @@ class PriceOffers extends Component
     #[Computed]
     public function threadCounts(): array
     {
-        $rows = $this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id');
+        if ($this->visibleThreadCounts !== null) {
+            return $this->visibleThreadCounts;
+        }
+
+        return $this->countThreads($this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id'));
+    }
+
+    /** @return array<int, int> предложение => писем в переписке с поставщиком */
+    private function countThreads(Collection $rows): array
+    {
         $snapshots = QuotePartsRfq::query()->whereIn('remote_id', $rows->pluck('rfq_remote_id')->filter()->unique()->values())
             ->get(['remote_id', 'snapshot'])->keyBy('remote_id');
         $out = [];
@@ -1137,7 +1146,6 @@ class PriceOffers extends Component
      */
     private function itemsFrom(Collection $rows, ?Collection $declines = null, ?Collection $unanswered = null, array $aliases = []): Collection
     {
-        $checker = app(PriceRefreshReadiness::class);
         $declinesBySku = ($declines ?? collect())->groupBy('sku');
         $unansweredBySku = ($unanswered ?? collect())->groupBy('sku');
         $bySku = $rows->groupBy(fn ($r) => $r['sku'] ?: 'offer-'.$r['id']);
@@ -1146,39 +1154,27 @@ class PriceOffers extends Component
                 $bySku->put($sku, collect());
             }
         }
-        // Кто отложил ответ («Отвечу позже»): артикул => поставщик => до какого дня и почему.
-        $postponed = $this->allPending->filter(fn ($r) => $r['postponed_until'] !== null)->groupBy('sku')
-            ->map(fn (Collection $g) => $g->mapWithKeys(fn ($r) => [$r['supplier'] => ['until' => $r['postponed_until'], 'note' => $r['postpone_note']]])->all());
 
         return $bySku
-            ->map(function (Collection $offers, string $sku) use ($checker, $declinesBySku, $unansweredBySku, $postponed, $aliases) {
+            ->map(function (Collection $offers, string $sku) use ($declinesBySku, $unansweredBySku, $aliases) {
                 $itemDeclines = $declinesBySku->get($sku, collect())->values();
                 $first = $offers->first() ?? $itemDeclines->first() ?? $unansweredBySku->get($sku)?->first();
-                $st = isset($aliases[$sku]) ? ($this->readiness[$aliases[$sku]] ?? $this->readiness[$sku] ?? null) : ($this->readiness[$sku] ?? null);
                 // Сначала оригиналы, потом копии и аналоги; внутри — дешевле выше.
                 $sorted = $offers->sortBy(fn ($r) => [($r['kind'] ?? 'original') === 'original' ? 0 : 1, $r['rub'] ?? PHP_FLOAT_MAX])->values();
-                // Цены и отказы из писем мимо QuoteParts (MailPriceOffers): в счёт «ответили N из M» — по поставщику один раз.
+                // Цены из писем мимо QuoteParts (MailPriceOffers) — для выбора «Закупаем здесь».
                 $mail = $this->mailBySku[$sku] ?? null;
                 $mailOffers = $mail['offers'] ?? collect();
-                $mailDeclines = ($mail['declines'] ?? collect())->reject(fn ($d) => $offers->contains('key', $d['key']));
-                $count = function (string $what) use ($st, $mail, $offers) {
-                    if ($st === null && $mail === null) {
-                        return null;
-                    }
-                    $keys = array_unique(array_merge($st[$what] ?? [], $mail[$what] ?? []));
-                    if ($what === 'declined') {
-                        $keys = array_diff($keys, $st['offered'] ?? [], $mail['offered'] ?? [], $offers->pluck('key')->filter()->all());
-                    }
-
-                    return count($keys);
-                };
 
                 // Новая позиция (T-…) с M-артикулом от снабжения: выбор и выгрузка — по коду T-…, в 1С — под M-артикулом.
                 $draftSku = $first['cid'] === null && str_starts_with((string) $first['sku'], 'T-') ? ($this->draftSkus[$first['sku']] ?? null) : null;
 
+                // Только то, что нужно счётчикам разделов, решению по позиции и сортировке. Поля строки — «ждём ответ»,
+                // «отложил», «дослать группе», «ответили N из M», сроки — считает details() для позиций на экране:
+                // 774 позиции целиком — 1 с из 2,8 с открытия «Актуализации цен» (30.11.2026).
                 return [
                     'sku' => $first['sku'],
                     'cid' => $first['cid'],
+                    'alias' => $aliases[$sku] ?? null,
                     'draft_sku' => $draftSku,
                     // Ключ выбора «Закупаем здесь»: карточка каталога, иначе код T-… (когда указан M-артикул).
                     'ckey' => $first['cid'] ?? ($draftSku !== null ? $first['sku'] : null),
@@ -1190,25 +1186,88 @@ class PriceOffers extends Component
                     'declines' => $itemDeclines,
                     'best' => $sorted->first(fn ($r) => $r['rub'] !== null && ! $r['stale'] && $r['counts']),
                     'mail' => $mailOffers,
-                    'mail_declines' => $mailDeclines->values(),
-                    'asked' => $count('asked'),
-                    'offered' => $count('offered'),
-                    'declined' => $count('declined'),
-                    'requested_at' => $st['requested_at'] ?? $mail['requested_at'] ?? null,
-                    'wait_until' => $st ? $checker->waitUntil($st['requested_at']) : null,
-                    'rfqs' => $st['rfqs'] ?? [],
-                    // Спросили, а он ни цены, ни отказа: строка «ждём ответ».
-                    'waiting' => $st ? array_values(array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
-                        array_diff($st['asked'], $st['offered'], $st['declined'], $offers->pluck('key')->filter()->all(), $mail['offered'] ?? [], $mail['declined'] ?? []))) : [],
-                    'postponed' => $postponed->get($sku, isset($aliases[$sku]) ? $postponed->get($aliases[$sku], []) : []),
-                    // Спросили у части группы — подсказка «дослать остальным» (только каталожной позиции).
-                    'group_gaps' => $first['cid'] !== null ? $this->groupGaps(array_values(array_unique(array_merge($st['asked'] ?? [], $mail['asked'] ?? [])))) : [],
                     'at' => $offers->merge($itemDeclines)->merge($mailOffers)->max('at') ?? $unansweredBySku->get($sku)?->max('at'),
+                    'detailed' => false,
                 ];
             })
             ->sortByDesc(fn ($i) => $i['at']?->getTimestamp() ?? 0);
     }
 
+    /**
+     * Поля строки позиции — только для тех, что на экране (itemsFrom их не считает): кого спросили и кто ответил,
+     * «ждём ответ», «отложил ответ», «дослать группе», сроки, отказы из писем.
+     *
+     * @param  array<string, mixed>  $it
+     * @return array<string, mixed>
+     */
+    public function details(array $it): array
+    {
+        if ($it['detailed'] ?? true) {
+            return $it;
+        }
+        $sku = (string) $it['sku'];
+        $alias = $it['alias'] ?? null;
+        $st = $alias !== null ? ($this->readiness[$alias] ?? $this->readiness[$sku] ?? null) : ($this->readiness[$sku] ?? null);
+        $mail = $this->mailBySku[$sku] ?? null;
+        $offerKeys = $it['offers']->pluck('key')->filter()->all();
+        $count = function (string $what) use ($st, $mail, $offerKeys) {
+            if ($st === null && $mail === null) {
+                return null;
+            }
+            $keys = array_unique(array_merge($st[$what] ?? [], $mail[$what] ?? []));
+            if ($what === 'declined') {
+                $keys = array_diff($keys, $st['offered'] ?? [], $mail['offered'] ?? [], $offerKeys);
+            }
+
+            return count($keys);
+        };
+        $postponed = $this->postponedBySku;
+
+        return array_merge($it, [
+            'mail_declines' => ($mail['declines'] ?? collect())->reject(fn ($d) => in_array($d['key'], $offerKeys, true))->values(),
+            'asked' => $count('asked'),
+            'offered' => $count('offered'),
+            'declined' => $count('declined'),
+            'requested_at' => $st['requested_at'] ?? $mail['requested_at'] ?? null,
+            'wait_until' => $st ? app(PriceRefreshReadiness::class)->waitUntil($st['requested_at']) : null,
+            'rfqs' => $st['rfqs'] ?? [],
+            // Спросили, а он ни цены, ни отказа: строка «ждём ответ».
+            'waiting' => $st ? array_values(array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
+                array_diff($st['asked'], $st['offered'], $st['declined'], $offerKeys, $mail['offered'] ?? [], $mail['declined'] ?? []))) : [],
+            'postponed' => $postponed[$sku] ?? ($alias !== null ? ($postponed[$alias] ?? []) : []),
+            // Спросили у части группы — подсказка «дослать остальным» (только каталожной позиции).
+            'group_gaps' => $it['cid'] !== null ? $this->groupGaps(array_values(array_unique(array_merge($st['asked'] ?? [], $mail['asked'] ?? [])))) : [],
+            'detailed' => true,
+        ]);
+    }
+
+    /**
+     * Кто отложил ответ («Отвечу позже»): артикул => поставщик => до какого дня и почему.
+     *
+     * @return array<string, array<string, array{until: mixed, note: ?string}>>
+     */
+    #[Computed]
+    public function postponedBySku(): array
+    {
+        return $this->allPending->filter(fn ($r) => $r['postponed_until'] !== null)->groupBy('sku')
+            ->map(fn (Collection $g) => $g->mapWithKeys(fn ($r) => [$r['supplier'] => ['until' => $r['postponed_until'], 'note' => $r['postpone_note']]])->all())->all();
+    }
+
+    /**
+     * Сколько писем в переписке у предложений на экране — для значка у предложения; threadCounts иначе разбирал
+     * снимки запросов по всем предложениям страницы.
+     *
+     * @param  iterable<array<string, mixed>>  $items
+     */
+    public function preloadThreads(iterable $items): void
+    {
+        $rows = collect($items)->flatMap(fn ($it) => $it['offers'])->unique('id');
+        $this->visibleThreadCounts = $this->countThreads($rows);
+        unset($this->threadCounts);
+    }
+
+    /** @var array<int, int>|null */
+    private ?array $visibleThreadCounts = null;
     /**
      * Группы по заявкам: свежий ответ — выше, «Без заявки» — последней. Внутри — позиции с их
      * предложениями, как в «Готово к актуализации» (те позиции здесь не повторяются).

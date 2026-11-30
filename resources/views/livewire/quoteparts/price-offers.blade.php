@@ -26,6 +26,8 @@
         ['key' => 'closed', 'title' => 'Сбор цен завершён', 'chip' => 'ok', 'items' => $this->closedItems, 'count' => $this->closedItems->count(),
             'hint' => 'Найдены по поиску: выгружены в 1С и сняты с экрана. «Вернуть в работу» — позиция снова в списке со всеми предложениями.', 'empty' => null],
     ];
+    // Число писем у предложений — только для позиций на экране (по 40 в разделе).
+    $this->preloadThreads(collect($sections)->flatMap(fn ($s) => $s['items']->take($shown[$s['key']] ?? \App\Livewire\QuoteParts\PriceOffers::PAGE)));
 @endphp
 <div class="pa">
     @include('livewire.quoteparts._po-styles')
