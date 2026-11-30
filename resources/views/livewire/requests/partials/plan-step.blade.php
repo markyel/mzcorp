@@ -5,7 +5,7 @@
     $markKind = $ps['mark']['kind'] ?? null;
 @endphp
 @if($ps)
-    <div class="ds-card" wire:key="plan-step-{{ $ps['step_key'] }}" style="{{ $ps['acts'] && ! $markKind ? 'border-color: var(--accent);' : '' }}">
+    <div class="ds-card" wire:key="plan-step-{{ $ps['step_key'] }}" style="min-width: 0; overflow-wrap: anywhere; {{ $ps['acts'] && ! $markKind ? 'border-color: var(--accent);' : '' }}">
         <div class="ds-card-header">
             <h3>Рекомендуемый шаг</h3>
             <span class="flex-1"></span>

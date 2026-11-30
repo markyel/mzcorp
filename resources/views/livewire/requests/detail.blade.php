@@ -1554,7 +1554,7 @@
                     </div>
                 @endif
 
-                <div class="grid gap-4" style="grid-template-columns: 1.55fr 1fr">
+                <div class="grid gap-4" style="grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr)">
 
                     {{-- Left: Позиции preview + Переписка preview --}}
                     <div class="space-y-4">
