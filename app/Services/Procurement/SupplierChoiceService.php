@@ -147,7 +147,9 @@ class SupplierChoiceService
     public static function keysByEmail(iterable $emails): array
     {
         $emails = collect($emails)->filter()->map(fn ($e) => mb_strtolower(trim((string) $e)))->unique()->values();
-        $known = Supplier::query()->whereIn(\Illuminate\Support\Facades\DB::raw('lower(email)'), $emails)->get(['id', 'email', 'supplier_organization_id'])
+        // Ключ организации — загруженной вместе с адресами (quotepartsKey() иначе спрашивает базу на каждый адрес).
+        $known = Supplier::query()->whereIn(\Illuminate\Support\Facades\DB::raw('lower(email)'), $emails)
+            ->with('organization:id,qp_key')->get(['id', 'email', 'supplier_organization_id'])
             ->mapWithKeys(fn (Supplier $s) => [mb_strtolower($s->email) => $s->quotepartsKey()]);
 
         return $emails->mapWithKeys(fn ($e) => [$e => $known[$e] ?? 'email:'.$e])->all();

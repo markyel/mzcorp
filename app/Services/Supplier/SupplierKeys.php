@@ -64,8 +64,10 @@ class SupplierKeys
      */
     public function names(iterable $keys): Collection
     {
+        $keys = collect($keys)->map(fn ($k) => (string) $k)->unique()->values();
+        $this->preload($keys);
         $out = collect();
-        foreach (collect($keys)->unique()->values() as $key) {
+        foreach ($keys as $key) {
             $org = $this->organization((string) $key);
             if ($org !== null) {
                 $out[$key] = $org->name;
@@ -79,5 +81,22 @@ class SupplierKeys
         }
 
         return $out;
+    }
+
+    /**
+     * Организации по ключам — одним запросом (страница QuoteParts: 90 запросов по одному на ключ, 30.11.2026).
+     * Не найденные по qp_key не запоминаем — их разберёт organization() по прежней схеме ключей.
+     *
+     * @param  Collection<int, string>  $keys
+     */
+    private function preload(Collection $keys): void
+    {
+        $missing = $keys->reject(fn ($k) => array_key_exists($k, $this->orgs))->values();
+        if ($missing->isEmpty()) {
+            return;
+        }
+        foreach (SupplierOrganization::query()->whereIn('qp_key', $missing)->orderBy('id')->get() as $org) {
+            $this->orgs[$org->qp_key] ??= $org;
+        }
     }
 }

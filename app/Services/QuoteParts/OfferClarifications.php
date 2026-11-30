@@ -32,11 +32,9 @@ class OfferClarifications
 
     /**
      * @param  Collection<int, array<string, mixed>>  $rows  строки вкладки (id, key, sku, at, rfq_remote_id, clarify_asked_at, clarify_cleared_at)
-     * @return array<int, array{state:string, asked_at:Carbon, until:Carbon, answered_at:?Carbon}> по id предложения; без уточнения — нет ключа
-     */
-    /**
      * @param  array<int, mixed>|null  $loaded  уже разобранные снимки: remote_id запроса => snapshot («Актуализация цен» —
      *                                         windowRfqs); недостающие догружаем
+     * @return array<int, array{state:string, asked_at:Carbon, until:Carbon, answered_at:?Carbon}> по id предложения; без уточнения — нет ключа
      */
     public function states(Collection $rows, ?CarbonInterface $now = null, ?array $loaded = null): array
     {
@@ -49,7 +47,7 @@ class OfferClarifications
             }
         }
 
-        $out = [];
+        $asks = [];
         foreach ($rows as $r) {
             $thread = collect();
             if ($r['rfq_remote_id'] && ($snap = $snapshots[$r['rfq_remote_id']] ?? null)) {
@@ -64,9 +62,22 @@ class OfferClarifications
             if ($asked === null || (($r['clarify_cleared_at'] ?? null) && $r['clarify_cleared_at']->gte($asked))) {
                 continue;
             }
-            $answeredAt = $thread->where('direction', 'in')->filter(fn ($m) => empty($m['auto']) && $m['ts']->gt($asked))->min('ts')
-                ?? QuotePartsOffer::query()->where('supplier_key', $r['key'])->where('sku', $r['sku'])->where('id', '!=', $r['id'])
-                    ->where('remote_updated_at', '>', $asked)->min('remote_updated_at');
+            $asks[] = [$r, $asked, $thread->where('direction', 'in')->filter(fn ($m) => empty($m['auto']) && $m['ts']->gt($asked))->min('ts')];
+        }
+
+        // Ответ новым предложением — для всех спрошенных без ответа в ветке одним запросом (было по запросу на строку, 30.11.2026).
+        $pending = collect($asks)->filter(fn ($a) => $a[2] === null)->map(fn ($a) => $a[0]);
+        $later = $pending->isEmpty() ? collect() : QuotePartsOffer::query()
+            ->whereIn('supplier_key', $pending->pluck('key')->filter()->unique()->values())
+            ->whereIn('sku', $pending->pluck('sku')->filter()->unique()->values())
+            ->whereNotNull('remote_updated_at')
+            ->get(['id', 'supplier_key', 'sku', 'remote_updated_at'])
+            ->groupBy(fn (QuotePartsOffer $o) => $o->supplier_key.'|'.$o->sku);
+
+        $out = [];
+        foreach ($asks as [$r, $asked, $answeredAt]) {
+            $answeredAt ??= $later->get($r['key'].'|'.$r['sku'], collect())
+                ->filter(fn (QuotePartsOffer $o) => $o->id !== $r['id'] && $o->remote_updated_at->gt($asked))->min('remote_updated_at');
             $until = $this->waitUntil($asked);
             $out[$r['id']] = [
                 'state' => $answeredAt !== null ? self::ANSWERED : ($now->lt($until) ? self::WAITING : self::EXPIRED),
