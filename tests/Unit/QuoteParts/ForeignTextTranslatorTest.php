@@ -76,6 +76,18 @@ class ForeignTextTranslatorTest extends TestCase
         $this->assertNull(QuotePartsPriceService::offerTexts(['description' => '  '])['description']);
     }
 
+    /** 30.11.2026: примечание в названии товара после перевода длиннее колонки — обрезаем, а не роняем синк. */
+    public function test_a_long_translation_is_cut_to_the_column(): void
+    {
+        $name = '一般L-C是默纳克nice3000系统';
+        [$local] = QuotePartsPriceService::localized(QuotePartsPriceService::offerTexts(['product' => ['name' => $name, 'brand' => '品牌']]),
+            [$name => str_repeat('Плата D на объекте может быть кастомной. ', 12), '品牌' => str_repeat('Бренд ', 30)]);
+
+        $this->assertSame(255, mb_strlen($local['product_name']));
+        $this->assertStringEndsWith('…', $local['product_name']);
+        $this->assertSame(100, mb_strlen($local['brand']));
+    }
+
     public function test_supplier_letters_in_chinese_get_text_ru(): void
     {
         $calls = 0;

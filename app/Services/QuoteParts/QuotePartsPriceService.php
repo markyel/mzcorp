@@ -174,46 +174,57 @@ class QuotePartsPriceService
         $translated = app(ForeignTextTranslator::class)->toRussian($texts->flatten()->filter()->values()->all());
 
         foreach ($offers as $i => $o) {
-            $tiers = (array) ($o['tiers'] ?? []);
-            [$local, $originals] = self::localized($texts[$i], $translated);
-            $row = QuotePartsOffer::query()->updateOrCreate(['remote_id' => (int) $o['id']], $local + [
-                'original_texts' => $originals ?: null,
-                'catalog_item_id' => $catalog[$o['item_code'] ?? ''] ?? null,
-                'sku' => $o['item_code'] ?? null,
-                'supplier_key' => $o['supplier'] ?? null,
-                'supplier_name' => $names[$o['supplier'] ?? ''] ?? ($o['supplier'] ?? null),
-                'price' => $tiers[0]['price'] ?? null,
-                'currency' => $o['currency'] ?? null,
-                'tiers' => $tiers,
-                'lead_time_days' => $o['lead_time_days'] ?? null,
-                'valid_until' => $o['valid_until'] ?? null,
-                'kind' => $o['kind'] ?? null,
-                'source_type' => $o['source_type'] ?? null,
-                'status' => $o['status'] ?? null,
-                'superseded' => (bool) ($o['superseded'] ?? false),
-                'remote_updated_at' => $o['updated_at'] ?? now(),
-                // Цена агента — от какого реального поставщика (UniSystem: Sicor, Donati…).
-                'origin_supplier' => isset($o['origin_supplier']) ? mb_substr((string) $o['origin_supplier'], 0, 150) : null,
-                // Базис поставки («EXW Europe» — доставка и пошлина сверху) и за что цена, когда не за единицу (17.11.2026).
-                'incoterm' => isset($o['incoterm']) ? mb_substr((string) $o['incoterm'], 0, 10) : null,
-                'incoterm_place' => isset($o['incoterm_place']) ? mb_substr((string) $o['incoterm_place'], 0, 100) : null,
-                'price_for_qty' => is_numeric($o['price_for']['qty'] ?? null) ? (float) $o['price_for']['qty'] : null,
-                'price_for_unit' => isset($o['price_for']['unit']) ? mb_substr((string) $o['price_for']['unit'], 0, 20) : null,
-                'photos' => (int) ($o['photos'] ?? 0),
-                'rfq_remote_id' => $o['rfq']['id'] ?? null,
-                'rfq_tag' => $o['rfq']['tag'] ?? null,
-                'request_id' => isset($o['rfq']['id'])
-                    ? ($requestByRfq[$o['rfq']['id']] ?? $requestByRef[$o['rfq']['external_ref'] ?? ''] ?? null)
-                    : null,
-            ]);
-            // Не оригинал — на разбор снабжению; то же предложение, уже разобранное раньше (продлённое,
-            // повторённое), наследует решение.
-            if (($o['kind'] ?? 'original') !== 'original' && $row->review_status === null) {
-                $row->forceFill(['review_status' => $this->earlierDecision($row) ?? QuotePartsOffer::REVIEW_PENDING])->save();
+            // Одно предложение с битыми данными не обрывает пачку: остальные доходят до «Снабжения» и заявок.
+            try {
+                $this->storeOffer($o, $texts[$i], $translated, $catalog, $names, $requestByRfq, $requestByRef);
+            } catch (\Throwable $e) {
+                Log::error('QuoteParts offer not stored', ['remote_id' => $o['id'] ?? null, 'item_code' => $o['item_code'] ?? null, 'error' => mb_substr($e->getMessage(), 0, 300)]);
             }
         }
 
         return count($offers);
+    }
+
+    /** Записать один оффер QuoteParts в копию. */
+    private function storeOffer(array $o, array $texts, array $translated, Collection $catalog, Collection $names, Collection $requestByRfq, Collection $requestByRef): void
+    {
+        $tiers = (array) ($o['tiers'] ?? []);
+        [$local, $originals] = self::localized($texts, $translated);
+        $row = QuotePartsOffer::query()->updateOrCreate(['remote_id' => (int) $o['id']], $local + [
+            'original_texts' => $originals ?: null,
+            'catalog_item_id' => $catalog[$o['item_code'] ?? ''] ?? null,
+            'sku' => $o['item_code'] ?? null,
+            'supplier_key' => $o['supplier'] ?? null,
+            'supplier_name' => $names[$o['supplier'] ?? ''] ?? ($o['supplier'] ?? null),
+            'price' => $tiers[0]['price'] ?? null,
+            'currency' => $o['currency'] ?? null,
+            'tiers' => $tiers,
+            'lead_time_days' => $o['lead_time_days'] ?? null,
+            'valid_until' => $o['valid_until'] ?? null,
+            'kind' => $o['kind'] ?? null,
+            'source_type' => $o['source_type'] ?? null,
+            'status' => $o['status'] ?? null,
+            'superseded' => (bool) ($o['superseded'] ?? false),
+            'remote_updated_at' => $o['updated_at'] ?? now(),
+            // Цена агента — от какого реального поставщика (UniSystem: Sicor, Donati…).
+            'origin_supplier' => isset($o['origin_supplier']) ? mb_substr((string) $o['origin_supplier'], 0, 150) : null,
+            // Базис поставки («EXW Europe» — доставка и пошлина сверху) и за что цена, когда не за единицу (17.11.2026).
+            'incoterm' => isset($o['incoterm']) ? mb_substr((string) $o['incoterm'], 0, 10) : null,
+            'incoterm_place' => isset($o['incoterm_place']) ? mb_substr((string) $o['incoterm_place'], 0, 100) : null,
+            'price_for_qty' => is_numeric($o['price_for']['qty'] ?? null) ? (float) $o['price_for']['qty'] : null,
+            'price_for_unit' => isset($o['price_for']['unit']) ? mb_substr((string) $o['price_for']['unit'], 0, 20) : null,
+            'photos' => (int) ($o['photos'] ?? 0),
+            'rfq_remote_id' => $o['rfq']['id'] ?? null,
+            'rfq_tag' => $o['rfq']['tag'] ?? null,
+            'request_id' => isset($o['rfq']['id'])
+                ? ($requestByRfq[$o['rfq']['id']] ?? $requestByRef[$o['rfq']['external_ref'] ?? ''] ?? null)
+                : null,
+        ]);
+        // Не оригинал — на разбор снабжению; то же предложение, уже разобранное раньше (продлённое,
+        // повторённое), наследует решение.
+        if (($o['kind'] ?? 'original') !== 'original' && $row->review_status === null) {
+            $row->forceFill(['review_status' => $this->earlierDecision($row) ?? QuotePartsOffer::REVIEW_PENDING])->save();
+        }
     }
 
     /**
@@ -249,10 +260,18 @@ class QuotePartsPriceService
                 $originals[$field] = $text;
                 $texts[$field] = $translated[$text] !== '' ? $translated[$text] : null;
             }
+            // Перевод длиннее оригинала: китайское примечание в названии товара по-русски не влезало в 255 знаков —
+            // вставка падала и обрывала синк всей пачки, предложения не доходили до «Снабжения» (30.11.2026, оффер 1848).
+            if (isset(self::FIELD_LIMITS[$field]) && $texts[$field] !== null && mb_strlen((string) $texts[$field]) > self::FIELD_LIMITS[$field]) {
+                $texts[$field] = mb_substr((string) $texts[$field], 0, self::FIELD_LIMITS[$field] - 1).'…';
+            }
         }
 
         return [$texts, $originals];
     }
+
+    /** Размеры колонок quoteparts_offers под тексты поставщика. */
+    private const FIELD_LIMITS = ['brand' => 100, 'part_number' => 100, 'product_name' => 255, 'description' => 500];
 
     /** Решение по тому же варианту того же поставщика на эту позицию, если уже было. */
     private function earlierDecision(QuotePartsOffer $offer): ?string
