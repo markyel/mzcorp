@@ -55,10 +55,15 @@ class RequestPictureDialog
                 .($useGist ? 'суть: '.$known[(string) $l['id']] : ($l['snippet'] !== '' ? $l['snippet'] : '(без текста)'))
                 .($l['files'] ? ' [вложено '.count($l['files']).': '.mb_substr(implode(', ', $l['files']), 0, 120).']' : '')];
         }
+        // Позиции — чтобы вопрос клиенту привязать к ним: «пришлите фото разъёма» держит позицию пульта, а не всю
+        // заявку (шаг по этапам позиций, 30.11.2026).
+        $positionList = collect($picture['positions'] ?? [])->where('active', true)
+            ->map(fn ($p) => $p['n'].'. '.mb_substr((string) $p['name'], 0, 90).($p['article'] ? ' ['.$p['article'].']' : ''))->values()->all();
+        $validPositions = collect($picture['positions'] ?? [])->where('active', true)->pluck('n')->map(fn ($n) => (int) $n)->all();
         try {
             $res = $this->chat->chat([
                 ['role' => 'system', 'content' => PictureDialogPrompt::system()],
-                ['role' => 'user', 'content' => PictureDialogPrompt::user((string) $picture['request']['code'], $listing)],
+                ['role' => 'user', 'content' => PictureDialogPrompt::user((string) $picture['request']['code'], $listing, $positionList)],
             ], 'gpt-4o-mini', ['response_format' => ['type' => 'json_object'], 'temperature' => 0, 'max_tokens' => 6000]);
             $a = json_decode((string) ($res['content'] ?? ''), true);
         } catch (\Throwable $e) {
@@ -89,6 +94,7 @@ class RequestPictureDialog
             }
             $ans = $later($q['i'], $q['answer_i'] ?? null);
             $questions[] = ['letter_id' => $id($q['i']), 'at' => $at($q['i']), 'from' => $q['from'], 'to' => $q['to'], 'q' => mb_substr((string) $q['q'], 0, 200),
+                'positions' => array_values(array_intersect(array_map('intval', array_filter((array) ($q['positions'] ?? []), 'is_numeric')), $validPositions)),
                 'answer_letter_id' => $id($ans), 'answered_at' => $at($ans), 'answer' => $ans !== null ? mb_substr((string) ($q['answer'] ?? ''), 0, 200) : null];
         }
         $claims = [];
@@ -122,6 +128,48 @@ class RequestPictureDialog
         ];
     }
 
+    /**
+     * Позиции нашего вопроса клиенту. Модель не назвала позиций (вопрос обо всей заявке — «уточните марку лифта», разбор
+     * до 30.11.2026 позиций не знал) — вопрос держит неопознанные позиции, появившиеся до него: спрашиваем обычно о том,
+     * что не можем опознать, а в заявке с одной позицией вопрос «обо всей заявке» — о ней.
+     *
+     * @return list<int>
+     */
+    private static function askedPositions(array $q, array $picture): array
+    {
+        if (array_filter((array) ($q['positions'] ?? [])) !== []) {
+            return array_map('intval', (array) $q['positions']);
+        }
+
+        return collect($picture['positions'] ?? [])->filter(fn ($p) => ($p['active'] ?? false) && ($p['state'] ?? null) === 'unmatched' && (string) ($p['origin']['at'] ?? '') <= (string) $q['at'])
+            ->pluck('n')->map(fn ($n) => (int) $n)->values()->all();
+    }
+
+    /** Убрать позиции из долгов по ключам (пустой долг — убрать), пересобрав «что» и подробности. */
+    private static function withoutPositions(array $owed, array $keys, array $positions, array $picture): array
+    {
+        $byN = collect($picture['positions'] ?? [])->keyBy('n');
+        $out = [];
+        foreach ($owed as $o) {
+            if (! in_array($o['key'], $keys, true) || array_intersect((array) $o['positions'], $positions) === []) {
+                $out[] = $o;
+
+                continue;
+            }
+            $left = array_values(array_diff((array) $o['positions'], $positions));
+            if ($left === []) {
+                continue;
+            }
+            $nums = implode(', ', $left);
+            $o['positions'] = $left;
+            $o['what'] = $o['key'] === 'quote' ? 'КП по позициям '.$nums : 'опознать позиции '.$nums;
+            $o['detail'] = implode('; ', array_map(fn ($n) => $n.' — '.($o['key'] === 'quote' ? ($byN[$n]['state_label'] ?? '') : RequestPictureBuilder::identifyNeed((array) ($byN[$n] ?? []))), $left));
+            $out[] = $o;
+        }
+
+        return $out;
+    }
+
     /** Разбор → долги, расхождения, суть писем в хронике. */
     public static function apply(array $picture, ?array $dialog): array
     {
@@ -151,9 +199,11 @@ class RequestPictureDialog
         if ($lastClient !== null && in_array((string) $lastClient['id'], $analyzed, true)) {
             $owed = array_values(array_filter($owed, fn ($o) => $o['key'] !== 'reply:client'));
         }
-        $add = function (string $key, string $who, string $to, string $what, ?string $since, ?string $detail = null) use (&$owed) {
-            $owed[] = ['key' => $key, 'who' => $who, 'to' => $to, 'what' => mb_substr($what, 0, 200), 'since' => $since, 'positions' => [], 'detail' => $detail];
+        $add = function (string $key, string $who, string $to, string $what, ?string $since, ?string $detail = null, array $positions = []) use (&$owed) {
+            $owed[] = ['key' => $key, 'who' => $who, 'to' => $to, 'what' => mb_substr($what, 0, 200), 'since' => $since, 'positions' => $positions, 'detail' => $detail];
         };
+        // Позиции, о которых мы спросили клиента и ждём ответа, — ход клиента: из «КП» и «опознать» они уходят.
+        $waiting = [];
         // Просьбу клиента о КП / цене ведут правила по позициям (КП по позициям, ждём цену поставщика, КП отправлено) —
         // второй долг «ответить» из неё не делаем (MZ2026-03287: просили КП, мы спросили размеры — ход у клиента).
         $hasPositions = collect($picture['positions'])->contains('active', true);
@@ -171,14 +221,25 @@ class RequestPictureDialog
                 continue;
             }
             $key = 'ai:q:'.$q['letter_id'];
+            $asked = $q['from'] === 'мы' && $q['to'] === 'клиент' ? self::askedPositions($q, $picture) : [];
+            $waiting = array_merge($waiting, $asked);
             match ($q['from'].'>'.$q['to']) {
                 'клиент>мы' => $add($key, 'we', 'client', 'ответ на вопрос клиента: '.$q['q'], $q['at']),
-                'мы>клиент' => $add($key, 'client', 'we', 'ответ на наш вопрос: '.$q['q'], $q['at']),
+                'мы>клиент' => $add($key, 'client', 'we', 'ответ на наш вопрос: '.$q['q'], $q['at'], null, $asked),
                 'поставщик>мы' => collect($dialog['chains'])->contains(fn ($ch) => $ch['letter_id'] === $q['letter_id'])
                     ? null : $add($key, 'we', 'supplier', 'ответ поставщику: '.$q['q'], $q['at']),
                 'мы>поставщик' => $add($key, 'supplier', 'we', 'ответ на наш вопрос: '.$q['q'], $q['at']),
                 default => null,
             };
+        }
+        $waiting = array_values(array_unique($waiting));
+        // Есть конкретный открытый вопрос клиенту — общий долг «ответы на наши уточняющие вопросы» (по статусу) лишний:
+        // в «Сводке» стоял рядом с ним, а напоминание бралось по нему, без сути вопроса (30.11.2026).
+        if (collect($owed)->contains(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client')) {
+            $owed = array_values(array_filter($owed, fn ($o) => $o['key'] !== 'clarification'));
+        }
+        if ($waiting !== []) {
+            $owed = self::withoutPositions($owed, ['quote', 'identify'], $waiting, $picture);
         }
         foreach ($dialog['chains'] as $ch) {
             if ($ch['asked_client_at'] === null) {

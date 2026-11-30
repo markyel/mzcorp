@@ -1,0 +1,112 @@
+<?php
+
+namespace App\Services\Request\Picture;
+
+/**
+ * Слова картины для менеджера — «Сводка» и основание «Рекомендуемого шага». Без служебных ключей и стрелок: кто, что,
+ * по каким позициям (номер и название), с какого момента. Внутренние формулировки картины («КП по позициям 1, 2 — 1 —
+ * подобрана в каталоге, КП нет; 2 — …») ставили в ступор (30.11.2026).
+ */
+class RequestPictureWords
+{
+    private const PARTY = ['we' => 'Мы', 'client' => 'Клиент', 'supplier' => 'Поставщик'];
+
+    /** Позиция коротко: «2 — Шкив зубчатый электродвигателя». */
+    public static function position(array $picture, int $n, int $limit = 45): string
+    {
+        $p = collect($picture['positions'] ?? [])->firstWhere('n', $n);
+        $name = trim((string) ($p['name'] ?? ''));
+
+        return $n.($name !== '' ? ' — '.self::cut($name, $limit) : '');
+    }
+
+    /** Несколько позиций: до трёх с названиями, остальные — числом. */
+    public static function positions(array $picture, array $ns, int $limit = 45): string
+    {
+        $ns = array_values(array_map('intval', $ns));
+        $shown = array_map(fn ($n) => self::position($picture, $n, $limit), array_slice($ns, 0, 3));
+
+        return implode('; ', $shown).(count($ns) > 3 ? ' и ещё '.self::count(count($ns) - 3) : '');
+    }
+
+    /** @return array{who: string, text: string} строка «Должны»: кто и что, простыми словами */
+    public static function owed(array $o, array $picture): array
+    {
+        $key = (string) $o['key'];
+        $what = (string) $o['what'];
+        $ps = array_map('intval', (array) ($o['positions'] ?? []));
+        $text = match (true) {
+            $key === 'quote' => 'КП: '.self::positions($picture, $ps),
+            $key === 'identify' => 'опознать: '.self::positions($picture, $ps),
+            $key === 'reply:client' => 'ответить на письмо клиента',
+            $key === 'clarification' => 'ответы на наши уточняющие вопросы',
+            str_starts_with($key, 'ai:q:') && $o['who'] === 'client' => 'ответ на наш вопрос «'.self::after($what, 'ответ на наш вопрос:').'»'.($ps === [] ? '' : (count($ps) > 4 ? ' ('.self::count(count($ps)).')' : ' (поз. '.implode(', ', $ps).')')),
+            str_starts_with($key, 'ai:q:') && $o['who'] === 'we' && $o['to'] === 'client' => 'ответить на вопрос клиента «'.self::after($what, 'ответ на вопрос клиента:').'»',
+            str_starts_with($key, 'ai:q:') && $o['who'] === 'we' => 'ответить поставщику на «'.self::after($what, 'ответ поставщику:').'»',
+            default => $what,
+        };
+
+        return ['who' => self::PARTY[$o['who']] ?? (string) $o['who'], 'text' => self::upper($text)];
+    }
+
+    /**
+     * Основание шага по позициям — по этапам, строками: что готово к КП, что опознать и чего не хватает, о чём ждём
+     * клиента и поставщика.
+     */
+    public static function positionsBasis(array $picture): string
+    {
+        $owed = collect($picture['owed'] ?? []);
+        $lines = [];
+        if ($q = $owed->firstWhere('key', 'quote')) {
+            $lines[] = 'Готово к КП: '.self::positions($picture, $q['positions']);
+        }
+        if ($i = $owed->firstWhere('key', 'identify')) {
+            $byN = collect($picture['positions'] ?? [])->keyBy('n');
+            $lines[] = 'Опознать: '.implode('; ', array_map(fn ($n) => self::position($picture, (int) $n).' ('.self::need((array) ($byN[$n] ?? [])).')', array_slice((array) $i['positions'], 0, 3)))
+                .(count((array) $i['positions']) > 3 ? ' и ещё '.self::count(count((array) $i['positions']) - 3) : '');
+        }
+        foreach ($owed->filter(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client' && ! empty($o['positions'])) as $o) {
+            $lines[] = 'Ждём клиента: '.self::positions($picture, $o['positions'], 35).' — «'.self::after((string) $o['what'], 'ответ на наш вопрос:').'», спросили '.RequestPictureBuilder::human($o['since']);
+        }
+        $waiting = collect($picture['positions'] ?? [])->where('active', true)->where('state', 'waiting_supplier')->pluck('n')->all();
+        if ($waiting !== []) {
+            $lines[] = 'Ждём цену поставщика: '.self::positions($picture, $waiting);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /** Чего не хватает, чтобы опознать позицию. */
+    private static function need(array $p): string
+    {
+        $missing = (array) ($p['identification']['missing'] ?? []);
+        if (trim((string) ($p['article'] ?? '')) === '' && $missing !== []) {
+            return 'нужны: '.mb_strtolower(implode(', ', array_slice($missing, 0, 3)));
+        }
+
+        return trim((string) ($p['article'] ?? '')) !== '' ? 'есть артикул — запросить цену у поставщиков' : 'подобрать по описанию';
+    }
+
+    /** «16 позиций». */
+    private static function count(int $n): string
+    {
+        $w = $n % 10 === 1 && $n % 100 !== 11 ? 'позиция' : (in_array($n % 10, [2, 3, 4], true) && ! in_array($n % 100, [12, 13, 14], true) ? 'позиции' : 'позиций');
+
+        return $n.' '.$w;
+    }
+
+    private static function after(string $s, string $prefix): string
+    {
+        return trim(str_starts_with($s, $prefix) ? mb_substr($s, mb_strlen($prefix)) : $s, " .\t");
+    }
+
+    private static function upper(string $s): string
+    {
+        return mb_strtoupper(mb_substr($s, 0, 1)).mb_substr($s, 1);
+    }
+
+    private static function cut(string $s, int $limit): string
+    {
+        return mb_strlen($s) > $limit ? rtrim(mb_substr($s, 0, $limit - 1)).'…' : $s;
+    }
+}

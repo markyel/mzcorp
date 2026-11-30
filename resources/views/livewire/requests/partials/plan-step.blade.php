@@ -40,7 +40,12 @@
             @elseif($ps['acts'] && ! $ps['described'])
                 <div style="font-size: 12px; color: var(--fg-3);">Комментарий готовится…</div>
             @endif
-            <div style="font-size: 12px; color: var(--fg-3);">Основание: {{ $ps['basis'] }}</div>
+            {{-- Основание: по позициям — строками по этапам (готово к КП / опознать / ждём клиента), иначе одной фразой. --}}
+            @if(str_contains($ps['basis'], "\n"))
+                <div style="font-size: 12.5px; color: var(--fg-2); white-space: pre-line; line-height: 1.5;">{{ $ps['basis'] }}</div>
+            @elseif($ps['basis'] !== '')
+                <div style="font-size: 12px; color: var(--fg-3);">Почему: {{ $ps['basis'] }}</div>
+            @endif
             @if($ps['acts'] && ! in_array($markKind, ['started', 'offline', 'wrong'], true))
                 <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
                     <button type="button" class="btn btn-sm btn-primary" wire:click="planStart(@js($ps['step_key']), @js($ps['tab']))">{{ $ps['button'] }}</button>

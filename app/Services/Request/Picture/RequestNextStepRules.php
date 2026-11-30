@@ -21,7 +21,8 @@ class RequestNextStepRules
     public const REPLY_FAMILY = ['Ответить клиенту', 'Выставить счёт', 'Исправить счёт', 'Подготовить отгрузку'];
 
     /** Наши долги по важности (меньше — раньше). */
-    private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'supplier' => 7];
+    /** КП по готовым позициям — раньше, чем опознание остальных: КП на готовые сразу, остальные продолжаем (30.11.2026). */
+    private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'identify' => 7, 'supplier' => 8];
 
     /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
     /**
@@ -32,6 +33,8 @@ class RequestNextStepRules
     public static function decide(array $picture, Carbon $now, array $auto = []): array
     {
         $owed = (array) ($picture['owed'] ?? []);
+        // Основание — словами для менеджера (RequestPictureWords), не служебными формулировками картины.
+        $w = fn (array $o) => RequestPictureWords::owed($o, $picture)['text'];
         $step = fn (string $verb, ?array $o, string $why, array $family = []) => ['verb' => $verb, 'owed' => $o, 'family' => $family ?: [$verb], 'why' => $why];
 
         foreach ((array) ($picture['dialog']['claims'] ?? []) as $c) {
@@ -53,13 +56,13 @@ class RequestNextStepRules
             $o = $ours[0];
 
             return match (self::type($o)) {
-                'reply' => $step('Ответить клиенту', $o, $o['what'], self::REPLY_FAMILY),
-                'shipment' => $step('Подготовить отгрузку', $o, $o['what']),
-                'chain' => $step($o['to'] === RequestPictureBuilder::WHO_SUPPLIER ? 'Переслать поставщику ответ клиента' : 'Спросить клиента (вопрос поставщика)', $o, $o['what']),
-                'rejected' => $step('Предложить замену', $o, $o['what']),
-                'invoice' => $step('Выставить счёт', $o, $o['what']),
-                'quote' => $step(self::quoteVerb($picture, $o), $o, $o['what'].($o['detail'] ? ' — '.$o['detail'] : '')),
-                default => $step('Ответить поставщику', $o, $o['what']),
+                'reply' => $step('Ответить клиенту', $o, $w($o), self::REPLY_FAMILY),
+                'shipment' => $step('Подготовить отгрузку', $o, $w($o)),
+                'chain' => $step($o['to'] === RequestPictureBuilder::WHO_SUPPLIER ? 'Переслать поставщику ответ клиента' : 'Спросить клиента (вопрос поставщика)', $o, $w($o)),
+                'rejected' => $step('Предложить замену', $o, $w($o)),
+                'invoice' => $step('Выставить счёт', $o, $w($o)),
+                'quote', 'identify' => $step(self::quoteVerb($picture, $o), $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
+                default => $step('Ответить поставщику', $o, $w($o)),
             };
         }
 
@@ -71,19 +74,19 @@ class RequestNextStepRules
             if ($o['who'] === RequestPictureBuilder::WHO_CLIENT) {
                 $waitClient ??= $o;
                 if (str_starts_with($key, 'payment:') && ($o['due'] ?? null) && Carbon::parse($o['due'])->diffInHours($now, false) > -24 * (float) ($days['payment_due'] ?? 1)) {
-                    return $step('Напомнить об оплате', $o, $o['what'].', срок до '.RequestPictureBuilder::human($o['due']));
+                    return $step('Напомнить об оплате', $o, $w($o).', срок до '.RequestPictureBuilder::human($o['due']));
                 }
                 if (str_starts_with($key, 'decision:') && ! in_array('quote_followup_reminder', $auto, true) && $age($o['since']) >= (float) ($days['quote_decision'] ?? 3)) {
-                    return $step('Напомнить клиенту о КП', $o, $o['what']);
+                    return $step('Напомнить клиенту о КП', $o, $w($o));
                 }
                 if ((str_starts_with($key, 'ai:q:') || $key === 'clarification') && $age($o['since']) >= (float) ($days['client_answer'] ?? 2)) {
-                    return $step('Напомнить про уточнение', $o, $o['what']);
+                    return $step('Напомнить про уточнение', $o, $w($o).' — ждём с '.RequestPictureBuilder::human($o['since']));
                 }
             } elseif ($o['who'] === RequestPictureBuilder::WHO_SUPPLIER) {
                 $waitSupplier ??= $o;
                 // Запрос через QuoteParts менеджер не напоминает (поставщикам пишет площадка) — только ждём.
                 if (! str_contains((string) $o['what'], 'QuoteParts') && $age($o['since']) >= (float) ($days['supplier_price'] ?? 2)) {
-                    return $step('Напомнить поставщику', $o, $o['what']);
+                    return $step('Напомнить поставщику', $o, $w($o).' — ждём с '.RequestPictureBuilder::human($o['since']));
                 }
             }
         }
@@ -91,12 +94,12 @@ class RequestNextStepRules
             $autoKp = str_starts_with((string) $waitClient['key'], 'decision:') && in_array('quote_followup_reminder', $auto, true);
             $sent = $autoKp ? collect($picture['letters'] ?? [])->last(fn ($l) => $l['who'] === 'auto' && $l['at'] > (string) $waitClient['since']) : null;
 
-            return $step('Ждать клиента', $waitClient, $waitClient['what'].' — '.($autoKp
+            return $step('Ждать клиента', $waitClient, $w($waitClient).' — '.($autoKp
                 ? ($sent ? 'автонапоминание ушло '.RequestPictureBuilder::human($sent['at']).', без ответа заявка закроется сама' : 'автонапоминание уйдёт само')
                 : 'напоминать рано'));
         }
         if ($waitSupplier !== null) {
-            return $step('Ждать поставщика', $waitSupplier, $waitSupplier['what'].' — напоминать рано');
+            return $step('Ждать поставщика', $waitSupplier, $w($waitSupplier).' — напоминать рано');
         }
 
         return $step('Ничего не делать', null, 'долгов нет');
@@ -130,6 +133,7 @@ class RequestNextStepRules
             str_starts_with($key, 'ai:rejected:') => 'rejected',
             $key === 'invoice' => 'invoice',
             $key === 'quote' => 'quote',
+            $key === 'identify' => 'identify',
             default => 'supplier',
         };
     }

@@ -68,9 +68,10 @@
             <div style="{{ $label }}">Должны</div>
             <div style="display: flex; flex-direction: column; gap: 3px;">
                 @forelse($owed->take(5) as $o)
+                    @php $ow = \App\Services\Request\Picture\RequestPictureWords::owed($o, $p); @endphp
                     <div>
-                        <span style="color: {{ $o['who'] === 'we' ? 'var(--red-700, #b91c1c)' : 'var(--fg-2)' }}; font-weight: {{ $o['who'] === 'we' ? 600 : 400 }};">{{ $party[$o['who']] ?? $o['who'] }} → {{ $to[$o['to']] ?? $o['to'] }}:</span>
-                        {{ $o['what'] }}
+                        <span style="color: {{ $o['who'] === 'we' ? 'var(--red-700, #b91c1c)' : 'var(--fg-2)' }}; font-weight: {{ $o['who'] === 'we' ? 600 : 400 }};">{{ $ow['who'] }}:</span>
+                        {{ $ow['text'] }}
                         <span style="font-size: 12px; color: var(--fg-3);">· {{ $days($o['since']) }}@if(! empty($o['due'])) · срок до {{ $d($o['due']) }}@endif</span>
                     </div>
                 @empty
@@ -124,7 +125,7 @@
                 <div style="{{ $label }}">Переписка</div>
                 <div style="display: flex; flex-direction: column; gap: 3px;">
                     @foreach($openQ->take(3) as $q)
-                        <div><span style="color: var(--fg-3);">без ответа · {{ $q['from'] }} → {{ $q['to'] }}, {{ $d($q['at']) }}:</span> {{ $q['q'] }}</div>
+                        <div><span style="color: var(--fg-3);">{{ $q['from'] === 'мы' ? 'Ждём ответа '.($q['to'] === 'клиент' ? 'клиента' : 'поставщика') : ($q['from'] === 'клиент' ? 'Клиент спросил' : 'Поставщик спросил') }}, {{ $d($q['at']) }}:</span> «{{ rtrim($q['q'], '.') }}»</div>
                     @endforeach
                     @foreach($claims->take(3) as $c)
                         <div><span style="color: var(--fg-3);">клиент {{ $d($c['at']) }}:</span> {{ $c['kind'] }} — {{ $c['text'] }}</div>
@@ -149,7 +150,16 @@
         @if($last)
             <div style="{{ $row }}">
                 <div style="{{ $label }}">Последнее</div>
-                <div><span style="font-size: 12px; color: var(--fg-3);">{{ $d($last['at']) }}</span> {{ \Illuminate\Support\Str::limit($last['text'], 160) }}</div>
+                @php
+                    // Статус — без служебных пометок («AI detector: …», «Авто-распределение после парсинга позиций»).
+                    $lastText = (string) $last['text'];
+                    if (($last['kind'] ?? null) === 'status' && preg_match('/^статус: .*?→\s*(.+?)(?:\s+—\s+(.*))?$/u', $lastText, $sm)) {
+                        $why = trim(preg_replace('/^AI detector:\s*/u', '', (string) ($sm[2] ?? '')));
+                        $why = $why === 'Авто-распределение после парсинга позиций.' || $why === 'Авто-распределение после парсинга позиций' ? 'назначена автоматически' : $why;
+                        $lastText = 'Статус «'.trim($sm[1]).'»'.($why !== '' ? ' — '.mb_strtolower(mb_substr($why, 0, 1)).mb_substr(rtrim($why, '.'), 1) : '');
+                    }
+                @endphp
+                <div><span style="font-size: 12px; color: var(--fg-3);">{{ $d($last['at']) }}</span> {{ \Illuminate\Support\Str::limit($lastText, 160) }}</div>
             </div>
         @endif
 

@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\DB;
 class RequestPictureBuilder
 {
     /** Меняется вместе со структурой картины — картины прошлой версии пересобираются. */
-    public const VERSION = 3;
+    public const VERSION = 4;
 
     public const WHO_CLIENT = 'client';
     public const WHO_WE = 'we';
@@ -543,6 +543,17 @@ class RequestPictureBuilder
 
     // ── Кто кому что должен (правила; вопросы и утверждения из текста писем — этап ИИ) ─────────────────────────
 
+    /** Что нужно, чтобы опознать позицию: данные от клиента или (артикул есть) цена у поставщиков. */
+    public static function identifyNeed(array $p): string
+    {
+        $missing = (array) ($p['identification']['missing'] ?? []);
+        if (trim((string) ($p['article'] ?? '')) === '' && $missing !== []) {
+            return 'нужны данные от клиента: '.implode(', ', array_slice($missing, 0, 3));
+        }
+
+        return trim((string) ($p['article'] ?? '')) !== '' ? 'артикул '.$p['article'].' — цена у поставщиков' : 'подобрать по описанию';
+    }
+
     private function owed(Request $r, array $positions, array $documents, Collection $invoices, array $suppliers, array $letters, Collection $offers): array
     {
         $st = $r->status?->value;
@@ -553,11 +564,19 @@ class RequestPictureBuilder
         $nums = fn (array $ps) => implode(', ', array_map(fn ($p) => $p['n'], $ps));
         $since = fn (array $ps) => min(array_map(fn ($p) => $p['origin']['at'] ?? '', $ps));
 
-        // Мы должны КП: позиции без КП, по которым не ждём поставщика.
-        $noKp = array_values(array_filter($positions, fn ($p) => $p['active'] && in_array($p['state'], ['unmatched', 'matched', 'supplier_price'], true)));
-        if ($noKp !== []) {
-            $out[] = ['key' => 'quote', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'КП по позициям '.$nums($noKp), 'since' => $since($noKp),
-                'positions' => array_column($noKp, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $noKp))];
+        // По этапам позиции: КП — только по готовым (подобрана в каталоге, есть цена поставщика); неопознанные — сначала
+        // опознать (данные у клиента или цена у поставщиков). Не опознали — КП не дать (30.11.2026: «КП по позициям
+        // 1, 2, 3», где 2 и 3 не опознаны, а про 3 мы ждём фото от клиента, — шаг «Подготовить КП» был неверным).
+        // Позиции, о которых мы спросили клиента, переводит в ожидание клиента разбор переписки (RequestPictureDialog).
+        $ready = array_values(array_filter($positions, fn ($p) => $p['active'] && in_array($p['state'], ['matched', 'supplier_price'], true)));
+        if ($ready !== []) {
+            $out[] = ['key' => 'quote', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'КП по позициям '.$nums($ready), 'since' => $since($ready),
+                'positions' => array_column($ready, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $ready))];
+        }
+        $unknown = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'unmatched'));
+        if ($unknown !== []) {
+            $out[] = ['key' => 'identify', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'опознать позиции '.$nums($unknown), 'since' => $since($unknown),
+                'positions' => array_column($unknown, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.self::identifyNeed($p), $unknown))];
         }
         // Поставщик должен цену: запрос без ответа.
         $waiting = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'waiting_supplier'));

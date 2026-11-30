@@ -44,4 +44,33 @@ class RequestPictureDialogApplyTest extends TestCase
         $this->assertSame('клиент: пишет, что 4 шт вчера оплатили', $p['chronicle'][0]['text']);
         $this->assertFalse($p['dialog']['stale']);
     }
+
+    public function test_positions_we_asked_the_client_about_wait_for_the_client_and_the_rest_go_on(): void
+    {
+        // MZ2026-03621: пульт SJEC подобран, шкив не опознан, про пульт управления спросили фото разъёма.
+        $pos = fn (int $n, string $state, array $missing = []) => ['n' => $n, 'active' => true, 'state' => $state, 'state_label' => $state, 'article' => null,
+            'name' => "поз $n", 'origin' => ['at' => '2026-11-30 16:18'], 'identification' => $missing ? ['missing' => $missing] : null];
+        $picture = [
+            'request' => ['id' => 1, 'code' => 'MZ2026-03621', 'status' => 'awaiting_client_clarification'],
+            'positions' => [$pos(1, 'matched'), $pos(2, 'unmatched', ['Диаметр и ручьи']), $pos(3, 'unmatched')],
+            'documents' => [],
+            'owed' => [
+                ['key' => 'quote', 'who' => 'we', 'to' => 'client', 'what' => 'КП по позициям 1', 'since' => '2026-11-30 16:18', 'positions' => [1], 'detail' => null],
+                ['key' => 'identify', 'who' => 'we', 'to' => 'client', 'what' => 'опознать позиции 2, 3', 'since' => '2026-11-30 16:18', 'positions' => [2, 3], 'detail' => null],
+            ],
+            'discrepancies' => [],
+            'letters' => [['id' => 9, 'who' => 'we_client', 'at' => '2026-11-30 17:00', 'copies' => 1, 'request' => null, 'from' => 'x@y.ru', 'to' => [], 'subject' => '', 'snippet' => '', 'files' => [], 'origin' => false, 'channel' => 'почта']],
+            'chronicle' => [],
+        ];
+        $dialog = ['fingerprint' => RequestPictureDialog::fingerprint($picture), 'letter_ids' => [9], 'analyzed_until' => '2026-11-30 17:00', 'gists' => [], 'claims' => [], 'chains' => [],
+            'questions' => [['letter_id' => 9, 'at' => '2026-11-30 17:00', 'from' => 'мы', 'to' => 'клиент', 'q' => 'Пришлите фото ответного разъёма', 'positions' => [3], 'answer_letter_id' => null]]];
+
+        $owed = collect(RequestPictureDialog::apply($picture, $dialog)['owed'])->keyBy('key');
+
+        $this->assertSame([1], $owed['quote']['positions']);
+        $this->assertSame([2], $owed['identify']['positions']);
+        $this->assertSame('опознать позиции 2', $owed['identify']['what']);
+        $this->assertSame([3], $owed['ai:q:9']['positions']);
+        $this->assertSame('client', $owed['ai:q:9']['who']);
+    }
 }
