@@ -100,4 +100,21 @@ class RequestNextStepRulesTest extends TestCase
         $this->assertSame('Запросить цену у поставщиков', RequestNextStepRules::decide($quote(['state' => 'unmatched', 'article' => 'LC1D188', 'identification' => ['missing' => ['Марка лифта']]]), $this->now)['verb']);
         $this->assertSame('Ничего не делать', RequestNextStepRules::decide($this->picture([]), $this->now)['verb']);
     }
+
+    public function test_the_quote_waits_for_the_answer_to_our_later_question(): void
+    {
+        $pos = [['n' => 1, 'active' => true, 'flags' => [], 'state' => 'matched', 'article' => null, 'identification' => null]];
+        $quote = $this->owed('quote', 'we', 'client', 'КП по позициям 1', '2026-11-29 08:00', ['positions' => [1]]);
+        $asked = fn (string $since) => $this->owed('ai:q:7', 'client', 'we', 'ответ на наш вопрос: Пришлите фото разъёма', $since);
+
+        // Спросили после того, как КП стало нужно, — ждём ответа, потом КП.
+        $step = RequestNextStepRules::decide($this->picture([$quote, $asked('2026-11-29 09:00')], $pos), $this->now);
+        $this->assertSame('Ждать клиента', $step['verb']);
+        $this->assertStringContainsString('после ответа — КП по позициям 1', $step['why']);
+        // Не ответил два дня — напомнить про уточнение.
+        $oldQuote = ['since' => '2026-11-25 08:00'] + $quote;
+        $this->assertSame('Напомнить про уточнение', RequestNextStepRules::decide($this->picture([$oldQuote, $asked('2026-11-26 09:00')], $pos), $this->now)['verb']);
+        // Вопрос задан раньше, чем появилось КП (клиент потом добавил позиции), — КП за нами.
+        $this->assertSame('Подготовить КП', RequestNextStepRules::decide($this->picture([$quote, $asked('2026-11-28 09:00')], $pos), $this->now)['verb']);
+    }
 }

@@ -41,6 +41,8 @@
         <h3>Сводка</h3>
         <span class="flex-1"></span>
         @if($rp['stale'])<span class="chip chip-neutral">обновляется</span>@endif
+        {{-- Карточка открыта давно, а заявка изменилась в фоне — сводка и шаг подтянутся сами (Detail::pictureCheck). --}}
+        <div wire:poll.30s="pictureCheck" style="display: none"></div>
     </div>
     <div class="ds-card-body" style="padding-top: 4px; font-size: 13px; color: var(--fg-1);">
         {{-- Позиции --}}

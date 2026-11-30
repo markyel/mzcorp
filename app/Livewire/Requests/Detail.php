@@ -130,6 +130,9 @@ class Detail extends Component
     /** Предупреждение после «Мяч у клиента»: последнее письмо клиента, похоже, без ответа. */
     public ?string $ballWarning = null;
 
+    /** Версия картины заявки на экране (request_pictures.updated_at) — pictureCheck() сверяет с базой. */
+    public ?string $pictureSeen = null;
+
     /** Открыта карточка клиента у адреса в шапке (контрагенты, скидки, статистика). */
     public bool $clientCardOpen = false;
 
@@ -3099,10 +3102,11 @@ class Detail extends Component
     #[Computed]
     public function requestPicture(): ?array
     {
-        $p = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->first(['picture', 'built_at']);
+        $p = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->first(['picture', 'built_at', 'updated_at']);
         if ($p === null) {
             return null;
         }
+        $this->pictureSeen = $p->updated_at?->toDateTimeString();
         $last = $this->request->last_activity_at;
 
         return ['picture' => (array) $p->picture, 'stale' => $last !== null && $p->built_at !== null && $last->gt($p->built_at)];
@@ -3117,6 +3121,23 @@ class Detail extends Component
         } catch (\Throwable $e) {
             return null; // шаг — подсказка: без него карточка работает
         }
+    }
+
+    /**
+     * Картина пересобралась в фоне (письмо, статус от детектора, ответ поставщика) — перерисовать карточку, иначе
+     * ответ без отрисовки. Открытая заранее карточка показывала сводку и шаг до смены статуса рядом с новым статусом
+     * (MZ2026-03621, 30.11.2026).
+     */
+    public function pictureCheck(): void
+    {
+        $at = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->value('updated_at');
+        if ($at === null || \Illuminate\Support\Carbon::parse($at)->toDateTimeString() === $this->pictureSeen) {
+            $this->skipRender();
+
+            return;
+        }
+        $this->request->refresh();
+        unset($this->requestPicture, $this->planStep);
     }
 
     /** Главная кнопка шага: вкладка заявки, шаг ждёт, когда система увидит результат. */
