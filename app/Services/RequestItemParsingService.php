@@ -1311,7 +1311,8 @@ PROMPT;
         $imageAttachments = $attachments->filter(function ($a) {
             $mime = strtolower((string) $a->mime_type);
             return str_starts_with($mime, 'image/')
-                && !in_array($mime, ['image/heic', 'image/heif'], true);
+                && !in_array($mime, ['image/heic', 'image/heif'], true)
+                && ! self::isOwnEmbeddedImage($a);
         });
 
         // 1a) Unified path для лёгких писем (≤8 фото, без heavy structured-вложений).
@@ -2931,6 +2932,73 @@ PROMPT;
      *
      * @return array{new: array, duplicates: int}
      */
+    /**
+     * Наши логотип и картинка рекламного блока из подписи менеджера: клиент отвечает с цитатой, и они приходят
+     * вложениями его письма — разбор принимал их за фото клиента (MZ2026-03621, 30.11.2026).
+     */
+    public static function isOwnEmbeddedImage(object $attachment): bool
+    {
+        $own = [\App\Services\Mail\OutgoingMailMimeBuilder::LOGO_CID, \App\Services\Marketing\MarketingBlockService::IMAGE_CID];
+        $cid = trim((string) ($attachment->content_id ?? ''), "<> \t");
+        $cid = explode('@', $cid)[0];
+        $name = pathinfo((string) ($attachment->filename ?? ''), PATHINFO_FILENAME);
+
+        return in_array($cid, $own, true) || in_array($name, $own, true);
+    }
+
+    /**
+     * Наши коды позиций: артикул подобранной карточки и карточек в строках наших КП, сматченных с позицией.
+     *
+     * @return array<int, list<string>> id позиции => коды M#####
+     */
+    public static function ourSkusByItem(Collection $items): array
+    {
+        $ids = $items->pluck('id')->filter()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+        $out = [];
+        foreach (\App\Models\RequestItem::query()->whereIn('id', $ids)->with('catalogItem:id,sku')->get(['id', 'catalog_item_id']) as $it) {
+            if ($it->catalogItem?->sku) {
+                $out[(int) $it->id][] = (string) $it->catalogItem->sku;
+            }
+        }
+        foreach (\App\Models\OutboundQuoteItem::query()->whereIn('matched_request_item_id', $ids)->whereNotNull('matched_catalog_item_id')
+            ->with('catalogItem:id,sku')->get(['id', 'matched_request_item_id', 'matched_catalog_item_id']) as $q) {
+            if ($q->catalogItem?->sku) {
+                $out[(int) $q->matched_request_item_id][] = (string) $q->catalogItem->sku;
+            }
+        }
+
+        return array_map(fn ($s) => array_values(array_unique($s)), $out);
+    }
+
+    /** Слова, за которыми нет вида изделия: строка-код («Запасная часть M21595») может уточнять что угодно. */
+    private const GENERIC_ITEM_WORDS = ['запасная', 'запчасть', 'товар', 'позиция', 'артикул', 'деталь', 'изделие', 'комплектующие'];
+
+    /**
+     * Новая строка — другой вид изделия, чем позиция (первое слово названия по основе), и общего артикула нет.
+     *
+     * @param  array<string, mixed>  $new
+     */
+    public static function otherKindOf(array $new, object $target): bool
+    {
+        $first = fn (string $s) => (string) (preg_split('/[^\p{L}]+/u', mb_strtolower(trim($s)), -1, PREG_SPLIT_NO_EMPTY)[0] ?? '');
+        $kind = $first((string) ($new['name'] ?? ''));
+        $targetKind = $first((string) ($target->parsed_name ?? ''));
+        if (mb_strlen($kind) < 4 || mb_strlen($targetKind) < 4 || in_array($kind, self::GENERIC_ITEM_WORDS, true) || in_array($targetKind, self::GENERIC_ITEM_WORDS, true)) {
+            return false;
+        }
+        if (\App\Services\Request\RequestItemPersister::sameKindExists((string) $new['name'], collect([(object) ['is_active' => true, 'parsed_name' => $target->parsed_name]]))) {
+            return false;
+        }
+        $norm = fn ($s) => array_filter(array_map(fn ($c) => preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtoupper(trim($c))), preg_split('/[,;\s]+/u', (string) $s) ?: []), fn ($c) => mb_strlen($c) >= 4);
+        $a = $norm(($new['article'] ?? '').' '.($new['name'] ?? ''));
+        $b = $norm(($target->parsed_article ?? '').' '.($target->parsed_name ?? ''));
+
+        return array_intersect($a, $b) === [];
+    }
+
     public function filterNewItems(array $parsedItems, Collection $existingItems): array
     {
         $new = [];
@@ -3013,10 +3081,14 @@ PROMPT;
         Collection $existingItems,
         ?int $sourceEmailMessageId = null,
         ?string $replyContextSnippet = null,
+        ?array $requestContext = null,
     ): array {
         $defaultAllNew = [
             'new_indexes' => array_keys($newItems),
             'clarifications' => [],
+            'not_items' => [],
+            'new_low_indexes' => [],
+            'similar_to' => [],
         ];
 
         // Глобальный killswitch для дебага.
@@ -3027,18 +3099,21 @@ PROMPT;
             return $defaultAllNew;
         }
 
-        // Соберём минимальный payload для LLM.
+        // Соберём минимальный payload для LLM. Наш код позиции (карточка, строка нашего КП) — клиент часто отвечает
+        // им («счёт на M04014 — 60 шт»), а в названии позиции его нет.
+        $ourSkus = self::ourSkusByItem($existingItems);
         $existingPayload = $existingItems
             ->filter(fn ($e) => $e->is_active)
             ->values()
-            ->map(fn ($e) => [
+            ->map(fn ($e) => array_filter([
                 'position' => (int) $e->position,
                 'parsed_name' => (string) $e->parsed_name,
                 'parsed_brand' => $e->parsed_brand,
                 'parsed_article' => $e->parsed_article,
+                'our_sku' => implode(', ', $ourSkus[(int) $e->id] ?? []) ?: null,
                 'parsed_qty' => (string) $e->parsed_qty,
                 'parsed_unit' => (string) $e->parsed_unit,
-            ])
+            ], fn ($v) => $v !== null))
             ->all();
 
         $newPayload = array_map(fn (array $i) => [
@@ -3053,7 +3128,7 @@ PROMPT;
             $result = $this->openai->chat(
                 [
                     ['role' => 'system', 'content' => DecideClarificationsPrompt::systemMessage()],
-                    ['role' => 'user', 'content' => DecideClarificationsPrompt::userMessage($existingPayload, $newPayload, $replyContextSnippet)],
+                    ['role' => 'user', 'content' => DecideClarificationsPrompt::userMessage($existingPayload, $newPayload, $replyContextSnippet, $requestContext)],
                 ],
                 config('services.openai.clarification_model', 'gpt-4o-mini'),
                 ['response_format' => ['type' => 'json_object'], 'temperature' => 0],
@@ -3082,6 +3157,23 @@ PROMPT;
         $newIndexes = array_keys($newItems);
         $consumedAsClar = [];
         $clarifications = [];
+        $notItems = [];
+        $newLow = [];
+        $similar = [];
+        // Ответ на наш вопрос: без явного «high» новая позиция — только предложением менеджеру (MZ2026-03621).
+        $answersUs = ($requestContext['reply_type'] ?? null) === 'clarification_response';
+        // Три и больше разных артикулов «уточняют» одну позицию — клиент перечисляет отдельные товары: 7 башмаков AR0…WRG150
+        // с разными артикулами модель клеила в одну «Башмаки роликовые» (проба 30.11.2026, MZ2026-03350).
+        $variants = [];
+        foreach (collect($decisions)->filter(fn ($d) => is_array($d) && ($d['verdict'] ?? null) === 'clarification' && is_int($d['new_item_index'] ?? null))
+            ->groupBy(fn ($d) => (string) ($d['target_position'] ?? '')) as $group) {
+            $arts = $group->map(fn ($d) => mb_strtoupper(trim((string) ($newItems[$d['new_item_index']]['article'] ?? ''))))->filter()->unique();
+            if ($arts->count() >= 3) {
+                foreach ($group as $d) {
+                    $variants[$d['new_item_index']] = true;
+                }
+            }
+        }
 
         foreach ($decisions as $d) {
             if (! is_array($d)) {
@@ -3092,7 +3184,24 @@ PROMPT;
             if (! is_int($idx) || ! array_key_exists($idx, $newItems)) {
                 continue;
             }
+            // Не товар — фраза ответа («нет пульта, поэтому и заказываем»). Не выбрасываем: на пробе 30.11.2026 так ушли бы
+            // и настоящие («подскажите стоимость КВШ», «чтобы подсветку заказать») — предложением менеджеру с причиной.
+            if ($verdict === 'not_item') {
+                $newLow[$idx] = true;
+                $notItems[] = [
+                    'index' => $idx,
+                    'name' => mb_substr((string) ($newItems[$idx]['name'] ?? ''), 0, 200),
+                    'reasoning' => isset($d['reasoning']) && is_string($d['reasoning']) ? mb_substr($d['reasoning'], 0, 500) : '',
+                ];
+
+                continue;
+            }
             if ($verdict !== 'clarification') {
+                $confidence = $d['confidence'] ?? null;
+                if ($confidence === 'low' || ($answersUs && $confidence !== 'high')) {
+                    $newLow[$idx] = true;
+                }
+
                 continue;
             }
             $targetPos = $d['target_position'] ?? null;
@@ -3100,10 +3209,27 @@ PROMPT;
                 continue; // безопасно — пусть item уйдёт как new
             }
             $target = $existingItems->first(fn ($e) => (int) $e->position === $targetPos);
+            // Другой вид изделия — не уточнение, даже в ответе на наш вопрос: плата и частотник «уточняли» тормозную
+            // катушку, башмак — маслёнку (проба 30.11.2026). Безымянная строка («Запасная часть M21595») — не проверяем.
+            if ($target !== null && (isset($variants[$idx]) || self::otherKindOf($newItems[$idx], $target))) {
+                Log::info('decideClarifications: LLM clarification overruled — other kind of product or a list of variants', [
+                    'new' => mb_substr((string) ($newItems[$idx]['name'] ?? ''), 0, 80), 'target_position' => $targetPos,
+                ]);
+                if ($answersUs) {
+                    $newLow[$idx] = true;
+                }
+
+                continue;
+            }
             if ($target !== null && ! self::canBeClarificationOf($newItems[$idx], $target)) {
                 Log::info('decideClarifications: LLM clarification overruled — different product', [
                     'new' => mb_substr((string) ($newItems[$idx]['name'] ?? ''), 0, 80), 'target_position' => $targetPos,
                 ]);
+                // Модель видит ту же позицию, а артикул или количество другие: аналог из нашего КП, счёт на другое
+                // количество — или правда другой товар. Не дубль в заявку, а предложение менеджеру с подсказкой
+                // (корпус ответов 16–30.11.2026: 42 из 62 оставшихся повторов — такие).
+                $newLow[$idx] = true;
+                $similar[$idx] = $targetPos;
 
                 continue;
             }
@@ -3150,12 +3276,18 @@ PROMPT;
         Log::info('decideClarifications: split', [
             'truly_new' => count($remainingNew),
             'clarifications' => count($clarifications),
+            'not_items' => $notItems,
+            'new_low' => count($newLow),
+            'with_context' => $requestContext !== null,
             'usage' => $result['usage'] ?? null,
         ]);
 
         return [
             'new_indexes' => $remainingNew,
             'clarifications' => $clarifications,
+            'not_items' => $notItems,
+            'new_low_indexes' => array_values(array_filter($remainingNew, fn ($i) => isset($newLow[$i]))),
+            'similar_to' => $similar,
         ];
     }
 

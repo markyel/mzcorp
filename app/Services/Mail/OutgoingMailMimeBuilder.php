@@ -27,6 +27,9 @@ use Symfony\Component\Mime\Email as SymfonyEmail;
  */
 class OutgoingMailMimeBuilder
 {
+    /** CID логотипа в подписи; клиент цитирует его в ответах — разбор позиций его пропускает. */
+    public const LOGO_CID = 'mylift-logo';
+
     public function __construct(
         private readonly MailQuoteBuilder $quoteBuilder,
         private readonly EmailSignatureService $signatureService,
@@ -288,7 +291,7 @@ class OutgoingMailMimeBuilder
             return $html;
         }
 
-        $cid = 'mylift-logo';
+        $cid = self::LOGO_CID;
         $email->embedFromPath($logoPath, $cid);
 
         return str_replace($logoUrl, 'cid:'.$cid, $html);

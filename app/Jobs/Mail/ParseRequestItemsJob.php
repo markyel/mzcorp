@@ -368,13 +368,36 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
                     ->get();
 
                 $replySnippet = (string) ($message->body_plain ?? $message->body_html ?? '');
+                // Картина заявки кратко: на какой наш вопрос отвечает клиент, этапы позиций. Без неё ответ «нет
+                // пульта, поэтому и заказываем» стал новой позицией (MZ2026-03621, 30.11.2026).
+                $context = null;
+                try {
+                    $linked = \App\Models\Request::query()->find($message->related_request_id);
+                    $context = $linked ? app(\App\Services\Request\Picture\RequestPictureBrief::class)->forLetter($linked, $message, $this->replyIntent) : null;
+                } catch (\Throwable $e) {
+                    Log::warning('ParseRequestItemsJob: request brief failed (parsing without it)', ['email_message_id' => $message->id, 'error' => $e->getMessage()]);
+                }
                 $split = $parser->decideClarifications(
                     newItems: $items,
                     existingItems: $existing,
                     sourceEmailMessageId: $message->id,
                     replyContextSnippet: $replySnippet,
+                    requestContext: $context,
                 );
 
+                // Неуверенные новые и «не позиция» — предложением менеджеру: persister делает позицию pending ниже порога
+                // авто-применения; почему разбор сомневается — в примечании позиции.
+                foreach ($split['new_low_indexes'] ?? [] as $i) {
+                    $items[$i]['confidence'] = min((float) ($items[$i]['confidence'] ?? 1.0), 0.6);
+                }
+                foreach ($split['similar_to'] ?? [] as $i => $pos) {
+                    $items[$i]['note'] = trim(((string) ($items[$i]['note'] ?? ''))."
+Разбор ответа: похоже на поз. $pos, но артикул или количество другие — проверьте");
+                }
+                foreach ($split['not_items'] ?? [] as $ni) {
+                    $why = 'Разбор ответа: похоже, не новая позиция'.($ni['reasoning'] !== '' ? ' — '.$ni['reasoning'] : '');
+                    $items[$ni['index']]['note'] = trim(((string) ($items[$ni['index']]['note'] ?? ''))."\n".$why);
+                }
                 if (! empty($split['clarifications'])) {
                     $clarifications = $split['clarifications'];
                     // Оставляем в $items только те, что LLM не пометил как

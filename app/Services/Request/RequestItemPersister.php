@@ -127,6 +127,9 @@ class RequestItemPersister
         $autoThreshold = (float) config('services.mail.parser.reply_auto_apply_threshold', 0.95);
         $suggestThreshold = (float) config('services.mail.parser.reply_suggest_threshold', 0.70);
 
+        // Наши коды имеющихся позиций (карточка, строки наших КП): «прошу счёт на M04014 — 60 шт» — та же позиция, а не
+        // новая (корпус ответов 16–30.11.2026: так появлялась пятая часть лишних позиций).
+        $ourSkus = $isReplyContext ? collect(RequestItemParsingService::ourSkusByItem($existingItems->where('is_active', true)))->flatten()->all() : [];
         $maxPosition = (int) ($existingItems->max('position') ?? 0);
         $newCountActive = 0;
         $newCountPending = 0;
@@ -139,6 +142,16 @@ class RequestItemPersister
             $suggestionStatus = null;
             $finalConfidence = null;
 
+            if ($isReplyContext && $ourSkus !== [] && array_intersect(RequestItemParsingService::ownSkusIn(str_replace('М', 'M', ($item['article'] ?? '').' '.($item['name'] ?? ''))), $ourSkus) !== []) {
+                $newCountSkipped++;
+                $repeats[] = $item;
+                Log::info('RequestItemPersister: reply item skipped (our code of an existing position)', [
+                    'email_message_id' => $message->id,
+                    'article' => $item['article'] ?? null,
+                ]);
+
+                continue;
+            }
             if ($isReplyContext) {
                 $vision = (float) ($item['confidence'] ?? 1.0);
                 $sim = $this->bestArticleSimilarity(
@@ -148,6 +161,11 @@ class RequestItemPersister
                 // penalty 0..1: 0 при sim<0.4, 1 при sim≈1.0.
                 $penalty = max(0.0, min(1.0, ($sim - 0.4) * 1.7));
                 $finalConfidence = $vision * (1.0 - $penalty);
+                // Без артикула сходство по артикулу не работает: «Пульт управления лифтом» из ответа про пульт поз. 1
+                // добавлялся сразу (MZ2026-03621). Тот же вид товара уже в заявке — только предложением менеджеру.
+                if (trim((string) ($item['article'] ?? '')) === '' && self::sameKindExists((string) ($item['name'] ?? ''), $existingItems)) {
+                    $finalConfidence = min($finalConfidence, 0.6);
+                }
 
                 // Низкая уверенность — не выбрасываем молча, а предлагаем менеджеру: 17 ответов с 09.11 теряли так позиции,
                 // 6 из них ушли в КП/счёт без позиции (MZ2026-01177 M04231, MZ2026-01218 M18392).
@@ -742,6 +760,24 @@ class RequestItemPersister
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * Вид товара (первое слово названия, по основе) уже есть среди активных позиций: «Пульт управления» и
+     * «Пульт ревизии эскалатора», «Шкив» и «Шкив зубчатый».
+     */
+    public static function sameKindExists(string $name, \Illuminate\Support\Collection $existingItems): bool
+    {
+        $first = fn (string $s) => (string) (preg_split('/[^\p{L}]+/u', mb_strtolower(trim($s)), -1, PREG_SPLIT_NO_EMPTY)[0] ?? '');
+        $kind = $first($name);
+        if (mb_strlen($kind) < 4) {
+            return false;
+        }
+        // Одна основа: первые 5 букв совпадают или короткое слово — начало длинного («шкив» / «шкивы»).
+        $same = fn (string $a, string $b) => mb_strlen($b) >= 4
+            && (mb_substr($a, 0, 5) === mb_substr($b, 0, 5) || str_starts_with($a, $b) || str_starts_with($b, $a));
+
+        return $existingItems->contains(fn ($e) => $e->is_active && $same($kind, $first((string) $e->parsed_name)));
     }
 
     /**
