@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\DB;
 class RequestPictureBuilder
 {
     /** Меняется вместе со структурой картины — картины прошлой версии пересобираются. */
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     public const WHO_CLIENT = 'client';
     public const WHO_WE = 'we';
@@ -76,7 +76,7 @@ class RequestPictureBuilder
             ->get(['sii.request_item_id', 'so.outcome', 'so.price', 'so.currency', 'so.created_at', 'so.refusal_reason', 'si.supplier_name', 'si.supplier_email']);
         $qpRfqs = DB::table('quoteparts_rfqs')->whereIn('request_id', $ids)->orderBy('id')->get(['tag', 'created_at', 'snapshot']);
         $qpOffers = DB::table('quoteparts_offers')->whereIn('request_id', $ids)->whereNull('ignored_at')
-            ->get(['catalog_item_id', 'supplier_name', 'price', 'currency', 'manual_price', 'created_at', 'kind', 'lead_time_days', 'rfq_tag']);
+            ->get(['catalog_item_id', 'sku', 'supplier_name', 'price', 'currency', 'manual_price', 'created_at', 'kind', 'lead_time_days', 'rfq_tag']);
 
         $ctx = compact('r', 'ids', 'parent', 'items', 'quotes', 'docLines', 'latestQuoteIds', 'invoices', 'asked', 'offers', 'qpRfqs', 'qpOffers');
         $positions = $this->positions($ctx);
@@ -263,7 +263,11 @@ class RequestPictureBuilder
             $inv = $lines->filter(fn ($l) => str_contains((string) $l->document_type, 'invoice'));
             $mark = $marks[$it->id] ?? null;
             $itemOffers = $c['offers']->where('request_item_id', $it->id);
-            $itemQp = $it->catalog_item_id ? $c['qpOffers']->where('catalog_item_id', $it->catalog_item_id) : collect();
+            // Цена QuoteParts — по карточке или по коду QuoteParts позиции: у новой позиции без карточки цена приходит на её
+            // T-код (MZ2026-03532: цена YuanQi есть, а позиция числилась «не подобрана»).
+            $qpCode = $it->quoteparts_code ? mb_strtoupper((string) $it->quoteparts_code) : null;
+            $itemQp = $c['qpOffers']->filter(fn ($o) => ($it->catalog_item_id && (int) $o->catalog_item_id === (int) $it->catalog_item_id)
+                || ($qpCode !== null && mb_strtoupper((string) $o->sku) === $qpCode));
             $itemAsked = $c['asked']->where('request_item_id', $it->id);
             [$state, $label] = match (true) {
                 ! $it->is_active => ['removed', 'убрана'],
@@ -274,7 +278,7 @@ class RequestPictureBuilder
                 ($mark['state'] ?? null) === QuoteCoverageService::MARK_RESOLVED => ['resolved', 'закрыта без КП'.(($mark['label'] ?? null) ? ': '.$mark['label'] : '')],
                 ($mark['state'] ?? null) === QuoteCoverageService::MARK_DEFERRED => ['deferred', 'ответим позже'],
                 $itemOffers->where('outcome', 'quoted')->isNotEmpty() || $itemQp->isNotEmpty() => ['supplier_price', 'есть цена поставщика, в КП не вошла'],
-                $itemAsked->isNotEmpty() || ($c['qpRfqs']->isNotEmpty() && $it->catalog_item_id) => ['waiting_supplier', 'ждём цену поставщика'],
+                $itemAsked->isNotEmpty() || ($c['qpRfqs']->isNotEmpty() && ($it->catalog_item_id || $qpCode)) => ['waiting_supplier', 'ждём цену поставщика'],
                 $it->catalog_item_id !== null => ['matched', 'подобрана в каталоге, КП нет'],
                 default => ['unmatched', 'не подобрана, КП нет'],
             };
@@ -307,7 +311,7 @@ class RequestPictureBuilder
                 'in_documents' => $inDocs,
                 'continued_in' => $links->where('parent_item_id', $it->id)->map(fn ($k) => ['code' => $k->internal_code, 'position' => (int) $k->position, 'qty' => (float) $k->child_qty])->values()->all(),
                 'asked' => $itemAsked->map(fn ($a) => ['supplier' => $this->supplierName($a->supplier_name, $a->supplier_email), 'at' => self::at($a->created_at)])->values()
-                    ->merge($it->catalog_item_id ? $c['qpRfqs']->map(fn ($q) => ['supplier' => 'QuoteParts '.$q->tag, 'at' => self::at($q->created_at)]) : [])->values()->all(),
+                    ->merge($it->catalog_item_id || $qpCode ? $c['qpRfqs']->map(fn ($q) => ['supplier' => 'QuoteParts '.$q->tag, 'at' => self::at($q->created_at)]) : [])->values()->all(),
                 'prices' => $itemOffers->map(fn ($o) => ['supplier' => $this->supplierName($o->supplier_name, $o->supplier_email), 'at' => self::at($o->created_at),
                     'price' => $o->outcome === 'quoted' ? (float) $o->price : null, 'currency' => $o->currency,
                     'refused' => $o->outcome !== 'quoted', 'reason' => $o->refusal_reason])->values()

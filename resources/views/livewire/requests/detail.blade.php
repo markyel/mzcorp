@@ -1613,6 +1613,10 @@
                     {{-- Right: Рекомендуемый шаг / Сводка / Refresh / Sticky / Активность --}}
                     <div class="space-y-4">
                         @include('livewire.requests.partials.plan-step')
+                        {{-- Сводка по картине заявки; заявки до 09.11 (картины нет) — прежняя. --}}
+                        @if($this->requestPicture)
+                            @include('livewire.requests.partials.picture-summary')
+                        @else
                         <div class="ds-card">
                             <div class="ds-card-header"><h3>Сводка</h3></div>
                             <div class="ds-card-body">
@@ -1648,6 +1652,7 @@
                                 </dl>
                             </div>
                         </div>
+                        @endif
 
                         <div class="ds-card">
                             <div class="ds-card-header"><h3>Refresh цен</h3></div>

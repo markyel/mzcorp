@@ -3090,6 +3090,24 @@ class Detail extends Component
         return $query->firstOrFail();
     }
 
+    /**
+     * Картина заявки для «Сводки» (App\Services\Request\Picture): позиции и работа по ним, кто кому должен, документы,
+     * поставщики, переписка, расхождения. Нет картины (заявка до 09.11) — null, «Сводка» прежняя.
+     *
+     * @return array{picture: array, stale: bool}|null
+     */
+    #[Computed]
+    public function requestPicture(): ?array
+    {
+        $p = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->first(['picture', 'built_at']);
+        if ($p === null) {
+            return null;
+        }
+        $last = $this->request->last_activity_at;
+
+        return ['picture' => (array) $p->picture, 'stale' => $last !== null && $p->built_at !== null && $last->gt($p->built_at)];
+    }
+
     /** Рекомендуемый шаг «Моего плана» по этой заявке — блок над «Сводкой» (App\Services\Plan\PlanBoard). */
     #[Computed]
     public function planStep(): ?array
