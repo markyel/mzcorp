@@ -139,7 +139,7 @@
                      Original photo_url остаётся в href для full-size в новой вкладке. --}}
                 <div @click.stop>
                     @if($cat->photo_url)
-                        @php $catThumb = route('catalog.photo', $cat->id); @endphp
+                        @php $catThumb = \App\Services\Catalog\CatalogPhotoCache::proxyUrl((int) $cat->id, $cat->photo_url); @endphp
                         <a href="{{ $cat->photo_url }}" rel="noopener noreferrer"
                            x-on:click.prevent="$dispatch('catalog-preview-close'); $dispatch('open-image', {{ \Illuminate\Support\Js::from(['src' => $catThumb, 'name' => $cat->sku.' · '.$cat->name, 'dl' => $cat->photo_url]) }})"
                            data-cat-preview-trigger

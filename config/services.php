@@ -1391,6 +1391,12 @@ return [
         'hold_days' => (int) env('CATALOG_MANUAL_SYNC_HOLD_DAYS', 14),
     ],
 
+    // Кэш фото каталога (App\Services\Catalog\CatalogPhotoCache): ссылка сменилась — качаем сразу, та же — перепроверяем
+    // раз в столько дней (фото могли заменить в 1С под той же ссылкой).
+    'catalog_photo' => [
+        'max_age_days' => (int) env('CATALOG_PHOTO_MAX_AGE_DAYS', 7),
+    ],
+
     'catalog_sync' => [
         // Public URL до .mdb (mylift.ru/getxfile.php?id=...). Команда
         // catalog:sync-from-url HEAD-проверяет Last-Modified и SHA-256,

@@ -118,7 +118,7 @@
                                     </div>
                                     <div class="aspect-[1.6/1] rounded bg-app border border-border overflow-hidden mb-1.5">
                                         @if($c->photo_url)
-                                            <a href="{{ $c->photo_url }}" target="_blank" rel="noopener"><img src="{{ route('catalog.photo', $c->id) }}" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer"></a>
+                                            <a href="{{ $c->photo_url }}" target="_blank" rel="noopener"><img src="{{ \App\Services\Catalog\CatalogPhotoCache::proxyUrl((int) $c->id, $c->photo_url) }}" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer"></a>
                                         @else<div class="w-full h-full flex items-center justify-center text-[10px] text-fg-3">нет фото</div>@endif
                                     </div>
                                     <div class="font-semibold text-[12.5px] text-fg-1 leading-tight mb-1">{{ $c->name }}</div>

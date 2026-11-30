@@ -1228,7 +1228,7 @@ class SupplierDispatchPanel extends Component
             ->map(fn (RequestItem $ri) => [
                 'item_id' => $ri->id,
                 'name' => (string) ($ri->catalogItem?->name ?: $ri->parsed_name ?: '—'),
-                'thumb' => route('catalog.photo', $ri->catalog_item_id),
+                'thumb' => \App\Services\Catalog\CatalogPhotoCache::proxyUrl((int) $ri->catalog_item_id, $ri->catalogItem?->photo_url),
                 'full' => (string) $ri->catalogItem?->photo_url,
             ])
             ->values()

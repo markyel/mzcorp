@@ -27,8 +27,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 class CatalogPhotoProxyController extends Controller
 {
-    /** TTL кэша браузера в секундах (30 дней). */
-    private const BROWSER_TTL = 30 * 24 * 3600;
+    /** TTL кэша браузера в секундах (сутки): фото в 1С меняют — 30 дней «immutable» держали старое (30.11.2026). */
+    private const BROWSER_TTL = 24 * 3600;
 
     public function __construct(private readonly CatalogPhotoCache $cache)
     {
@@ -47,7 +47,7 @@ class CatalogPhotoProxyController extends Controller
 
         return response()->file($absPath, [
             'Content-Type' => $cached['mime'],
-            'Cache-Control' => 'public, max-age=' . self::BROWSER_TTL . ', immutable',
+            'Cache-Control' => 'public, max-age=' . self::BROWSER_TTL,
         ]);
     }
 

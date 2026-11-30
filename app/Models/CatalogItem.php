@@ -73,6 +73,12 @@ class CatalogItem extends Model
         'last_import_id',
     ];
 
+    /** Адрес фото через наш прокси (route catalog.photo) с меткой версии: сменилась ссылка — браузер берёт новое. */
+    public function photoProxyUrl(): string
+    {
+        return \App\Services\Catalog\CatalogPhotoCache::proxyUrl((int) $this->id, $this->photo_url);
+    }
+
     protected function casts(): array
     {
         return [
