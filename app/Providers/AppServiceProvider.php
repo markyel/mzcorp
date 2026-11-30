@@ -17,6 +17,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // Один экземпляр на запрос / задачу: память найденных поставщиков не переживает задачу в воркере очереди.
         $this->app->scoped(\App\Services\Supplier\SupplierKeys::class);
+        // Настройки — один раз за запрос / задачу (кэш в базе: каждое чтение было запросом); set() сбрасывает.
+        $this->app->scoped(\App\Services\Settings\SettingsService::class);
         // Перевод примечания к запросу поставщикам — один на рассылку (запрос / job), не на каждого поставщика.
         $this->app->scoped(\App\Services\Supplier\SupplierNoteTranslator::class);
     }

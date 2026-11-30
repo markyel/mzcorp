@@ -22,6 +22,17 @@ class SettingsService
     private const CACHE_TTL_SECONDS = 300;
 
     /**
+     * Настройки, уже прочитанные в этом запросе / задаче (scoped, AppServiceProvider). Кэш у нас в базе, и каждый
+     * app_setting() был запросом: «Актуализация цен» — 2 359 запросов на открытие (30.11.2026).
+     *
+     * @var array<string, array{value: ?string, type: string, description: ?string}>|null
+     */
+    private ?array $loaded = null;
+
+    /** Когда прочитаны: долгий консольный процесс (опрос, зеркало почты) перечитывает раз в минуту. */
+    private int $loadedAt = 0;
+
+    /**
      * Получить значение настройки, приведённое к нужному типу.
      * Если ключа в БД нет — вернуть $default.
      */
@@ -81,6 +92,7 @@ class SettingsService
      */
     public function forget(): void
     {
+        $this->loaded = null;
         Cache::forget(self::CACHE_KEY);
     }
 
@@ -91,7 +103,12 @@ class SettingsService
      */
     public function all(): array
     {
-        return Cache::remember(self::CACHE_KEY, self::CACHE_TTL_SECONDS, function () {
+        if ($this->loaded !== null && time() - $this->loadedAt < 60) {
+            return $this->loaded;
+        }
+        $this->loadedAt = time();
+
+        return $this->loaded = Cache::remember(self::CACHE_KEY, self::CACHE_TTL_SECONDS, function () {
             try {
                 return AppSetting::query()
                     ->get(['key', 'value', 'type', 'description'])
