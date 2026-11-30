@@ -69,6 +69,18 @@ class PlanStepService
         $key = self::key($rule);
         $priority = self::priority($rule, $now);
         if ($picture->next_step_key === $key && $picture->next_step !== null) {
+            // Тот же шаг, но основание другое (состав позиций, слова): основание — сразу, комментарий модель перепишет.
+            // Ключ не меняем — к нему привязаны отметки менеджера (MZ2026-03621: «КП по позициям 1, 2» стало «по 1»,
+            // а в карточке висели прежние основание и комментарий, 01.12.2026).
+            $stored = (array) $picture->next_step;
+            if (($stored['basis'] ?? '') !== $rule['why']) {
+                $picture->forceFill(['next_step' => ['basis' => $rule['why']] + $stored, 'next_step_priority' => $priority])->save();
+                if (! in_array($rule['verb'], RequestNextStepRules::IDLE, true)) {
+                    $describeNow ? $this->describeStored($picture) : DescribePlanStepJob::dispatchFor($request->id);
+                }
+
+                return;
+            }
             if ($picture->next_step_priority !== $priority) {
                 $picture->forceFill(['next_step_priority' => $priority])->save();
             }
