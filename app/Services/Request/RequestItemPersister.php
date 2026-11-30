@@ -163,8 +163,9 @@ class RequestItemPersister
                 $finalConfidence = $vision * (1.0 - $penalty);
                 // Без артикула сходство по артикулу не работает: «Пульт управления лифтом» из ответа про пульт поз. 1
                 // добавлялся сразу (MZ2026-03621). Тот же вид товара уже в заявке — только предложением менеджеру.
-                if (trim((string) ($item['article'] ?? '')) === '' && self::sameKindExists((string) ($item['name'] ?? ''), $existingItems)) {
+                if (trim((string) ($item['article'] ?? '')) === '' && ($like = self::sameKindOf((string) ($item['name'] ?? ''), $existingItems)) !== null) {
                     $finalConfidence = min($finalConfidence, 0.6);
+                    $item['suggestion_reason'] ??= 'В заявке уже есть похожая: поз. '.$like->position.' «'.mb_substr((string) $like->parsed_name, 0, 60).'»';
                 }
 
                 // Низкая уверенность — не выбрасываем молча, а предлагаем менеджеру: 17 ответов с 09.11 теряли так позиции,
@@ -254,6 +255,7 @@ class RequestItemPersister
                 'is_active' => $suggestionStatus !== 'pending',
                 'suggestion_status' => $suggestionStatus,
                 'suggestion_confidence' => $finalConfidence,
+                'suggestion_reason' => $suggestionStatus === 'pending' ? mb_substr((string) ($item['suggestion_reason'] ?? 'Не уверен, что это новая позиция'), 0, 300) : null,
                 'suggestion_source_email_id' => $suggestionStatus !== null ? $message->id : null,
                 // Провенанс позиция → письмо-источник: всегда реальное письмо,
                 // из которого парсер извлёк позицию (в отличие от
@@ -768,16 +770,22 @@ class RequestItemPersister
      */
     public static function sameKindExists(string $name, \Illuminate\Support\Collection $existingItems): bool
     {
+        return self::sameKindOf($name, $existingItems) !== null;
+    }
+
+    /** Первая активная позиция того же вида (см. sameKindExists) или null. */
+    public static function sameKindOf(string $name, \Illuminate\Support\Collection $existingItems): ?object
+    {
         $first = fn (string $s) => (string) (preg_split('/[^\p{L}]+/u', mb_strtolower(trim($s)), -1, PREG_SPLIT_NO_EMPTY)[0] ?? '');
         $kind = $first($name);
         if (mb_strlen($kind) < 4) {
-            return false;
+            return null;
         }
         // Одна основа: первые 5 букв совпадают или короткое слово — начало длинного («шкив» / «шкивы»).
         $same = fn (string $a, string $b) => mb_strlen($b) >= 4
             && (mb_substr($a, 0, 5) === mb_substr($b, 0, 5) || str_starts_with($a, $b) || str_starts_with($b, $a));
 
-        return $existingItems->contains(fn ($e) => $e->is_active && $same($kind, $first((string) $e->parsed_name)));
+        return $existingItems->first(fn ($e) => $e->is_active && $same($kind, $first((string) $e->parsed_name)));
     }
 
     /**

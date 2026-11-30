@@ -3089,6 +3089,7 @@ PROMPT;
             'not_items' => [],
             'new_low_indexes' => [],
             'similar_to' => [],
+            'reasons' => [],
         ];
 
         // Глобальный killswitch для дебага.
@@ -3160,6 +3161,8 @@ PROMPT;
         $notItems = [];
         $newLow = [];
         $similar = [];
+        // Фраза для менеджера (поле note модели): почему строка — не новая позиция или на что похожа.
+        $reasons = [];
         // Ответ на наш вопрос: без явного «high» новая позиция — только предложением менеджеру (MZ2026-03621).
         $answersUs = ($requestContext['reply_type'] ?? null) === 'clarification_response';
         // Три и больше разных артикулов «уточняют» одну позицию — клиент перечисляет отдельные товары: 7 башмаков AR0…WRG150
@@ -3183,6 +3186,9 @@ PROMPT;
             $verdict = $d['verdict'] ?? null;
             if (! is_int($idx) || ! array_key_exists($idx, $newItems)) {
                 continue;
+            }
+            if (is_string($d['note'] ?? null) && trim($d['note']) !== '') {
+                $reasons[$idx] = mb_substr(trim($d['note']), 0, 200);
             }
             // Не товар — фраза ответа («нет пульта, поэтому и заказываем»). Не выбрасываем: на пробе 30.11.2026 так ушли бы
             // и настоящие («подскажите стоимость КВШ», «чтобы подсветку заказать») — предложением менеджеру с причиной.
@@ -3288,6 +3294,7 @@ PROMPT;
             'not_items' => $notItems,
             'new_low_indexes' => array_values(array_filter($remainingNew, fn ($i) => isset($newLow[$i]))),
             'similar_to' => $similar,
+            'reasons' => $reasons,
         ];
     }
 

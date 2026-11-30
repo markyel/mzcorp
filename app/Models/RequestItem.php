@@ -71,6 +71,7 @@ class RequestItem extends Model
         // ждёт подтверждения менеджера (см. RequestItemPersister).
         'suggestion_status',
         'suggestion_confidence',
+        'suggestion_reason',
         'suggestion_source_email_id',
         // Snapshot входной сложности позиции (см. App\Enums\MatchPath).
         // Присваивается в RequestItemObserver через

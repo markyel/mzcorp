@@ -386,17 +386,18 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
                 );
 
                 // Неуверенные новые и «не позиция» — предложением менеджеру: persister делает позицию pending ниже порога
-                // авто-применения; почему разбор сомневается — в примечании позиции.
+                // авто-применения. Почему спрашиваем — короткой фразой для менеджера (suggestion_reason; не supplier_note —
+                // оно уходит поставщику в запросе цены).
                 foreach ($split['new_low_indexes'] ?? [] as $i) {
                     $items[$i]['confidence'] = min((float) ($items[$i]['confidence'] ?? 1.0), 0.6);
+                    $items[$i]['suggestion_reason'] = $split['reasons'][$i] ?? 'Клиент прямо не просит этот товар — добавить?';
                 }
                 foreach ($split['similar_to'] ?? [] as $i => $pos) {
-                    $items[$i]['note'] = trim(((string) ($items[$i]['note'] ?? ''))."
-Разбор ответа: похоже на поз. $pos, но артикул или количество другие — проверьте");
+                    $name = (string) ($existing->firstWhere('position', $pos)?->parsed_name ?? '');
+                    $items[$i]['suggestion_reason'] = 'Похоже на поз. '.$pos.($name !== '' ? ' «'.mb_substr($name, 0, 60).'»' : '').', но артикул или количество другие';
                 }
                 foreach ($split['not_items'] ?? [] as $ni) {
-                    $why = 'Разбор ответа: похоже, не новая позиция'.($ni['reasoning'] !== '' ? ' — '.$ni['reasoning'] : '');
-                    $items[$ni['index']]['note'] = trim(((string) ($items[$ni['index']]['note'] ?? ''))."\n".$why);
+                    $items[$ni['index']]['suggestion_reason'] = 'Похоже, это не новый товар'.(($split['reasons'][$ni['index']] ?? '') !== '' ? ': '.$split['reasons'][$ni['index']] : '');
                 }
                 if (! empty($split['clarifications'])) {
                     $clarifications = $split['clarifications'];

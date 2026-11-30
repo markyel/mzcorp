@@ -819,9 +819,9 @@
             @if($pendingPositions->isNotEmpty() && ($canManage || $canReassign))
                 <div class="ds-card p-3 text-[12px] mb-2"
                      style="background: var(--amber-50); border-color: var(--amber-700);">
-                    <div class="font-semibold text-[var(--amber-800)] mb-2 flex items-center gap-1.5">
-                        💡 Парсер увидел в ответе клиента {{ $pendingPositions->count() }}
-                        {{ trans_choice('новую позицию|новые позиции|новых позиций', $pendingPositions->count()) }}
+                    {{-- Текст — для менеджера, без терминов: что это, почему спрашиваем, что сделать (30.11.2026). --}}
+                    <div class="font-semibold text-[var(--amber-800)] mb-2">
+                        Проверьте: в ответе клиента {{ $pendingPositions->count() === 1 ? 'есть товар, которого нет' : 'есть товары, которых нет' }} в заявке
                     </div>
                     <div class="space-y-2">
                         @foreach($pendingPositions as $pp)
@@ -837,21 +837,15 @@
                                     @if($pp->parsed_qty)
                                         <span class="text-fg-3">· {{ rtrim(rtrim((string) $pp->parsed_qty, '0'), '.') }} шт</span>
                                     @endif
-                                    <span class="flex-1"></span>
-                                    @if($pp->suggestion_confidence !== null)
-                                        <span class="mono text-[10.5px] px-1.5 py-0.5 rounded-sm bg-[var(--amber-100)] text-[var(--amber-800)]"
-                                              title="Уверенность парсера">
-                                            {{ (int) round($pp->suggestion_confidence * 100) }}%
-                                        </span>
-                                    @endif
                                 </div>
+                                <div class="text-[12px] text-fg-2 mt-1">{{ $pp->suggestion_reason ?: 'Не уверен, что это новая позиция' }}</div>
                                 <div class="flex items-center gap-1.5 mt-2">
                                     <button type="button"
                                             wire:click="applyPositionSuggestion({{ $pp->id }})"
-                                            class="btn btn-sm btn-primary text-[11px]">✓ Подтвердить</button>
+                                            class="btn btn-sm btn-primary text-[11px]">Добавить в заявку</button>
                                     <button type="button"
                                             wire:click="rejectPositionSuggestion({{ $pp->id }})"
-                                            class="btn btn-sm text-[11px]">✕ Отклонить</button>
+                                            class="btn btn-sm text-[11px]">Не добавлять</button>
                                 </div>
                             </div>
                         @endforeach
