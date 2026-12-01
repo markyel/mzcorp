@@ -44,10 +44,31 @@ class PlanMarkService
         $this->mark($user, $request, $stepKey, PlanStepMark::POSTPONED, self::POSTPONE[$choice] ?? self::POSTPONE['end'], $until);
     }
 
-    public function wrong(User $user, Request $request, string $stepKey, string $reason, string $stepText): void
+    /**
+     * «Шаг неверный»: причина (необязательно) и что не так своими словами — замечание копится в PlanStepFeedback со снимком
+     * картины, из которой построен шаг, и уходит РОПу (01.12.2026: «вводить текстом, в чём система ошиблась, и дообучать»).
+     */
+    public function wrong(User $user, Request $request, string $stepKey, string $reason, string $stepText, string $comment = ''): void
     {
-        $why = self::WRONG_REASONS[$reason] ?? self::WRONG_REASONS['not_needed'];
-        $this->mark($user, $request, $stepKey, PlanStepMark::WRONG, $why);
+        $comment = trim(mb_substr($comment, 0, 2000));
+        $why = self::WRONG_REASONS[$reason] ?? ($comment !== '' ? null : self::WRONG_REASONS['not_needed']);
+        $text = trim(($why ?? '').($why && $comment !== '' ? ': ' : '').$comment);
+        $this->mark($user, $request, $stepKey, PlanStepMark::WRONG, mb_substr($text, 0, 255));
+        try {
+            $pic = \App\Models\RequestPicture::query()->where('request_id', $request->id)->first(['picture', 'next_step']);
+            $step = (array) ($pic?->next_step ?? []);
+            \App\Models\PlanStepFeedback::create([
+                'request_id' => $request->id, 'user_id' => $user->id, 'step_key' => $stepKey,
+                'verb' => $step['verb'] ?? null, 'action' => $stepText, 'basis' => $step['basis'] ?? null,
+                'reason_key' => array_key_exists($reason, self::WRONG_REASONS) ? $reason : null,
+                'comment' => $comment !== '' ? $comment : (string) $why,
+                'snapshot' => $pic ? \App\Models\PlanStepFeedback::snapshotOf((array) $pic->picture, $step) : null,
+                'status' => \App\Models\PlanStepFeedback::NEW,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('PlanMarkService: feedback not saved', ['request_id' => $request->id, 'error' => $e->getMessage()]);
+        }
+        $why = $text;
         foreach (User::role(Role::HeadOfSales->value)->get() as $rop) {
             try {
                 $rop->notify(new PlanStepWrongNotification($request, $user, $why, $stepText));

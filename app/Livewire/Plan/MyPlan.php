@@ -202,11 +202,11 @@ class MyPlan extends Component
         $this->done();
     }
 
-    public function wrong(int $requestId, string $stepKey, string $reason, string $stepText): void
+    public function wrong(int $requestId, string $stepKey, string $reason, string $stepText, string $comment = ''): void
     {
-        app(PlanMarkService::class)->wrong(auth()->user(), $this->request($requestId), $stepKey, $reason, $stepText);
+        app(PlanMarkService::class)->wrong(auth()->user(), $this->request($requestId), $stepKey, $reason, $stepText, $comment);
         $this->done();
-        $this->dispatch('toast', type: 'success', message: 'Передано РОПу на разбор.');
+        $this->dispatch('toast', type: 'success', message: 'Спасибо! Замечание передано РОПу и попадёт в разбор ошибок плана.');
     }
 
     private function done(): void

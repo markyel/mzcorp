@@ -61,13 +61,11 @@
                     </div>
                     <div x-data="{ open: false }" style="position: relative;" x-on:click.outside="open = false">
                         <button type="button" class="btn btn-sm" x-on:click="open = ! open">Неверно</button>
-                        <div x-show="open" x-cloak style="position: absolute; top: 30px; right: 0; z-index: 20; min-width: 250px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
-                            <div style="padding: 6px 10px; font-size: 11.5px; color: var(--fg-3);">Что не так — уйдёт РОПу</div>
-                            @foreach($M::WRONG_REASONS as $key => $text)
-                                <button type="button" x-on:click="open = false" wire:click="planWrong(@js($ps['step_key']), @js($key), @js($ps['action']))"
-                                        style="display: block; width: 100%; text-align: left; padding: 6px 10px; font-size: 13px; border-radius: 6px; background: none; border: 0; cursor: pointer;"
-                                        onmouseover="this.style.background='var(--bg-hover)'" onmouseout="this.style.background='none'">{{ \Illuminate\Support\Str::ucfirst($text) }}</button>
-                            @endforeach
+                        <div x-show="open" x-cloak style="position: absolute; top: 30px; right: 0; z-index: 20; width: min(400px, 90vw); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
+                            @include('livewire.plan.partials.wrong-form', [
+                                'wrongSubmit' => '$wire.planWrong('.\Illuminate\Support\Js::from($ps['step_key']).', reason, '.\Illuminate\Support\Js::from($ps['action']).', text)',
+                                'wrongDone' => 'open = false',
+                            ])
                         </div>
                     </div>
                 </div>

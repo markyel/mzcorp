@@ -228,12 +228,11 @@
                             <span style="flex: 1;"></span>
                             <div x-data="{ open: false }" style="position: relative;" x-on:click.outside="open = false">
                                 <button type="button" class="btn btn-ghost" style="height: 38px; color: var(--fg-3);" x-on:click="open = ! open">Шаг неверный</button>
-                                <div x-show="open" x-cloak style="{{ $menu }} left: auto; right: 0; min-width: 270px;">
-                                    <div style="padding: 6px 10px; font-size: 12px; color: var(--fg-3);">Что не так — уйдёт РОПу</div>
-                                    @foreach($M::WRONG_REASONS as $key => $text)
-                                        <button type="button" class="mp-menu-item" x-on:click="open = false" wire:click="wrong({{ $now['request_id'] }}, @js($now['step_key']), @js($key), @js($now['action']))"
-                                                style="{{ $menuItem }}">{{ \Illuminate\Support\Str::ucfirst($text) }}</button>
-                                    @endforeach
+                                <div x-show="open" x-cloak style="{{ $menu }} left: auto; right: 0; width: min(420px, 90vw);">
+                                    @include('livewire.plan.partials.wrong-form', [
+                                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text)',
+                                        'wrongDone' => 'open = false',
+                                    ])
                                 </div>
                             </div>
                         </div>
@@ -302,13 +301,13 @@
                 </div>
                 <button type="button" x-on:click="wrongOpen = ! wrongOpen"
                         style="display: block; width: 100%; min-height: 52px; padding: 6px 16px; border: 0; border-top: 1px solid var(--border-subtle); background: none; text-align: left; font-size: 15px; color: var(--red-700, #b91c1c); cursor: pointer;">
-                    Шаг неверный<span style="display: block; font-size: 12.5px; color: var(--fg-3); margin-top: 1px;">выберите причину — уйдёт РОПу на разбор</span>
+                    Шаг неверный<span style="display: block; font-size: 12.5px; color: var(--fg-3); margin-top: 1px;">напишите, что не так, — уйдёт РОПу на разбор</span>
                 </button>
-                <div x-show="wrongOpen" x-cloak>
-                    @foreach($M::WRONG_REASONS as $key => $text)
-                        <button type="button" x-on:click="sheet = false" wire:click="wrong({{ $now['request_id'] }}, @js($now['step_key']), @js($key), @js($now['action']))"
-                                style="display: block; width: 100%; min-height: 48px; padding: 0 16px 0 28px; border: 0; border-top: 1px solid var(--border-subtle); background: var(--bg-surface-2); text-align: left; font-size: 14.5px; color: var(--fg-1); cursor: pointer;">{{ \Illuminate\Support\Str::ucfirst($text) }}</button>
-                    @endforeach
+                <div x-show="wrongOpen" x-cloak style="border-top: 1px solid var(--border-subtle); background: var(--bg-surface-2);">
+                    @include('livewire.plan.partials.wrong-form', [
+                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text)',
+                        'wrongDone' => 'sheet = false; wrongOpen = false',
+                    ])
                 </div>
                 <div style="padding: 10px 16px 0;">
                     <button type="button" x-on:click="sheet = false"

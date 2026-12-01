@@ -3172,12 +3172,12 @@ class Detail extends Component
         unset($this->planStep);
     }
 
-    public function planWrong(string $stepKey, string $reason, string $stepText): void
+    public function planWrong(string $stepKey, string $reason, string $stepText, string $comment = ''): void
     {
         abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
-        app(\App\Services\Plan\PlanMarkService::class)->wrong(auth()->user(), $this->request, $stepKey, $reason, $stepText);
+        app(\App\Services\Plan\PlanMarkService::class)->wrong(auth()->user(), $this->request, $stepKey, $reason, $stepText, $comment);
         unset($this->planStep);
-        $this->dispatch('toast', type: 'success', message: 'Передано РОПу на разбор.');
+        $this->dispatch('toast', type: 'success', message: 'Спасибо! Замечание передано РОПу и попадёт в разбор ошибок плана.');
     }
 
     public function render()
