@@ -165,7 +165,7 @@ class RequestItemPersister
                 // добавлялся сразу (MZ2026-03621). Тот же вид товара уже в заявке — только предложением менеджеру.
                 if (trim((string) ($item['article'] ?? '')) === '' && ($like = self::sameKindOf((string) ($item['name'] ?? ''), $existingItems)) !== null) {
                     $finalConfidence = min($finalConfidence, 0.6);
-                    $item['suggestion_reason'] ??= 'В заявке уже есть похожая: поз. '.$like->position.' «'.mb_substr((string) $like->parsed_name, 0, 60).'»';
+                    $item['suggestion_reason'] ??= 'В заявке уже есть похожая: поз. '.$like->position.' «'.\Illuminate\Support\Str::limit((string) $like->parsed_name, 60, '…', true).'»';
                 }
 
                 // Низкая уверенность — не выбрасываем молча, а предлагаем менеджеру: 17 ответов с 09.11 теряли так позиции,

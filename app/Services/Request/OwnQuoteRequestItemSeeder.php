@@ -55,6 +55,43 @@ class OwnQuoteRequestItemSeeder
             ->first();
     }
 
+    /** Коды из строки: артикулы (через запятую / пробел) и наши M#####, без знаков, заглавными; только с цифрой, от 4 знаков. */
+    public static function codes(string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/[,;\s\/]+/u', str_replace('М', 'M', $text)) ?: [] as $t) {
+            $t = preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtoupper($t));
+            if (mb_strlen($t) >= 4 && preg_match('/\d/', $t)) {
+                $out[] = $t;
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /** У позиций из этого письма есть артикул, которого нет в документе (ни в его строках, ни в подобранных карточках). */
+    private static function asksBeyondQuote(Request $request, OutboundQuote $quote, int $sourceMessageId): bool
+    {
+        $own = $request->items()->where('is_active', true)->where('source_email_message_id', $sourceMessageId)
+            ->where(fn ($q) => $q->whereNull('data_source')->orWhere('data_source', '!=', self::SOURCE))
+            ->get(['parsed_article', 'parsed_name']);
+        if ($own->isEmpty()) {
+            return false;
+        }
+        $known = [];
+        foreach ($quote->items()->with('catalogItem:id,sku')->get(['id', 'raw_article', 'raw_name', 'matched_catalog_item_id']) as $qi) {
+            $known = array_merge($known, self::codes((string) $qi->raw_article.' '.$qi->raw_name), $qi->catalogItem?->sku ? self::codes($qi->catalogItem->sku) : []);
+        }
+        foreach ($own as $it) {
+            $codes = self::codes((string) $it->parsed_article);
+            if ($codes !== [] && array_intersect($codes, $known) === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param  ?int  $sourceMessageId  письмо-источник КП: несматченный авто-шум
      *                                 ИЗ ЭТОГО ЖЕ письма (позиции из процитированного
@@ -109,6 +146,19 @@ class OwnQuoteRequestItemSeeder
             Log::info('OwnQuoteRequestItemSeeder: skipped — request already has client items', [
                 'request_id' => $request->id,
                 'source_message_id' => $sourceMessageId,
+            ]);
+
+            return 0;
+        }
+
+        // Гард 3: клиент в своём письме просит то, чего в этом КП нет (его артикул не встречается в КП) — это новый
+        // запрос, а наш документ лишь в цитате старой переписки. MZ2026-03643 (30.11.2026): «платы LCECPU375,
+        // KM773390G03 — 2 шт» + КП №370534 в цитате → 23 позиции старого заказа, а сама плата выключена как «шум».
+        if ($sourceMessageId !== null && self::asksBeyondQuote($request, $quote, $sourceMessageId)) {
+            Log::info('OwnQuoteRequestItemSeeder: skipped — the letter asks for items that are not in the cited document', [
+                'request_id' => $request->id,
+                'source_message_id' => $sourceMessageId,
+                'document_number' => $quote->document_number,
             ]);
 
             return 0;

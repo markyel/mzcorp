@@ -270,6 +270,8 @@ class RequestPictureBuilder
                 || ($qpCode !== null && mb_strtoupper((string) $o->sku) === $qpCode));
             $itemAsked = $c['asked']->where('request_item_id', $it->id);
             [$state, $label] = match (true) {
+                // Строка из ответа клиента, предложенная менеджеру (RequestItemPersister) — не убрана, а ждёт решения.
+                ! $it->is_active && $it->suggestion_status === 'pending' => ['suggested', 'предложена, ждёт решения менеджера'],
                 ! $it->is_active => ['removed', 'убрана'],
                 $inv->contains(fn ($l) => in_array((string) $l->document_number, $paidNumbers, true)) => ['paid', 'оплачена'],
                 $inv->isNotEmpty() => ['invoiced', 'в счёте'],
@@ -644,7 +646,7 @@ class RequestPictureBuilder
         }
         foreach ($positions as $p) {
             if ($p['added_later']) {
-                $out[] = ['at' => $p['origin']['at'], 'kind' => 'position', 'text' => 'добавлена позиция '.$p['n'].' «'.mb_substr($p['name'], 0, 60).'» — '.$p['origin']['text']];
+                $out[] = ['at' => $p['origin']['at'], 'kind' => 'position', 'text' => ($p['state'] === 'suggested' ? 'предложена менеджеру позиция ' : 'добавлена позиция ').$p['n'].' «'.mb_substr($p['name'], 0, 60).'» — '.$p['origin']['text']];
             }
         }
         foreach (DB::table('request_state_changes')->where('request_id', $r->id)->orderBy('id')->get(['created_at', 'from_status', 'to_status', 'event', 'comment']) as $s) {
