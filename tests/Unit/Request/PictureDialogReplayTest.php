@@ -1,0 +1,34 @@
+<?php
+
+namespace Tests\Unit\Request;
+
+use App\Services\Request\Picture\PictureDialogReplay;
+use PHPUnit\Framework\TestCase;
+
+/** Экзамен разбора переписки: открытые вопросы сравниваются по письмам, как их берут долги картины. */
+class PictureDialogReplayTest extends TestCase
+{
+    public function test_open_questions_are_compared_by_letter_without_quote_asks_and_linked_letters(): void
+    {
+        $q = fn (int $i, string $from, string $to, string $text, ?int $answer = null, array $positions = []) => ['i' => $i, 'from' => $from, 'to' => $to, 'q' => $text, 'answer_i' => $answer, 'positions' => $positions];
+        $corpus = ['MZ1' => ['letters' => [['i' => 0, 'request' => null], ['i' => 1, 'request' => null], ['i' => 2, 'request' => 'MZ0'], ['i' => 3, 'request' => null]]]];
+        $gold = ['MZ1' => ['questions' => [
+            $q(0, 'клиент', 'мы', 'КП на пульт'),                          // просьба о КП — ведут правила по позициям
+            $q(1, 'мы', 'клиент', 'Фото пульта', null, [1]),
+            $q(1, 'мы', 'клиент', 'Длина каната', null, [2]),              // вторая просьба того же письма
+            $q(2, 'мы', 'клиент', 'Вопрос из связанной заявки'),
+            $q(3, 'мы', 'клиент', 'Выставляем счёт?', 4),
+        ]]];
+        $test = ['MZ1' => ['questions' => [
+            $q(1, 'мы', 'клиент', 'Фото пульта и длина каната', null, [1, 2]),
+            $q(2, 'мы', 'клиент', 'Вопрос из связанной заявки'),
+            $q(3, 'мы', 'клиент', 'Выставляем счёт?'),                      // ответ был — «открыт» зря
+        ]]];
+
+        $res = PictureDialogReplay::compare($gold, $test, $corpus);
+
+        $this->assertSame(['tp' => 1, 'fn' => 0, 'fp' => 1], $res['dirs']['мы>клиент']);
+        $this->assertSame(1, $res['positions']['same']);
+        $this->assertArrayNotHasKey('клиент>мы', $res['dirs']);
+    }
+}
