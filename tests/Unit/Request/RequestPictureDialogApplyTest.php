@@ -45,6 +45,31 @@ class RequestPictureDialogApplyTest extends TestCase
         $this->assertFalse($p['dialog']['stale']);
     }
 
+    public function test_an_invoice_request_answered_by_a_quote_waits_while_the_client_has_it_on_approval(): void
+    {
+        // MZ2026-01336: «выставьте счёт» 12.11, мы — КП 12.11, клиент 16.11: «КП направлено собственнику, ждём ответа».
+        $letter = fn (int $id, string $who, string $at) => ['id' => $id, 'who' => $who, 'at' => $at, 'copies' => 1, 'request' => null,
+            'from' => 'x@y.ru', 'to' => [], 'subject' => '', 'snippet' => 'текст', 'files' => [], 'origin' => $id === 1, 'channel' => 'почта'];
+        $picture = [
+            'request' => ['id' => 1, 'code' => 'MZ2026-01336', 'status' => 'under_review'],
+            'positions' => [['n' => 1, 'active' => true]],
+            'documents' => [['type' => 'КП', 'number' => '373504', 'at' => '2026-11-12 13:14', 'payment' => null]],
+            'owed' => [], 'discrepancies' => [], 'chronicle' => [],
+            'letters' => [$letter(1, 'client', '2026-11-12 10:44'), $letter(2, 'we_client', '2026-11-12 13:14'), $letter(3, 'client', '2026-11-16 06:25')],
+        ];
+        $claim = fn (string $kind, string $at) => ['letter_id' => 3, 'at' => $at, 'who' => 'клиент', 'kind' => $kind, 'text' => 'КП направлено собственнику'];
+        $dialog = fn (array $claims) => ['fingerprint' => RequestPictureDialog::fingerprint($picture), 'letter_ids' => [1, 2, 3], 'analyzed_until' => '2026-11-16 06:25', 'gists' => [],
+            'questions' => [['letter_id' => 1, 'at' => '2026-11-12 10:44', 'from' => 'клиент', 'to' => 'мы', 'q' => 'Выставьте счет на 2 дисплея с доставкой', 'answer_letter_id' => null]],
+            'claims' => $claims, 'chains' => []];
+
+        $p = RequestPictureDialog::apply($picture, $dialog([$claim('передали на согласование', '2026-11-16 06:25')]));
+        $this->assertSame([['decision:373504', 'client', '2026-11-16 06:25']], array_map(fn ($o) => [$o['key'], $o['who'], $o['since']], $p['owed']));
+
+        // Потом согласовали — счёт снова за нами.
+        $p = RequestPictureDialog::apply($picture, $dialog([$claim('передали на согласование', '2026-11-16 06:25'), $claim('согласовали', '2026-11-20 09:00')]));
+        $this->assertSame(['ai:q:1'], array_column($p['owed'], 'key'));
+    }
+
     public function test_positions_we_asked_the_client_about_wait_for_the_client_and_the_rest_go_on(): void
     {
         // MZ2026-03621: пульт SJEC подобран, шкив не опознан, про пульт управления спросили фото разъёма.

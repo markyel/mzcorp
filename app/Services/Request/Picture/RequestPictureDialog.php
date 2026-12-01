@@ -246,8 +246,22 @@ class RequestPictureDialog
         // второй долг «ответить» из неё не делаем (MZ2026-03287: просили КП, мы спросили размеры — ход у клиента).
         $hasPositions = collect($picture['positions'])->contains('active', true);
         $letterOf = collect($picture['letters'])->keyBy(fn ($l) => (string) $l['id']);
+        // КП клиент передал на согласование (последнее его слово об этом — «передали», не «согласовали»): просьба о счёте
+        // или КП до этого ждёт решения — ход клиента (MZ2026-01336: просили счёт, мы прислали КП, «КП направлено
+        // собственнику, ждём ответа» — а шаг был «Выставить счёт»).
+        $approval = collect($dialog['claims'] ?? [])->filter(fn ($c) => $c['who'] === 'клиент' && in_array($c['kind'], ['передали на согласование', 'согласовали'], true))->sortBy('at')->last();
+        $onApproval = $approval !== null && $approval['kind'] === 'передали на согласование' ? $approval : null;
+        $kpAts = collect($picture['documents'] ?? [])->where('type', 'КП')->pluck('at')->filter();
+        $held = false;
         foreach ($dialog['questions'] as $q) {
             if ($q['answer_letter_id'] !== null) {
+                continue;
+            }
+            if ($onApproval !== null && $q['from'] === 'клиент' && (string) $q['at'] < (string) $onApproval['at']
+                && (self::isQuoteAsk($q['q']) || preg_match('/сч[её]т/iu', $q['q']) === 1)
+                && $kpAts->contains(fn ($at) => (string) $at > (string) $q['at'] && (string) $at <= (string) $onApproval['at'])) {
+                $held = true;
+
                 continue;
             }
             // «Можете поставить …?», «есть возможность поставки?» — тоже просьба о поставке (MZ2026-03680): её ведут позиции.
@@ -272,6 +286,11 @@ class RequestPictureDialog
             };
         }
         $waiting = array_values(array_unique($waiting));
+        // Ждём решения по КП с того дня, как клиент передал его на согласование: напомнить, когда пора.
+        if ($held && ! collect($owed)->contains(fn ($o) => str_starts_with((string) $o['key'], 'decision:'))) {
+            $kp = collect($picture['documents'])->where('type', 'КП')->sortBy('at')->last();
+            $add('decision:'.$kp['number'], 'client', 'we', 'решение по КП №'.$kp['number'].' (передали на согласование)', $onApproval['at']);
+        }
         // Есть конкретный открытый вопрос клиенту — общий долг «ответы на наши уточняющие вопросы» (по статусу) лишний:
         // в «Сводке» стоял рядом с ним, а напоминание бралось по нему, без сути вопроса (30.11.2026).
         if (collect($owed)->contains(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client')) {
