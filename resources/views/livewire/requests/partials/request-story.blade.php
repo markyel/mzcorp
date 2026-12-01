@@ -11,6 +11,7 @@
         @if($st['stale'])
             <div wire:poll.10s style="display: none"></div>
         @endif
-        <div class="ds-card-body" style="font-size: 13.5px; line-height: 1.6; color: var(--fg-1); white-space: pre-line;">{{ $st['text'] ?? 'Рассказ о заявке готовится — обычно несколько секунд.' }}</div>
+        {{-- Пока пишется новый — прежний рассказ приглушён: по нему не судят о заявке (MZ2026-03728). --}}
+        <div class="ds-card-body" style="font-size: 13.5px; line-height: 1.6; color: var(--fg-1); white-space: pre-line;{{ $st['stale'] && $st['text'] !== null ? ' opacity: 0.5;' : '' }}">{{ $st['text'] ?? 'Рассказ о заявке готовится — обычно несколько секунд.' }}</div>
     </div>
 @endif

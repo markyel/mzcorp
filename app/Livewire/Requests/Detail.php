@@ -3126,8 +3126,11 @@ class Detail extends Component
             if ($row === null) {
                 return null;
             }
-            $stale = app(\App\Services\Request\Picture\RequestStoryService::class)->isStale($row);
-            if ($stale && \Illuminate\Support\Facades\Cache::add('request-story-try:'.$row->request_id, 1, 300)) {
+            $fingerprint = app(\App\Services\Request\Picture\RequestStoryService::class)->input($row)['fingerprint'];
+            $stale = $row->story === null || $row->story_fingerprint !== $fingerprint;
+            // Ключ по входу: заявка изменилась — пишем сразу, а не через 5 минут после прошлой попытки (MZ2026-03728: КП
+            // ушло в 12:17, рассказ «КП не отправляли» висел до 12:20). Тот же вход — не чаще раза в 5 минут.
+            if ($stale && \Illuminate\Support\Facades\Cache::add('request-story-try:'.$row->request_id.':'.substr($fingerprint, 0, 16), 1, 300)) {
                 \App\Jobs\Request\WriteRequestStoryJob::dispatchFor($row->request_id);
             }
 
