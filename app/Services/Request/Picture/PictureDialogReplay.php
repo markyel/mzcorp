@@ -74,14 +74,17 @@ class PictureDialogReplay
      * Открытые вопросы по письмам: «мы>клиент#3» => позиции.
      *
      * @param  array<int, bool>  $linkedLetters  номера писем связанной заявки
+     * @param  array<int, bool>|null  $skipLetters  письма клиента, где по эталону только просьба о КП / цене — пропускаются
+     *                                                 у обеих сторон (одно письмо разные формулировки иначе режут по-разному)
      * @return array<string, list<int>>
      */
-    public static function openByLetter(array $questions, array $linkedLetters): array
+    public static function openByLetter(array $questions, array $linkedLetters, ?array $skipLetters = null): array
     {
         $out = [];
         foreach ($questions as $q) {
             if (! empty($q['linked']) || isset($linkedLetters[$q['i'] ?? -1]) || ($q['answer_i'] ?? null) !== null
-                || (($q['from'] ?? '') === 'клиент' && preg_match(RequestPictureDialog::QUOTE_ASK, (string) ($q['q'] ?? '')))) {
+                || isset($skipLetters[$q['i'] ?? -1])
+                || ($skipLetters === null && ($q['from'] ?? '') === 'клиент' && RequestPictureDialog::isQuoteAsk((string) ($q['q'] ?? '')))) {
                 continue;
             }
             $k = ($q['from'] ?? '?').'>'.($q['to'] ?? '?').'#'.($q['i'] ?? '?');
@@ -114,8 +117,15 @@ class PictureDialogReplay
                     $linked[$l['i']] = true;
                 }
             }
-            $go = self::openByLetter($g['questions'] ?? [], $linked);
-            $to = self::openByLetter($test[$code]['questions'] ?? [], $linked);
+            // Письма клиента, где по эталону только просьбы о КП / цене, — мимо для обеих сторон; в остальных письмах
+            // формулировка модели решает сама (так же, как в RequestPictureDialog::apply).
+            $byLetter = collect($g['questions'] ?? [])->filter(fn ($q) => ($q['from'] ?? '') === 'клиент')->groupBy('i');
+            $quoteLetters = $byLetter->filter(fn ($qs) => $qs->every(fn ($q) => RequestPictureDialog::isQuoteAsk((string) $q['q'])))->map(fn () => true)->all();
+            $go = self::openByLetter($g['questions'] ?? [], $linked, $quoteLetters);
+            $to = array_filter(self::openByLetter($test[$code]['questions'] ?? [], $linked, $quoteLetters),
+                fn ($k) => ! str_starts_with($k, 'клиент>') || $byLetter->has((int) explode('#', $k)[1])
+                    || ! RequestPictureDialog::isQuoteAsk(implode(' ', array_column(array_filter($test[$code]['questions'] ?? [], fn ($q) => ($q['i'] ?? null) === (int) explode('#', $k)[1] && ($q['from'] ?? '') === 'клиент'), 'q'))),
+                ARRAY_FILTER_USE_KEY);
             foreach (array_unique(array_merge(array_keys($go), array_keys($to))) as $k) {
                 $d = explode('#', $k)[0];
                 $r = isset($go[$k], $to[$k]) ? 'tp' : (isset($go[$k]) ? 'fn' : 'fp');

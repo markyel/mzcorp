@@ -31,4 +31,14 @@ class PictureDialogReplayTest extends TestCase
         $this->assertSame(1, $res['positions']['same']);
         $this->assertArrayNotHasKey('клиент>мы', $res['dirs']);
     }
+    public function test_client_quote_asks_are_led_by_positions_but_invoice_requests_are_not(): void
+    {
+        $ask = fn (string $q) => \App\Services\Request\Picture\RequestPictureDialog::isQuoteAsk($q);
+        $this->assertTrue($ask('Можете поставить 2 платы LCECPU375?'));
+        $this->assertTrue($ask('Нужен редуктор главного привода'));
+        $this->assertTrue($ask('Стоимость и сроки поставки фотобарьера'));
+        $this->assertFalse($ask('Цена на двигатель с доставкой и счёт'));
+        $this->assertFalse($ask('Когда можно забрать мотор?'));
+        $this->assertFalse($ask('Подойдёт ли комплект M10046?'));
+    }
 }
