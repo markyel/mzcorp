@@ -91,10 +91,19 @@
         </div>
         {{-- По заявке шага — рассказ и сводка, как в карточке: решить шаг, не открывая заявку (01.12.2026). --}}
         <div wire:key="now-info-{{ $now['request_id'] }}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; align-items: start;">
-            <div style="min-width: 0;">@include('livewire.requests.partials.request-story')</div>
-            @if($this->requestPicture)
-                <div style="min-width: 0;">@include('livewire.requests.partials.picture-summary')</div>
-            @endif
+            {{-- Слева — рассказ и позиции (свёрнуты), справа — сводка и файлы. --}}
+            <div style="min-width: 0; display: flex; flex-direction: column; gap: 14px;">
+                @include('livewire.requests.partials.request-story')
+                @if($this->requestPicture)
+                    @include('livewire.plan.partials.request-positions')
+                @endif
+            </div>
+            <div style="min-width: 0; display: flex; flex-direction: column; gap: 14px;">
+                @if($this->requestPicture)
+                    @include('livewire.requests.partials.picture-summary')
+                @endif
+                @include('livewire.plan.partials.request-files')
+            </div>
         </div>
     @endif
 

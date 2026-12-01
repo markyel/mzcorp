@@ -102,6 +102,22 @@ class MyPlan extends Component
         }
     }
 
+    /** Файлы заявки текущего шага с предпросмотром (RequestFilesService). */
+    #[Computed]
+    public function requestFiles(): array
+    {
+        $id = $this->nowRequestId();
+        $r = $id ? Request::query()->find($id) : null;
+        if ($r === null || ! $r->isAccessibleBy(auth()->user())) {
+            return [];
+        }
+        try {
+            return app(\App\Services\Request\RequestFilesService::class)->forRequest($r, auth()->user());
+        } catch (\Throwable $e) {
+            return []; // файлы — подсказка: без них план работает
+        }
+    }
+
     /** Опрос сводки: картина заявки пересобрана — перерисовать шаг и сводку; иначе ничего не рисуем. */
     public function pictureCheck(): void
     {
@@ -112,13 +128,13 @@ class MyPlan extends Component
 
             return;
         }
-        unset($this->board, $this->requestPicture, $this->requestStory);
+        unset($this->board, $this->requestPicture, $this->requestStory, $this->requestFiles);
     }
 
     public function pick(int $requestId): void
     {
         $this->current = $requestId;
-        unset($this->board, $this->requestPicture, $this->requestStory);
+        unset($this->board, $this->requestPicture, $this->requestStory, $this->requestFiles);
     }
 
     /** Главная кнопка: заявка открывается в новой вкладке (ссылкой), шаг уходит в «Ждут подтверждения». */
@@ -150,7 +166,7 @@ class MyPlan extends Component
     private function done(): void
     {
         $this->current = null;
-        unset($this->board, $this->requestPicture, $this->requestStory);
+        unset($this->board, $this->requestPicture, $this->requestStory, $this->requestFiles);
     }
 
     private function request(int $id): Request
