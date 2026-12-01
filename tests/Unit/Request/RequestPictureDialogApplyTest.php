@@ -57,7 +57,8 @@ class RequestPictureDialogApplyTest extends TestCase
             'owed' => [], 'discrepancies' => [], 'chronicle' => [],
             'letters' => [$letter(1, 'client', '2026-11-12 10:44'), $letter(2, 'we_client', '2026-11-12 13:14'), $letter(3, 'client', '2026-11-16 06:25')],
         ];
-        $claim = fn (string $kind, string $at) => ['letter_id' => 3, 'at' => $at, 'who' => 'клиент', 'kind' => $kind, 'text' => 'КП направлено собственнику'];
+        $claim = fn (string $kind, string $at) => ['letter_id' => 3, 'at' => $at, 'who' => 'клиент', 'kind' => $kind,
+            'text' => $kind === 'согласовали' ? 'Собственник согласовал КП, выставляйте счёт' : 'КП направлено собственнику'];
         $dialog = fn (array $claims) => ['fingerprint' => RequestPictureDialog::fingerprint($picture), 'letter_ids' => [1, 2, 3], 'analyzed_until' => '2026-11-16 06:25', 'gists' => [],
             'questions' => [['letter_id' => 1, 'at' => '2026-11-12 10:44', 'from' => 'клиент', 'to' => 'мы', 'q' => 'Выставьте счет на 2 дисплея с доставкой', 'answer_letter_id' => null]],
             'claims' => $claims, 'chains' => []];
@@ -65,9 +66,20 @@ class RequestPictureDialogApplyTest extends TestCase
         $p = RequestPictureDialog::apply($picture, $dialog([$claim('передали на согласование', '2026-11-16 06:25')]));
         $this->assertSame([['decision:373504', 'client', '2026-11-16 06:25']], array_map(fn ($o) => [$o['key'], $o['who'], $o['since']], $p['owed']));
 
-        // Потом согласовали — счёт снова за нами.
+        // Потом согласовали — счёт за нами (долг «счёт», вопрос до решения снят).
         $p = RequestPictureDialog::apply($picture, $dialog([$claim('передали на согласование', '2026-11-16 06:25'), $claim('согласовали', '2026-11-20 09:00')]));
-        $this->assertSame(['ai:q:1'], array_column($p['owed'], 'key'));
+        $this->assertSame(['invoice'], array_column($p['owed'], 'key'));
+
+        // MZ2026-02043: вопросы клиента «пришло ли всё по счёту», «сообщите контакты», потом «по счёту всё оставляем,
+        // оплатим» — вопросы сняты, решения по КП не ждём, счёт за нами; счёт уже есть — долга нет.
+        $agreed = $dialog([$claim('согласовали', '2026-11-30 08:31')]);
+        $agreed['questions'][] = ['letter_id' => 2, 'at' => '2026-11-20 12:10', 'from' => 'клиент', 'to' => 'мы', 'q' => 'Сообщите ваши контактные данные', 'answer_letter_id' => null];
+        $withDecision = array_merge($picture, ['owed' => [['key' => 'decision:373504', 'who' => 'client', 'to' => 'we', 'what' => 'решение по КП №373504', 'since' => '2026-11-12 13:14', 'positions' => [], 'detail' => null]]]);
+        $p = RequestPictureDialog::apply($withDecision, $agreed);
+        $this->assertSame(['invoice'], array_column($p['owed'], 'key'));
+        $this->assertStringContainsString('согласовал', $p['owed'][0]['what']);
+        $invoiced = array_merge($withDecision, ['documents' => array_merge($picture['documents'], [['type' => 'счёт', 'number' => '1', 'at' => '2026-11-30 10:00', 'payment' => ['state' => 'unpaid']]])]);
+        $this->assertNotContains('invoice', array_column(RequestPictureDialog::apply($invoiced, $agreed)['owed'], 'key'));
 
         // MZ2026-02734: «выставьте счёт» первым письмом, ответили КП, клиент молчит — счёт не за нами (решение по КП
         // ведёт статус «КП отправлено»).
@@ -88,6 +100,46 @@ class RequestPictureDialogApplyTest extends TestCase
         $later = $dialog([]);
         $later['questions'][0]['at'] = '2026-11-16 06:25';
         $this->assertSame(['ai:q:1'], array_column(RequestPictureDialog::apply($picture, $later)['owed'], 'key'));
+    }
+
+    public function test_client_questions_closed_by_our_counter_question_a_new_invoice_or_the_invoice_debt(): void
+    {
+        $letter = fn (int $id, string $who, string $at) => ['id' => $id, 'who' => $who, 'at' => $at, 'copies' => 1, 'request' => null,
+            'from' => 'x@y.ru', 'to' => [], 'subject' => '', 'snippet' => 'текст', 'files' => [], 'origin' => $id === 1, 'channel' => 'почта'];
+        $base = [
+            'request' => ['id' => 1, 'code' => 'MZ2026-00001', 'status' => 'quoted'],
+            'positions' => [['n' => 1, 'active' => true]],
+            'documents' => [['type' => 'КП', 'number' => '374000', 'at' => '2026-11-20 10:00', 'payment' => null]],
+            'owed' => [], 'discrepancies' => [], 'chronicle' => [],
+            'letters' => [$letter(1, 'client', '2026-11-20 09:00'), $letter(2, 'client', '2026-11-23 14:00'), $letter(3, 'we_client', '2026-11-23 14:27')],
+        ];
+        $q = fn (int $id, string $at, string $from, string $text, ?int $answer = null) => ['letter_id' => $id, 'at' => $at, 'from' => $from, 'to' => $from === 'клиент' ? 'мы' : 'клиент',
+            'q' => $text, 'answer_letter_id' => $answer, 'answered_at' => null, 'answer' => null, 'positions' => []];
+        $dialog = fn (array $questions, array $claims = []) => ['fingerprint' => RequestPictureDialog::fingerprint($base), 'letter_ids' => [1, 2, 3], 'analyzed_until' => '2026-11-23 14:27',
+            'gists' => [], 'questions' => $questions, 'claims' => $claims, 'chains' => []];
+
+        // MZ2026-02388: просил счёт, мы спросили паспорт и ИНН — ждём клиента, «Выставить счёт» не наш ход.
+        $p = RequestPictureDialog::apply($base, $dialog([$q(2, '2026-11-23 14:00', 'клиент', 'Выставьте счёт на трос'), $q(3, '2026-11-23 14:27', 'мы', 'Пришлите скан паспорта и ИНН')]));
+        $this->assertSame(['ai:q:3'], array_column($p['owed'], 'key'));
+
+        // MZ2026-02106: «продлите срок счёта» — закрыт новым счётом после просьбы.
+        $renewed = array_merge($base, ['documents' => array_merge($base['documents'], [['type' => 'счёт', 'number' => '12209', 'at' => '2026-11-24 10:08', 'payment' => ['state' => 'unpaid']]])]);
+        $this->assertSame([], RequestPictureDialog::apply($renewed, $dialog([$q(2, '2026-11-23 14:00', 'клиент', 'Продлите срок действия счёта 12209')]))['owed']);
+
+        // MZ2026-03747: долг «счёт» есть — «вышлите счёт» с ним одно дело, не второй «Ответить клиенту».
+        $owesInvoice = array_merge($base, ['owed' => [['key' => 'invoice', 'who' => 'we', 'to' => 'client', 'what' => 'счёт', 'since' => '2026-11-23 14:00', 'positions' => [], 'detail' => null]]]);
+        $this->assertSame(['invoice'], array_column(RequestPictureDialog::apply($owesInvoice, $dialog([$q(2, '2026-11-23 14:00', 'клиент', 'Согласовали, вышлите счёт')]))['owed'], 'key'));
+        // Но вопрос «пришла ли оплата по счёту» — отдельный.
+        $this->assertContains('ai:q:2', array_column(RequestPictureDialog::apply($owesInvoice, $dialog([$q(2, '2026-11-23 14:00', 'клиент', 'Пришла ли оплата по счёту?')]))['owed'], 'key'));
+
+        // MZ2026-02227: «передали на согласование» не снимает вопрос клиента о маркировке.
+        $p = RequestPictureDialog::apply($base, $dialog([$q(1, '2026-11-20 09:00', 'клиент', 'Есть ли маркировка «Честный знак»?')],
+            [['letter_id' => 2, 'at' => '2026-11-23 14:00', 'who' => 'клиент', 'kind' => 'передали на согласование', 'text' => 'на согласовании']]));
+        $this->assertContains('ai:q:1', array_column($p['owed'], 'key'));
+
+        // MZ2026-02622: «можно ли купить кнопки» — просьба о поставке, её ведут позиции.
+        $this->assertTrue(RequestPictureDialog::isQuoteAsk('Можно ли купить кнопки ELEX?'));
+        $this->assertTrue(RequestPictureDialog::isQuoteAsk('Помогите опознать плату в пульт ревизии'));
     }
 
     public function test_positions_we_asked_the_client_about_wait_for_the_client_and_the_rest_go_on(): void
