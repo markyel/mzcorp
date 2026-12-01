@@ -1607,6 +1607,7 @@
                     {{-- Right: Рекомендуемый шаг / Сводка / Refresh / Sticky / Активность --}}
                     <div class="space-y-4">
                         @include('livewire.requests.partials.plan-step')
+                        @include('livewire.requests.partials.request-story')
                         {{-- Сводка по картине заявки; заявки до 09.11 (картины нет) — прежняя. --}}
                         @if($this->requestPicture)
                             @include('livewire.requests.partials.picture-summary')

@@ -3112,6 +3112,31 @@ class Detail extends Component
         return ['picture' => (array) $p->picture, 'stale' => $last !== null && $p->built_at !== null && $last->gt($p->built_at)];
     }
 
+    /**
+     * «Коротко о заявке» — рассказ для руководителя (App\Services\Request\Picture\RequestStoryService). Заявка изменилась
+     * после прошлого рассказа — ставим новый (не чаще раза в 5 минут на заявку: сбой модели не крутит её на каждом опросе).
+     *
+     * @return array{text: ?string, stale: bool}|null
+     */
+    #[Computed]
+    public function requestStory(): ?array
+    {
+        try {
+            $row = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->first(['id', 'request_id', 'picture', 'next_step', 'story', 'story_fingerprint']);
+            if ($row === null) {
+                return null;
+            }
+            $stale = app(\App\Services\Request\Picture\RequestStoryService::class)->isStale($row);
+            if ($stale && \Illuminate\Support\Facades\Cache::add('request-story-try:'.$row->request_id, 1, 300)) {
+                \App\Jobs\Request\WriteRequestStoryJob::dispatchFor($row->request_id);
+            }
+
+            return ['text' => $row->story, 'stale' => $stale];
+        } catch (\Throwable $e) {
+            return null; // рассказ — подсказка: без него карточка работает
+        }
+    }
+
     /** Рекомендуемый шаг «Моего плана» по этой заявке — блок над «Сводкой» (App\Services\Plan\PlanBoard). */
     #[Computed]
     public function planStep(): ?array

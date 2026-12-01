@@ -25,6 +25,9 @@ class RequestPicture extends Model
         'next_step_key',
         'next_step_priority',
         'next_step_at',
+        'story',
+        'story_fingerprint',
+        'story_at',
     ];
 
     protected function casts(): array
@@ -37,6 +40,7 @@ class RequestPicture extends Model
             'next_step' => 'array',
             'next_step_priority' => 'integer',
             'next_step_at' => 'datetime',
+            'story_at' => 'datetime',
         ];
     }
 
