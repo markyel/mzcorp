@@ -639,7 +639,7 @@ class RequestPictureBuilder
         // Новая заявка: сначала менеджер проверяет состав и подбор (что заведено из письма, к каким карточкам каталога
         // привязано) — от этого зависят КП, цены и вся картина (решение заказчика 01.12.2026, особенно запросы с
         // M-артикулами). Снимается кнопкой «Позиции проверены» (событие items_checked) или первым КП / счётом.
-        $checkSince = Carbon::parse((string) config('services.request_picture.check_items_since', '2026-12-01 00:00'));
+        $checkSince = Carbon::parse((string) config('services.request_picture.check_items_since', '2026-12-01 16:09'));
         if ($documents === [] && $r->created_at !== null && $r->created_at->gte($checkSince)
             && ! DB::table('request_state_changes')->where('request_id', $r->id)->where('event', 'items_checked')->exists()) {
             $active = array_values(array_filter($positions, fn ($p) => $p['active']));
