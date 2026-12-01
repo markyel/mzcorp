@@ -298,8 +298,9 @@ class RequestPictureDialog
                 continue;
             }
             $when = RequestPictureBuilder::human($c['at']);
-            if ($c['kind'] === 'оплатили' && $unpaid->isNotEmpty()) {
-                $picture['discrepancies'][] = 'Клиент '.$when.' пишет «'.$c['text'].'», а счёт '.$unpaid->pluck('number')->implode(', ').' в системе не оплачен';
+            $unpaidBefore = $unpaid->filter(fn ($d) => (string) ($d['at'] ?? '') <= (string) $c['at']); // счёт до слов об оплате
+            if ($c['kind'] === 'оплатили' && $unpaidBefore->isNotEmpty()) {
+                $picture['discrepancies'][] = 'Клиент '.$when.' пишет «'.$c['text'].'», а счёт '.$unpaidBefore->pluck('number')->implode(', ').' в системе не оплачен';
             } elseif ($c['kind'] === 'просят отгрузить' && ! $paid) {
                 $picture['discrepancies'][] = 'Клиент '.$when.' просит отгрузить, оплаты в системе нет';
             } elseif ($c['kind'] === 'отказались') {

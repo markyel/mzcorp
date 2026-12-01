@@ -93,6 +93,17 @@ class RequestNextStepRulesTest extends TestCase
         $this->assertSame('Сверить оплату', RequestNextStepRules::decide($p, $this->now)['verb']);
     }
 
+    public function test_payment_words_before_the_invoice_do_not_check_this_invoice(): void
+    {
+        // MZ2026-01849: «ранее оплатили поставку» 21.07 в старой заявке, счёт №12413 от 25.11 — ждём оплату, не сверяем.
+        $pay = $this->owed('payment:12413', 'client', 'we', 'оплату счёта №12413', '2026-11-25 08:36', ['due' => '2026-12-02 23:59']);
+        $claim = ['who' => 'клиент', 'kind' => 'оплатили', 'at' => '2026-07-21 13:12', 'text' => 'Ранее оплатили поставку до терминала'];
+        $docs = [['type' => 'счёт', 'at' => '2026-11-25 08:36', 'payment' => ['state' => 'unpaid']]];
+
+        $this->assertSame('Ждать клиента', RequestNextStepRules::decide($this->picture([$pay], [], [$claim], $docs), $this->now)['verb']);
+        $this->assertSame('Сверить оплату', RequestNextStepRules::decide($this->picture([$pay], [], [['at' => '2026-11-27 10:00'] + $claim], $docs), $this->now)['verb']);
+    }
+
     public function test_a_promise_to_pay_is_waited_and_a_resent_invoice_moves_the_payment_term(): void
     {
         // MZ2026-01201: «сейчас оплатим, пришлите 5 шт» — обещание, не оплата; счёт 11898 перевыставлен 01.12 на 11 шт.

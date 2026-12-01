@@ -41,7 +41,10 @@ class RequestNextStepRules
             if ($c['who'] !== 'клиент') {
                 continue;
             }
-            $unpaid = collect($picture['documents'] ?? [])->contains(fn ($d) => $d['type'] === 'счёт' && ($d['payment']['state'] ?? null) === 'unpaid');
+            // Оплата, о которой клиент написал до счёта, — не об этом счёте (MZ2026-01849: июльское «ранее оплатили
+            // поставку» из старой заявки и счёт от 25.11 — «Сверить оплату» первым шагом плана).
+            $unpaid = collect($picture['documents'] ?? [])->contains(fn ($d) => $d['type'] === 'счёт' && ($d['payment']['state'] ?? null) === 'unpaid'
+                && (string) ($d['at'] ?? '') <= (string) $c['at']);
             if ($c['kind'] === 'оплатили' && $unpaid) {
                 return $step('Сверить оплату', null, 'клиент '.RequestPictureBuilder::human($c['at']).' пишет: '.$c['text']);
             }
