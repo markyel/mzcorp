@@ -2,9 +2,11 @@
 
 namespace App\Services\Request\Picture;
 
+use App\Jobs\Request\WriteRequestStoryJob;
 use App\Models\RequestPicture;
 use App\Prompts\Request\RequestStoryPrompt;
 use App\Services\AI\OpenAIChatService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -44,6 +46,28 @@ class RequestStoryService
         $prompt = RequestStoryPrompt::user(self::opening($p), $events, $positions, $owed, $step);
 
         return ['prompt' => $prompt, 'fingerprint' => hash('sha256', $prompt)];
+    }
+
+    /**
+     * Рассказ для показа (карточка заявки, «Мой план»): изменилась заявка — ставим новый. Ключ попытки по входу:
+     * заявка изменилась — пишем сразу (MZ2026-03728: КП ушло в 12:17, рассказ «КП не отправляли» висел до 12:20);
+     * тот же вход — не чаще раза в 5 минут (сбой модели не крутит её на каждом опросе).
+     *
+     * @return array{text: ?string, stale: bool}|null
+     */
+    public function forView(int $requestId): ?array
+    {
+        $row = RequestPicture::query()->where('request_id', $requestId)->first(['id', 'request_id', 'picture', 'next_step', 'story', 'story_fingerprint']);
+        if ($row === null) {
+            return null;
+        }
+        $fingerprint = $this->input($row)['fingerprint'];
+        $stale = $row->story === null || $row->story_fingerprint !== $fingerprint;
+        if ($stale && Cache::add('request-story-try:'.$requestId.':'.substr($fingerprint, 0, 16), 1, 300)) {
+            WriteRequestStoryJob::dispatchFor($requestId);
+        }
+
+        return ['text' => $row->story, 'stale' => $stale];
     }
 
     public function isStale(RequestPicture $row): bool

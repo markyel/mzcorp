@@ -89,6 +89,13 @@
                 <div style="font-size: 12px; color: var(--fg-3);">Шаг закроется сам, когда система увидит результат.</div>
             </div>
         </div>
+        {{-- По заявке шага — рассказ и сводка, как в карточке: решить шаг, не открывая заявку (01.12.2026). --}}
+        <div wire:key="now-info-{{ $now['request_id'] }}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; align-items: start;">
+            <div style="min-width: 0;">@include('livewire.requests.partials.request-story')</div>
+            @if($this->requestPicture)
+                <div style="min-width: 0;">@include('livewire.requests.partials.picture-summary')</div>
+            @endif
+        </div>
     @endif
 
     @if($b['next'] !== [])

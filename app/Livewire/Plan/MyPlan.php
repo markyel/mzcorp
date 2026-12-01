@@ -62,10 +62,63 @@ class MyPlan extends Component
         return app(PlanBoard::class)->forUser($this->owner, $this->current);
     }
 
+    /** Сборка картины, которую видно сейчас: изменилась — сводка и шаг подтягиваются (pictureCheck). */
+    public ?string $pictureSeen = null;
+
+    private function nowRequestId(): ?int
+    {
+        return $this->board['now']['request_id'] ?? null;
+    }
+
+    /**
+     * Сводка заявки текущего шага — та же, что в карточке (partials.picture-summary): решать шаг, не открывая заявку.
+     *
+     * @return array{picture: array, stale: bool}|null
+     */
+    #[Computed]
+    public function requestPicture(): ?array
+    {
+        $id = $this->nowRequestId();
+        $p = $id ? \App\Models\RequestPicture::query()->where('request_id', $id)->first(['picture', 'built_at', 'updated_at']) : null;
+        if ($p === null) {
+            return null;
+        }
+        $this->pictureSeen = $p->updated_at?->toDateTimeString();
+        $last = Request::query()->whereKey($id)->value('last_activity_at');
+
+        return ['picture' => (array) $p->picture, 'stale' => $last !== null && $p->built_at !== null && \Illuminate\Support\Carbon::parse($last)->gt($p->built_at)];
+    }
+
+    /** «Коротко о заявке» текущего шага (RequestStoryService::forView). */
+    #[Computed]
+    public function requestStory(): ?array
+    {
+        try {
+            $id = $this->nowRequestId();
+
+            return $id ? app(\App\Services\Request\Picture\RequestStoryService::class)->forView($id) : null;
+        } catch (\Throwable $e) {
+            return null; // рассказ — подсказка: без него план работает
+        }
+    }
+
+    /** Опрос сводки: картина заявки пересобрана — перерисовать шаг и сводку; иначе ничего не рисуем. */
+    public function pictureCheck(): void
+    {
+        $id = $this->nowRequestId();
+        $at = $id ? \App\Models\RequestPicture::query()->where('request_id', $id)->value('updated_at') : null;
+        if ($at === null || \Illuminate\Support\Carbon::parse($at)->toDateTimeString() === $this->pictureSeen) {
+            $this->skipRender();
+
+            return;
+        }
+        unset($this->board, $this->requestPicture, $this->requestStory);
+    }
+
     public function pick(int $requestId): void
     {
         $this->current = $requestId;
-        unset($this->board);
+        unset($this->board, $this->requestPicture, $this->requestStory);
     }
 
     /** Главная кнопка: заявка открывается в новой вкладке (ссылкой), шаг уходит в «Ждут подтверждения». */
@@ -97,7 +150,7 @@ class MyPlan extends Component
     private function done(): void
     {
         $this->current = null;
-        unset($this->board);
+        unset($this->board, $this->requestPicture, $this->requestStory);
     }
 
     private function request(int $id): Request

@@ -166,7 +166,8 @@
         <div style="{{ $row }}">
             <div style="{{ $label }}">Пришла</div>
             <div style="color: var(--fg-2);">
-                {{ $p['request']['channel'] ?? '—' }}@if($email?->mailbox) · {{ $email->mailbox->email }}@endif
+                {{-- $email — письмо заявки из карточки; в «Моём плане» его нет — ящик не показываем. --}}
+                {{ $p['request']['channel'] ?? '—' }}@if(($email ?? null)?->mailbox) · {{ $email->mailbox->email }}@endif
                 · {{ $d($p['request']['created_at'] ?? null) }}
             </div>
         </div>
