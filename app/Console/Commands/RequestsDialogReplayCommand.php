@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\File;
  *   php artisan requests:dialog-replay --tag=v4 --shard=0/3   (и 1/3, 2/3 параллельно)
  *   php artisan requests:dialog-replay --report --tag=v4 --tag=v3
  *   php artisan requests:dialog-replay --tag=dsk --model=deepseek/deepseek-v4.1-flash
+ *   php artisan requests:dialog-replay --tag=s1 --steps --shard=0/6   (пошаговый: вызов на письмо, ~1 000 на корпус)
  */
 class RequestsDialogReplayCommand extends Command
 {
@@ -31,6 +32,7 @@ class RequestsDialogReplayCommand extends Command
         {--shard=0/1 : часть корпуса i/n}
         {--tag=* : метка прогона (при --report — одна или несколько)}
         {--model= : модель RouterAI для разбора на этот прогон}
+        {--steps : пошаговый разбор (письма по одному) вместо полного}
         {--report : сравнить прогоны с эталоном}
         {--show=20 : сколько ошибок показать}';
 
@@ -107,7 +109,7 @@ class RequestsDialogReplayCommand extends Command
         }
 
         if ($model = $this->option('model')) {
-            config(['services.routerai.by_caller' => json_encode(['RequestPictureDialog' => $model])]);
+            config(['services.routerai.by_caller' => json_encode(['RequestPictureDialog' => $model, 'RequestPictureDialogSteps' => $model])]);
         }
         $out = fopen("$dir/dialog-run-{$tags[0]}-$shard.jsonl", 'w');
         $k = 0;
@@ -117,7 +119,7 @@ class RequestsDialogReplayCommand extends Command
                 continue;
             }
             try {
-                $res = $replay->run($r);
+                $res = $this->option('steps') ? $replay->runSteps($r) : $replay->run($r);
             } catch (\Throwable $e) {
                 $this->warn("$code: ".$e->getMessage());
                 $res = null;

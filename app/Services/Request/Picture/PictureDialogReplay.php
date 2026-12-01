@@ -22,6 +22,7 @@ class PictureDialogReplay
     public function __construct(
         private readonly RequestPictureDialog $dialog,
         private readonly CitedOutboundQuoteRouter $router,
+        private readonly RequestPictureDialogSteps $steps,
     ) {}
 
     /** Запись корпуса: вход модели (картина без разбора) и полные тексты писем для разметки. */
@@ -54,13 +55,24 @@ class PictureDialogReplay
     /** Разбор моделью по замороженному входу; вопросы — с номерами писем, как в эталоне. */
     public function run(array $r): ?array
     {
+        return self::format($r, $this->dialog->analyze($r['picture'], null));
+    }
+
+    /** Пошаговый разбор (RequestPictureDialogSteps) по тому же входу: письма по одному, с самого первого. */
+    public function runSteps(array $r): ?array
+    {
+        return self::format($r, $this->steps->advance($r['picture'], null));
+    }
+
+    /** Разбор — в вид эталона: номера писем вместо id. */
+    private static function format(array $r, ?array $d): ?array
+    {
+        if ($d === null) {
+            return null;
+        }
         $idx = [];
         foreach (RequestPictureDialog::humanLetters($r['picture']) as $i => $l) {
             $idx[(string) $l['id']] = $i;
-        }
-        $d = $this->dialog->analyze($r['picture'], null);
-        if ($d === null) {
-            return null;
         }
 
         return [
