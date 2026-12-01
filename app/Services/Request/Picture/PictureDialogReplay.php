@@ -18,7 +18,6 @@ use App\Services\Mail\CitedOutboundQuoteRouter;
  */
 class PictureDialogReplay
 {
-    private const QUOTE_ASK = '/(?<!\p{L})КП(?!\p{L})|коммерческ|предложени|цен[уыа]?(?!\p{L})|стоимост|расцен|наличи/iu';
 
     public function __construct(
         private readonly RequestPictureDialog $dialog,
@@ -82,7 +81,7 @@ class PictureDialogReplay
         $out = [];
         foreach ($questions as $q) {
             if (! empty($q['linked']) || isset($linkedLetters[$q['i'] ?? -1]) || ($q['answer_i'] ?? null) !== null
-                || (($q['from'] ?? '') === 'клиент' && preg_match(self::QUOTE_ASK, (string) ($q['q'] ?? '')))) {
+                || (($q['from'] ?? '') === 'клиент' && preg_match(RequestPictureDialog::QUOTE_ASK, (string) ($q['q'] ?? '')))) {
                 continue;
             }
             $k = ($q['from'] ?? '?').'>'.($q['to'] ?? '?').'#'.($q['i'] ?? '?');

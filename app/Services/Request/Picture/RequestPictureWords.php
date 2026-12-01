@@ -38,6 +38,8 @@ class RequestPictureWords
         $text = match (true) {
             $key === 'quote' => 'КП: '.self::positions($picture, $ps),
             $key === 'identify' => 'опознать: '.self::positions($picture, $ps),
+            $key === 'choose' => 'выбрать поставщика и актуализировать цену: '.self::positions($picture, $ps),
+            $key === 'price' => 'запросить цену у поставщиков: '.self::positions($picture, $ps),
             $key === 'reply:client' => 'ответить на письмо клиента',
             $key === 'clarification' => 'ответы на наши уточняющие вопросы',
             str_starts_with($key, 'ai:q:') && $o['who'] === 'client' => 'ответ на наш вопрос «'.self::after($what, 'ответ на наш вопрос:').'»'.($ps === [] ? '' : (count($ps) > 4 ? ' ('.self::count(count($ps)).')' : ' (поз. '.implode(', ', $ps).')')),
@@ -68,9 +70,17 @@ class RequestPictureWords
         foreach ($owed->filter(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client' && ! empty($o['positions'])) as $o) {
             $lines[] = 'Ждём клиента: '.self::positions($picture, $o['positions'], 35).' — «'.self::after((string) $o['what'], 'ответ на наш вопрос:').'», спросили '.RequestPictureBuilder::human($o['since']);
         }
-        $waiting = collect($picture['positions'] ?? [])->where('active', true)->where('state', 'waiting_supplier')->pluck('n')->all();
-        if ($waiting !== []) {
-            $lines[] = 'Ждём цену поставщика: '.self::positions($picture, $waiting);
+        $byState = fn (array $states) => collect($picture['positions'] ?? [])->where('active', true)->whereIn('state', $states)->values();
+        foreach ([['choose', 'Выбрать поставщика и актуализировать цену'], ['price', 'Запросить цену у поставщиков']] as [$k, $title]) {
+            if ($x = $owed->firstWhere('key', $k)) {
+                $lines[] = $title.': '.self::positions($picture, $x['positions']);
+            }
+        }
+        $waiting = $byState(['waiting_supplier']);
+        if ($waiting->isNotEmpty()) {
+            $lines[] = 'Собираем цены: '.$waiting->take(3)->map(fn ($p) => self::position($picture, (int) $p['n'], 35)
+                .(str_starts_with((string) $p['state_label'], 'собираем цены: ') ? ' ('.mb_substr((string) $p['state_label'], 15).')' : ''))->implode('; ')
+                .($waiting->count() > 3 ? ' и ещё '.self::count($waiting->count() - 3) : '');
         }
 
         return implode("\n", $lines);

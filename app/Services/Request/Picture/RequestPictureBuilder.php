@@ -27,14 +27,14 @@ use Illuminate\Support\Facades\DB;
 class RequestPictureBuilder
 {
     /** Меняется вместе со структурой картины — картины прошлой версии пересобираются. */
-    public const VERSION = 4;
+    public const VERSION = 5;
 
     public const WHO_CLIENT = 'client';
     public const WHO_WE = 'we';
     public const WHO_SUPPLIER = 'supplier';
 
     /** Работа по позиции не закончена — по ней кто-то кому-то должен. */
-    public const OPEN_STATES = ['unmatched', 'matched', 'supplier_price', 'waiting_supplier'];
+    public const OPEN_STATES = ['unmatched', 'matched', 'matched_noprice', 'supplier_price', 'chosen', 'waiting_supplier'];
 
     private const CLOSED = ['closed_won', 'closed_lost'];
 
@@ -45,6 +45,7 @@ class RequestPictureBuilder
         private readonly CitedOutboundQuoteRouter $router,
         private readonly ClientReplySignal $signal,
         private readonly QuoteCoverageService $coverage,
+        private readonly \App\Services\QuoteParts\PriceRefreshReadiness $readiness,
     ) {
     }
 
@@ -78,7 +79,14 @@ class RequestPictureBuilder
         $qpOffers = DB::table('quoteparts_offers')->whereIn('request_id', $ids)->whereNull('ignored_at')
             ->get(['catalog_item_id', 'sku', 'supplier_name', 'price', 'currency', 'manual_price', 'created_at', 'kind', 'lead_time_days', 'rfq_tag']);
 
-        $ctx = compact('r', 'ids', 'parent', 'items', 'quotes', 'docLines', 'latestQuoteIds', 'invoices', 'asked', 'offers', 'qpRfqs', 'qpOffers');
+        // Сбор цен по артикулам заявки (готовность «Актуализации цен») и выбор поставщика: позиция без актуальной цены не
+        // готова к КП, пока цены не собраны, поставщик не выбран и цена не актуализирована (01.12.2026, MZ2026-03680).
+        $priceCollect = $this->priceCollect($items, $ids);
+        $choices = app(\App\Services\Procurement\SupplierChoiceService::class)
+            ->forKeys($items->map(fn ($i) => $i->catalog_item_id ?: ($i->quoteparts_code ? mb_strtoupper((string) $i->quoteparts_code) : null))->filter()->all())
+            ->filter(fn ($ch) => $ch->chosen_at === null || $ch->chosen_at->gte(now()->subDays(\App\Services\QuoteParts\PriceRefreshReadiness::WINDOW_DAYS)));
+
+        $ctx = compact('r', 'ids', 'parent', 'items', 'quotes', 'docLines', 'latestQuoteIds', 'invoices', 'asked', 'offers', 'qpRfqs', 'qpOffers', 'priceCollect', 'choices');
         $positions = $this->positions($ctx);
         $discrepancies = [];
         $duplicates = $this->duplicates($items, $positions, $discrepancies);
@@ -269,6 +277,9 @@ class RequestPictureBuilder
             $itemQp = $c['qpOffers']->filter(fn ($o) => ($it->catalog_item_id && (int) $o->catalog_item_id === (int) $it->catalog_item_id)
                 || ($qpCode !== null && mb_strtoupper((string) $o->sku) === $qpCode));
             $itemAsked = $c['asked']->where('request_item_id', $it->id);
+            $skuKey = $it->catalogItem?->sku ? mb_strtoupper((string) $it->catalogItem->sku) : $qpCode;
+            $collect = $skuKey !== null ? ($c['priceCollect'][$skuKey] ?? null) : null;
+            $choice = $c['choices']->get($it->catalog_item_id ?: $qpCode);
             [$state, $label] = match (true) {
                 // Строка из ответа клиента, предложенная менеджеру (RequestItemPersister) — не убрана, а ждёт решения.
                 ! $it->is_active && $it->suggestion_status === 'pending' => ['suggested', 'предложена, ждёт решения менеджера'],
@@ -279,9 +290,13 @@ class RequestPictureBuilder
                 ($mark['state'] ?? null) === QuoteCoverageService::MARK_SPARE => ['quoted', 'в КП, видимо заменой'],
                 ($mark['state'] ?? null) === QuoteCoverageService::MARK_RESOLVED => ['resolved', 'закрыта без КП'.(($mark['label'] ?? null) ? ': '.$mark['label'] : '')],
                 ($mark['state'] ?? null) === QuoteCoverageService::MARK_DEFERRED => ['deferred', 'ответим позже'],
-                $itemOffers->where('outcome', 'quoted')->isNotEmpty() || $itemQp->isNotEmpty() => ['supplier_price', 'есть цена поставщика, в КП не вошла'],
+                // Цена в каталоге актуальна — к КП готова (собранные цены уже приняты в каталог).
+                $it->catalogItem?->is_price_actual && (float) $it->catalogItem->price > 0 => ['matched', 'подобрана, цена актуальна — к КП готова'],
+                $choice !== null => ['chosen', 'поставщик выбран — актуализировать цену'],
+                $collect !== null && ! $collect['ready'] => ['waiting_supplier', 'собираем цены: ответили '.$collect['offered'].' из '.$collect['asked'].', ждём до '.$collect['until']],
+                $itemOffers->where('outcome', 'quoted')->isNotEmpty() || $itemQp->isNotEmpty() => ['supplier_price', 'цены собраны — выбрать поставщика'],
                 $itemAsked->isNotEmpty() || ($c['qpRfqs']->isNotEmpty() && ($it->catalog_item_id || $qpCode)) => ['waiting_supplier', 'ждём цену поставщика'],
-                $it->catalog_item_id !== null => ['matched', 'подобрана в каталоге, КП нет'],
+                $it->catalog_item_id !== null => ['matched_noprice', 'подобрана, актуальной цены нет'],
                 default => ['unmatched', 'не подобрана, КП нет'],
             };
 
@@ -545,6 +560,39 @@ class RequestPictureBuilder
 
     // ── Кто кому что должен (правила; вопросы и утверждения из текста писем — этап ИИ) ─────────────────────────
 
+    /**
+     * Сбор цен по артикулам заявки (PriceRefreshReadiness): спросили / ответили, готов ли сбор, до какого числа ждём.
+     * Запросы окна — этой заявки и любые, где встречается её артикул (цену могли собирать в другой заявке).
+     *
+     * @return array<string, array{asked: int, offered: int, ready: bool, until: string}>
+     */
+    private function priceCollect(Collection $items, array $ids): array
+    {
+        $skus = $items->filter(fn ($i) => $i->is_active)
+            ->map(fn ($i) => $i->catalogItem?->sku ? mb_strtoupper((string) $i->catalogItem->sku) : ($i->quoteparts_code ? mb_strtoupper((string) $i->quoteparts_code) : null))
+            ->filter()->unique()->values();
+        if ($skus->isEmpty()) {
+            return [];
+        }
+        $rfqs = \App\Models\QuotePartsRfq::query()->where('created_at', '>=', now()->subDays(\App\Services\QuoteParts\PriceRefreshReadiness::WINDOW_DAYS))
+            ->where(function ($q) use ($ids, $skus) {
+                $q->whereIn('request_id', $ids);
+                foreach ($skus as $sku) {
+                    $q->orWhereRaw('snapshot::text ilike ?', ['%'.$sku.'%']);
+                }
+            })->get(['id', 'tag', 'snapshot', 'created_at']);
+        $out = [];
+        foreach ($this->readiness->stats($rfqs) as $sku => $st) {
+            $sku = mb_strtoupper((string) $sku);
+            if ($skus->contains($sku)) {
+                $out[$sku] = ['asked' => count($st['asked']), 'offered' => count($st['offered']), 'ready' => $this->readiness->isReady($st),
+                    'until' => $this->readiness->waitUntil($st['requested_at'])->format('d.m')];
+            }
+        }
+
+        return $out;
+    }
+
     /** Что нужно, чтобы опознать позицию: данные от клиента или (артикул есть) цена у поставщиков. */
     public static function identifyNeed(array $p): string
     {
@@ -570,10 +618,22 @@ class RequestPictureBuilder
         // опознать (данные у клиента или цена у поставщиков). Не опознали — КП не дать (30.11.2026: «КП по позициям
         // 1, 2, 3», где 2 и 3 не опознаны, а про 3 мы ждём фото от клиента, — шаг «Подготовить КП» был неверным).
         // Позиции, о которых мы спросили клиента, переводит в ожидание клиента разбор переписки (RequestPictureDialog).
-        $ready = array_values(array_filter($positions, fn ($p) => $p['active'] && in_array($p['state'], ['matched', 'supplier_price'], true)));
+        // КП — только когда цена актуальна; до этого: нет цены — запросить, цены собраны / поставщик выбран — выбрать
+        // поставщика и актуализировать цену, собираются — ждём поставщиков (их долг ниже).
+        $ready = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'matched'));
         if ($ready !== []) {
             $out[] = ['key' => 'quote', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'КП по позициям '.$nums($ready), 'since' => $since($ready),
                 'positions' => array_column($ready, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $ready))];
+        }
+        $choose = array_values(array_filter($positions, fn ($p) => $p['active'] && in_array($p['state'], ['supplier_price', 'chosen'], true)));
+        if ($choose !== []) {
+            $out[] = ['key' => 'choose', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'выбрать поставщика и актуализировать цену по позициям '.$nums($choose),
+                'since' => $since($choose), 'positions' => array_column($choose, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $choose))];
+        }
+        $noPrice = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'matched_noprice'));
+        if ($noPrice !== []) {
+            $out[] = ['key' => 'price', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'запросить цену у поставщиков по позициям '.$nums($noPrice),
+                'since' => $since($noPrice), 'positions' => array_column($noPrice, 'n'), 'detail' => null];
         }
         $unknown = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'unmatched'));
         if ($unknown !== []) {

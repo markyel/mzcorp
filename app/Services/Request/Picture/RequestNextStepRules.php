@@ -22,7 +22,7 @@ class RequestNextStepRules
 
     /** Наши долги по важности (меньше — раньше). */
     /** КП по готовым позициям — раньше, чем опознание остальных: КП на готовые сразу, остальные продолжаем (30.11.2026). */
-    private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'identify' => 7, 'supplier' => 8];
+    private const WE_ORDER = ['reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'choose' => 7, 'price' => 8, 'identify' => 9, 'supplier' => 10];
 
     /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
     /**
@@ -62,6 +62,9 @@ class RequestNextStepRules
                 'rejected' => $step('Предложить замену', $o, $w($o)),
                 'invoice' => $step('Выставить счёт', $o, $w($o)),
                 'quote', 'identify' => $step(self::quoteVerb($picture, $o), $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
+                // Цены собраны (или поставщик выбран) — выбрать победителя, рассчитать цену и срок; потом КП (01.12.2026).
+                'choose' => $step('Выбрать поставщика и актуализировать цену', $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
+                'price' => $step('Запросить цену у поставщиков', $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
                 default => $step('Ответить поставщику', $o, $w($o)),
             };
         }
@@ -99,7 +102,7 @@ class RequestNextStepRules
                 : 'напоминать рано'));
         }
         if ($waitSupplier !== null) {
-            return $step('Ждать поставщика', $waitSupplier, $w($waitSupplier).' — напоминать рано');
+            return $step('Ждать поставщика', $waitSupplier, RequestPictureWords::positionsBasis($picture) ?: $w($waitSupplier).' — напоминать рано');
         }
 
         return $step('Ничего не делать', null, 'долгов нет');
@@ -134,6 +137,8 @@ class RequestNextStepRules
             $key === 'invoice' => 'invoice',
             $key === 'quote' => 'quote',
             $key === 'identify' => 'identify',
+            $key === 'choose' => 'choose',
+            $key === 'price' => 'price',
             default => 'supplier',
         };
     }

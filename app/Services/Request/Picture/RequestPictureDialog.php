@@ -26,6 +26,9 @@ class RequestPictureDialog
      */
     public const VERSION = 2;
 
+    /** Просьба клиента о КП / цене / поставке — её ведут правила по позициям, отдельным «ответить» не делаем. */
+    public const QUOTE_ASK = '/(?<!\p{L})КП(?!\p{L})|коммерческ|предложени|цен[уыа]?(?!\p{L})|стоимост|расцен|наличи|(?:може|сможе|возможн)\p{L}*\s+(?:ли\s+)?(?:вы\s+)?постав|возможност\p{L}*\s+постав/iu';
+
     private const WHO = ['client' => 'клиент', 'we_client' => 'мы → клиенту', 'we_supplier' => 'мы → поставщику', 'supplier' => 'поставщик', 'other' => 'другой адрес'];
 
     public function __construct(private readonly OpenAIChatService $chat)
@@ -168,8 +171,8 @@ class RequestPictureDialog
             }
             $nums = implode(', ', $left);
             $o['positions'] = $left;
-            $o['what'] = $o['key'] === 'quote' ? 'КП по позициям '.$nums : 'опознать позиции '.$nums;
-            $o['detail'] = implode('; ', array_map(fn ($n) => $n.' — '.($o['key'] === 'quote' ? ($byN[$n]['state_label'] ?? '') : RequestPictureBuilder::identifyNeed((array) ($byN[$n] ?? []))), $left));
+            $o['what'] = ['quote' => 'КП по позициям ', 'identify' => 'опознать позиции ', 'choose' => 'выбрать поставщика и актуализировать цену по позициям ', 'price' => 'запросить цену у поставщиков по позициям '][$o['key']].$nums;
+            $o['detail'] = implode('; ', array_map(fn ($n) => $n.' — '.($o['key'] === 'identify' ? RequestPictureBuilder::identifyNeed((array) ($byN[$n] ?? [])) : ($byN[$n]['state_label'] ?? '')), $left));
             $out[] = $o;
         }
 
@@ -218,7 +221,8 @@ class RequestPictureDialog
             if ($q['answer_letter_id'] !== null) {
                 continue;
             }
-            if ($hasPositions && $q['from'] === 'клиент' && preg_match('/(?<!\p{L})КП(?!\p{L})|коммерческ|предложени|цен[уыа]?(?!\p{L})|стоимост|расцен|наличи/iu', $q['q'])) {
+            // «Можете поставить …?», «есть возможность поставки?» — тоже просьба о поставке (MZ2026-03680): её ведут позиции.
+            if ($hasPositions && $q['from'] === 'клиент' && preg_match(self::QUOTE_ASK, $q['q'])) {
                 continue;
             }
             // Вопрос из письма связанной заявки (родитель, продолжение) — её долг, не этой (MZ2026-03321: «есть ли
@@ -245,7 +249,7 @@ class RequestPictureDialog
             $owed = array_values(array_filter($owed, fn ($o) => $o['key'] !== 'clarification'));
         }
         if ($waiting !== []) {
-            $owed = self::withoutPositions($owed, ['quote', 'identify'], $waiting, $picture);
+            $owed = self::withoutPositions($owed, ['quote', 'identify', 'choose', 'price'], $waiting, $picture);
         }
         foreach ($dialog['chains'] as $ch) {
             if ($ch['asked_client_at'] === null) {

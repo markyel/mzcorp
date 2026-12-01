@@ -91,6 +91,27 @@ class RequestNextStepRulesTest extends TestCase
         $this->assertSame('Сверить оплату', RequestNextStepRules::decide($p, $this->now)['verb']);
     }
 
+    public function test_a_matched_position_without_an_actual_price_goes_through_price_collection_before_the_quote(): void
+    {
+        // MZ2026-03680: замена подобрана, цены нет — спросили 4 поставщиков, ответил 1: ждём сбора цен, КП потом.
+        $pos = ['n' => 24, 'name' => 'Плата Kone LCECPU561 (G06)', 'active' => true, 'flags' => [], 'article' => null, 'identification' => null,
+            'state' => 'waiting_supplier', 'state_label' => 'собираем цены: ответили 1 из 4, ждём до 03.12'];
+        $collecting = $this->picture([$this->owed('price:QuoteParts [QP-URBO13]', 'supplier', 'we', 'цену: QuoteParts [QP-URBO13]', '2026-12-01 09:42')], [$pos]);
+
+        $step = RequestNextStepRules::decide($collecting, Carbon::parse('2026-12-01 12:00'));
+        $this->assertSame('Ждать поставщика', $step['verb']);
+        $this->assertStringContainsString('Собираем цены: 24 — Плата Kone LCECPU561 (G06) (ответили 1 из 4, ждём до 03.12)', $step['why']);
+
+        // Цены собраны — выбрать поставщика; ниже КП по готовой позиции, но выше запроса цены по другой.
+        $owed = [
+            $this->owed('price', 'we', 'client', 'запросить цену', '2026-12-01 09:00', ['positions' => [2]]),
+            $this->owed('choose', 'we', 'client', 'выбрать поставщика', '2026-12-01 09:00', ['positions' => [24]]),
+        ];
+        $this->assertSame('Выбрать поставщика и актуализировать цену', RequestNextStepRules::decide($this->picture($owed, [$pos]), $this->now)['verb']);
+        $owed[] = $this->owed('quote', 'we', 'client', 'КП по позициям 1', '2026-12-01 09:00', ['positions' => [1]]);
+        $this->assertSame('Подготовить КП', RequestNextStepRules::decide($this->picture($owed, [['n' => 1, 'active' => true, 'flags' => [], 'state' => 'matched', 'article' => null, 'identification' => null]]), $this->now)['verb']);
+    }
+
     public function test_quote_verb_follows_the_positions(): void
     {
         $quote = fn (array $pos) => $this->picture([$this->owed('quote', 'we', 'client', 'КП по позициям 1', '2026-11-28 10:00', ['positions' => [1]])], [$pos + ['n' => 1, 'active' => true, 'flags' => []]]);

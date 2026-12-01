@@ -14,11 +14,11 @@
     $active = $positions->where('active', true);
     $stateShort = [
         'paid' => 'оплачено', 'invoiced' => 'в счёте', 'invoiced_probably' => 'в счёте', 'quoted' => 'в КП', 'quoted_probably' => 'в КП',
-        'resolved' => 'закрыто без КП', 'deferred' => 'ответим позже', 'supplier_price' => 'есть цена, КП нет',
-        'waiting_supplier' => 'ждём цену', 'matched' => 'подобрано, КП нет', 'unmatched' => 'не подобрано',
+        'resolved' => 'закрыто без КП', 'deferred' => 'ответим позже', 'supplier_price' => 'выбрать поставщика', 'suggested' => 'предложено',
+        'waiting_supplier' => 'собираем цены', 'matched' => 'к КП готово', 'matched_noprice' => 'цены нет', 'chosen' => 'актуализировать цену', 'unmatched' => 'не подобрано',
     ];
     $stateTone = ['paid' => 'chip-ok', 'invoiced' => 'chip-ok', 'invoiced_probably' => 'chip-ok', 'quoted' => 'chip-info', 'quoted_probably' => 'chip-info',
-        'waiting_supplier' => 'chip-neutral', 'supplier_price' => 'chip-warn', 'matched' => 'chip-warn', 'unmatched' => 'chip-warn'];
+        'waiting_supplier' => 'chip-neutral', 'supplier_price' => 'chip-warn', 'chosen' => 'chip-warn', 'matched' => 'chip-ok', 'matched_noprice' => 'chip-warn', 'unmatched' => 'chip-warn'];
     $byState = $active->groupBy(fn ($x) => $stateShort[$x['state']] ?? $x['state_label']);
     $removed = $positions->where('active', false)->count();
     $addedLater = $active->where('added_later', true)->count();
