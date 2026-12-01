@@ -35,7 +35,9 @@ class RequestStoryService
             ->map(fn ($c) => $dm($c['at']).' '.preg_replace('/^\[(\S+)\] /u', '[связанная заявка $1] ', (string) $c['text']))
             ->take(-self::EVENTS_LIMIT)->values()->all();
         // Откуда позиция — чтобы модель не выдала добавленную менеджером за просьбу клиента (MZ2026-03680, 01.12.2026).
-        $positions = array_map(fn ($x) => $x['n'].'. '.$x['name'].' — '.$x['state_label'].' ('.($x['origin']['text'] ?? '').')', $p['positions'] ?? []);
+        $replaced = self::replacements($p);
+        $positions = array_map(fn ($x) => $x['n'].'. '.$x['name'].' — '.$x['state_label'].' ('.($x['origin']['text'] ?? '')
+            .(isset($replaced[$x['n']]) ? '; '.$replaced[$x['n']] : '').')', $p['positions'] ?? []);
         $owed = array_map(fn ($o) => implode(': ', RequestPictureWords::owed($o, $p)), $p['owed'] ?? []);
         $s = (array) $row->next_step;
         $step = ($s['verb'] ?? '—').(($s['object'] ?? '') !== '' ? ': '.$s['object'] : '');
@@ -71,6 +73,37 @@ class RequestStoryService
             return;
         }
         $row->forceFill(['story' => mb_substr($text, 0, 4000), 'story_fingerprint' => $in['fingerprint'], 'story_at' => now()])->save();
+    }
+
+    /**
+     * Замены по каталогу: клиент назвал артикул снятой карточки («(ЗАМЕНЕНО НА M17280) Плата LCECPU561 SRAM REV 1.3»,
+     * KM773390G03), а в заявке её замена — без этого рассказ звал замену «ещё одной платой» (MZ2026-03680, 01.12.2026).
+     *
+     * @return array<int, string> номер позиции => пометка
+     */
+    private static function replacements(array $p): array
+    {
+        $text = collect($p['letters'] ?? [])->filter(fn ($l) => ($l['who'] ?? null) === 'client' && ($l['request'] ?? null) === null)->pluck('snippet')->implode(' ');
+        $codes = array_slice(\App\Services\Request\OwnQuoteRequestItemSeeder::codes($text), 0, 30);
+        $bySku = collect($p['positions'] ?? [])->filter(fn ($x) => ($x['active'] ?? false) && ! empty($x['catalog']['sku']))
+            ->mapWithKeys(fn ($x) => [(string) $x['catalog']['sku'] => (int) $x['n']]);
+        if ($codes === [] || $bySku->isEmpty()) {
+            return [];
+        }
+        $notes = [];
+        foreach ($codes as $code) {
+            $retired = \App\Models\CatalogItem::query()->where('name', 'ilike', '%ЗАМЕН%')
+                ->where(fn ($q) => $q->where('sku', $code)->orWhereRaw('articles::text ilike ?', ['%'.$code.'%']))
+                ->limit(3)->get(['id', 'sku', 'name']);
+            foreach ($retired as $c) {
+                $to = \App\Services\Catalog\CatalogResolutionService::followReplacement($c)->sku;
+                if ($to !== $c->sku && isset($bySku[$to])) {
+                    $notes[$bySku[$to]] = 'замена: клиент назвал '.$code.', по каталогу эта деталь ('.$c->sku.') снята и заменена на '.$to;
+                }
+            }
+        }
+
+        return $notes;
     }
 
     /** Как пришёл запрос — правилами: откуда, чем, сколько позиций (какие), есть ли артикулы. */
