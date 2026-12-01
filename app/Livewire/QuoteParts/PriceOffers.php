@@ -189,8 +189,26 @@ class PriceOffers extends Component
                 }
             }
         }
+        // И прежние карточки позиций: цены, спрошенные до отвязки или перепривязки позиции (MZ2026-02256: M15823).
+        $order = $items->values()->pluck('id')->flip();
+        foreach (\App\Services\Procurement\RequestSupplierOverview::previousSkus($items) as $sku => $itemId) {
+            $out[$sku] ??= (int) ($order[$itemId] ?? count($out));
+        }
 
         return $out;
+    }
+
+    /** @return array<string, int> прежняя карточка позиции заявки (верхним регистром) => номер позиции; вне заявки — пусто */
+    #[Computed]
+    public function requestPreviousSkus(): array
+    {
+        if ($this->requestId === null) {
+            return [];
+        }
+        $items = \App\Models\RequestItem::query()->where('request_id', $this->requestId)->where('is_active', true)->with('catalogItem:id,sku')->get();
+        $pos = $items->pluck('position', 'id');
+
+        return array_map(fn ($id) => (int) $pos[$id], \App\Services\Procurement\RequestSupplierOverview::previousSkus($items));
     }
 
     /** @return array<string, array{sku: string, cid: int}> код новой позиции T-… => её M-артикул и карточка каталога (позиция заявки с обоими) */
@@ -798,6 +816,12 @@ class PriceOffers extends Component
         abort_unless(PriceRequest::canSend(), 403);
         $ids = array_values(array_filter(array_map('intval', $supplierIds), fn ($id) => $id > 0));
         if ($cid <= 0 || $ids === []) {
+            return;
+        }
+        // В карточке заявки — форма «Новый запрос» её вкладки «Поставщики» (панели «Запрос поставщикам» там нет).
+        if ($this->requestId !== null) {
+            $this->dispatch('rs-ask-group', cid: $cid, suppliers: $ids);
+
             return;
         }
         $this->dispatch('qp-price-request', cids: [$cid], suppliers: $ids)->to(PriceRequest::class);

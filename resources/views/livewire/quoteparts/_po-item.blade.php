@@ -39,6 +39,10 @@
                 <span class="pa-sku" style="cursor: default">{{ $it['sku'] ?: '—' }}</span>
             @endif
             @if($it['name'])<span class="pa-name">{{ $it['name'] }}</span>@endif
+            {{-- В карточке заявки — цены по прежней карточке позиции (её отвязали или перепривязали после запроса цен). --}}
+            @if(($prevOf = $this->requestPreviousSkus[mb_strtoupper((string) $it['sku'])] ?? null) !== null)
+                <span class="pa-dim" style="font-size: 12px; white-space: nowrap" title="Цены спрашивали по этой карточке, потом позицию {{ $prevOf }} от неё отвязали или перепривязали — это цены не за текущую карточку позиции">прежняя карточка поз. {{ $prevOf }}</span>
+            @endif
             {{-- Новая позиция (T-…): M-артикул, когда он стал известен. Есть в каталоге — привяжется к карточке,
                  нет — цены выгрузятся под ним, к карточке позиция привяжется, когда 1С выгрузит товар. --}}
             @if(! $it['cid'] && str_starts_with((string) $it['sku'], 'T-') && $section !== 'closed')
@@ -234,8 +238,9 @@
     @endforeach
     {{-- Спросили у части группы поставщиков — дослать остальным (24.11.2026): отдельной сиреневой строкой под
          поставщиками, в шапке кнопки терялись. Откроется «Запрос поставщикам» с позицией и отмеченными поставщиками
-         группы; уходит, когда нажмут «Отправить». Не в карточке заявки — там панели запроса нет. --}}
-    @if(($it['group_gaps'] ?? []) !== [] && $this->requestId === null && $section !== 'closed' && \App\Livewire\QuoteParts\PriceRequest::canSend())
+         группы; уходит, когда нажмут «Отправить». В карточке заявки (01.12.2026) — отмечает позицию и поставщиков в форме
+         «Новый запрос» вкладки «Поставщики» (SupplierDispatchPanel::askGroupRest). --}}
+    @if(($it['group_gaps'] ?? []) !== [] && $section !== 'closed' && \App\Livewire\QuoteParts\PriceRequest::canSend())
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px 8px 20px; background: #f5f3ff; border-top: 1px solid #ddd6fe; color: #5b21b6; font-size: 12.5px">
             <span style="font-weight: 600">Не всех спросили:</span>
             @foreach($it['group_gaps'] as $gap)

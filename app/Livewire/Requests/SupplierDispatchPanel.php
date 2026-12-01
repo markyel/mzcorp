@@ -1244,6 +1244,42 @@ class SupplierDispatchPanel extends Component
     /* --------------------------- Отправка --------------------------------- */
 
     /**
+     * «Не всех спросили → дослать остальным» из «Предложений поставщиков» (PriceOffers::requestGroup): в форме
+     * «Новый запрос» отмечены позиция и поставщики группы, кого не спрашивали. Письма уходят, когда менеджер нажмёт
+     * «Отправить» (01.12.2026: подсказка была только в «Актуализации цен»).
+     *
+     * @param  list<int>  $suppliers
+     */
+    #[\Livewire\Attributes\On('rs-ask-group')]
+    public function askGroupRest(int $cid, array $suppliers): void
+    {
+        abort_unless($this->canDispatch, 403);
+        $items = RequestItem::query()->where('request_id', $this->requestId)->where('is_active', true)->with('catalogItem:id,sku')->get();
+        $ids = $items->where('catalog_item_id', $cid)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if ($ids === []) {
+            // Позиция отвязана или перепривязана: цены спрашивали по её прежней карточке.
+            $sku = mb_strtoupper((string) CatalogItem::query()->whereKey($cid)->value('sku'));
+            $prev = RequestSupplierOverview::previousSkus($items);
+            $ids = isset($prev[$sku]) ? [(int) $prev[$sku]] : [];
+        }
+        $suppliers = array_values(array_filter(array_map('intval', $suppliers), fn ($id) => $id > 0));
+        if ($ids === [] || $suppliers === []) {
+            return;
+        }
+        $this->selectedItems = array_fill_keys($ids, true);
+        $this->selectedSuppliers = array_fill_keys($suppliers, true);
+        foreach ($suppliers as $id) {
+            if (! in_array($id, $this->addedSupplierIds, true)) {
+                $this->addedSupplierIds[] = $id;
+            }
+        }
+        unset($this->supplierOptions, $this->supplierGroups);
+        $this->autoTranslateIfEnglish();
+        $this->js("document.getElementById('rs-new')?.scrollIntoView({ behavior: 'smooth', block: 'start' })");
+        $this->dispatch('toast', message: 'В «Новом запросе» отмечены позиция и '.count($suppliers).' поставщ. — проверьте и нажмите «Отправить»');
+    }
+
+    /**
      * Может ли пользователь отправлять запросы поставщикам по этой заявке —
      * то же правило, что в send(). Форму запроса остальным не показываем.
      */

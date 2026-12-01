@@ -61,6 +61,48 @@ class RequestSupplierOverview
      *
      * @return list<array<string, mixed>>
      */
+    /**
+     * Прежние карточки позиций — код (верхним регистром) => id позиции, если код не у текущей карточки ни одной позиции.
+     * Менеджер отвязал позицию от карточки уже после запроса цен (MZ2026-02256: спросили по M15823, YuanQi дал цену,
+     * позицию отвязали — «дал цену», а цены нигде нет) или позицию перепривязали к карточке нашего КП (замена, аналог):
+     * цены, спрошенные по прежнему коду, — у этой позиции (проба 01.12.2026: 12 из 15 заявок с «потерянными» ценами).
+     *
+     * @param  Collection<int, RequestItem>  $items  активные позиции заявки с catalogItem
+     * @return array<string, int>
+     */
+    public static function previousSkus(Collection $items): array
+    {
+        $current = [];
+        foreach ($items as $it) {
+            foreach (array_filter([$it->catalogItem?->sku, $it->quoteparts_code]) as $code) {
+                $current[mb_strtoupper($code)] = true;
+            }
+        }
+        $prevIds = [];
+        foreach ($items as $it) {
+            $payload = is_array($it->quality_assessment_payload) ? $it->quality_assessment_payload : [];
+            foreach ((array) ($payload['manual_edits'] ?? []) as $e) {
+                if (! empty($e['old']['catalog_item_id'])) {
+                    $prevIds[(int) $e['old']['catalog_item_id']] = $it->id;
+                }
+            }
+        }
+        $out = [];
+        foreach ($items as $it) {
+            $prev = mb_strtoupper((string) ($it->quality_assessment_payload['previous_catalog_match']['catalog_sku'] ?? ''));
+            if ($prev !== '' && ! isset($current[$prev])) {
+                $out[$prev] = $it->id;
+            }
+        }
+        foreach ($prevIds === [] ? [] : CatalogItem::query()->whereIn('id', array_keys($prevIds))->pluck('sku', 'id') as $id => $sku) {
+            if ($sku && ! isset($current[mb_strtoupper($sku)])) {
+                $out[mb_strtoupper($sku)] ??= $prevIds[$id];
+            }
+        }
+
+        return $out;
+    }
+
     public function comparison(): array
     {
         if (isset($this->cache['comparison'])) {
@@ -74,32 +116,7 @@ class RequestSupplierOverview
                 $byCode[mb_strtoupper($code)] = $it->id;
             }
         }
-        // Код прежней карточки: менеджер отвязал позицию от карточки уже после запроса цен (MZ2026-02256: спросили по
-        // M15823, YuanQi дал цену, позицию отвязали — «дал цену», а цены нигде нет). Цена — у этой позиции, с пометкой.
-        // Так же — карточки из журнала правок позиции: перепривязка к карточке нашего КП (замена, аналог) — цены, спрошенные
-        // по прежнему коду, иначе пропадали (проба 01.12.2026: 9 из 16 заявок с «потерянными» ценами QuoteParts).
-        $prevIds = [];
-        foreach ($items as $it) {
-            $payload = is_array($it->quality_assessment_payload) ? $it->quality_assessment_payload : [];
-            foreach ((array) ($payload['manual_edits'] ?? []) as $e) {
-                if (! empty($e['old']['catalog_item_id'])) {
-                    $prevIds[(int) $e['old']['catalog_item_id']] = $it->id;
-                }
-            }
-        }
-        $prevSkus = $prevIds === [] ? collect() : CatalogItem::query()->whereIn('id', array_keys($prevIds))->pluck('sku', 'id');
-        $byPrevCode = [];
-        foreach ($items as $it) {
-            $prev = (string) ($it->quality_assessment_payload['previous_catalog_match']['catalog_sku'] ?? '');
-            if ($prev !== '' && ! isset($byCode[mb_strtoupper($prev)])) {
-                $byPrevCode[mb_strtoupper($prev)] = $it->id;
-            }
-        }
-        foreach ($prevSkus as $id => $sku) {
-            if ($sku && ! isset($byCode[mb_strtoupper($sku)])) {
-                $byPrevCode[mb_strtoupper($sku)] ??= $prevIds[$id];
-            }
-        }
+        $byPrevCode = self::previousSkus($items);
         $rows = [];
 
         // Письма рассылки: ответ поставщика по позиции (цена / отказ) или ждём.
