@@ -77,6 +77,10 @@ class RequestPictureDialogApplyTest extends TestCase
         // MZ2026-03749: «выставьте счёт на позицию 1», КП ещё не было — просьба о цене, её ведут позиции (не «ответить»).
         $noQuote = array_merge($picture, ['documents' => []]);
         $this->assertSame([], RequestPictureDialog::apply($noQuote, $dialog([]))['owed']);
+        // «Счёт по КП №351014» — КП есть в другой заявке: счёт за нами (MZ2026-03788).
+        $byQuote = $dialog([]);
+        $byQuote['questions'][0]['q'] = 'Прошу выставить счёт по КП №351014';
+        $this->assertSame(['ai:q:1'], array_column(RequestPictureDialog::apply($noQuote, $byQuote)['owed'], 'key'));
         // Позиций нет — отвечать клиенту есть о чём.
         $this->assertSame(['ai:q:1'], array_column(RequestPictureDialog::apply(array_merge($noQuote, ['positions' => []]), $dialog([]))['owed'], 'key'));
 

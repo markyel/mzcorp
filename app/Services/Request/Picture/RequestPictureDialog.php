@@ -271,8 +271,10 @@ class RequestPictureDialog
             // КП ещё не было — тоже просьба о цене: её ведут позиции (собираем цены → КП → счёт), а не «ответить клиенту»
             // наверху плана (MZ2026-03749: «выставьте счёт на позицию 1», цену собираем у поставщиков до 03.12).
             $agreed = $approval !== null && $approval['kind'] === 'согласовали' && $kpAts->isNotEmpty() && (string) $approval['at'] > (string) $kpAts->min();
+            // «Счёт по КП №351014» — КП уже есть (в другой заявке), это просьба о счёте, а не о цене (MZ2026-03788).
+            $byQuote = preg_match('/(?<!\p{L})КП(?!\p{L})|предложени|коммерческ/iu', $q['q']) === 1;
             if ($q['from'] === 'клиент' && preg_match('/сч[её]т/iu', $q['q']) === 1 && ! $agreed
-                && ($kpAts->isEmpty() ? $hasPositions : $kpAts->every(fn ($at) => (string) $at > (string) $q['at']))) {
+                && ($kpAts->isEmpty() ? $hasPositions && ! $byQuote : $kpAts->every(fn ($at) => (string) $at > (string) $q['at']))) {
                 continue;
             }
             // «Можете поставить …?», «есть возможность поставки?» — тоже просьба о поставке (MZ2026-03680): её ведут позиции.
