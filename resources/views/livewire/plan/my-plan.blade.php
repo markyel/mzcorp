@@ -66,7 +66,7 @@
         <h1 style="font-size: 20px; font-weight: 600; margin: 0;">Мой план</h1>
         @if($this->canChoose())
             <select wire:model.live="managerId" aria-label="Чей план"
-                    style="height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; background: var(--bg-surface); max-width: 200px;">
+                    style="height: 32px; padding: 0 30px 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; background-color: var(--bg-surface); max-width: 220px;">
                 <option value="">Мои заявки</option>
                 @foreach($this->managers as $u)
                     <option value="{{ $u->id }}">{{ $u->name }}</option>
