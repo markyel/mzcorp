@@ -224,11 +224,21 @@ class RequestPictureBuilder
         }
         // Мессенджер (заявки из ботов Telegram/MAX): сообщения чата по этой заявке, без служебных сообщений бота.
         if ($r->messenger_chat_id) {
+            // Сообщения чата без заявки — этой, но только до следующей заявки из того же чата: у клиента один долгий чат
+            // на много заявок (MZ2026-03269 от 26.11 получила «M00706, M32149» от 01.12 — проверки цен и корзину
+            // следующей заявки MZ2026-03726 — и шаг «уточнить, нужны ли они»).
+            $nextInChat = Request::query()->where('messenger_chat_id', $r->messenger_chat_id)->where('created_at', '>', $r->created_at)->min('created_at');
+            $until = collect([$r->closed_at, $nextInChat ? Carbon::parse($nextInChat) : null])->filter()->min() ?? now();
             $chat = DB::table('messenger_messages')->where(fn ($q) => $q->whereIn('request_id', $ids)
                 ->orWhere(fn ($q) => $q->whereNull('request_id')->where('messenger_chat_id', $r->messenger_chat_id)
-                    ->where('created_at', '>=', $r->created_at->copy()->subHour())->where('created_at', '<=', $r->closed_at ?? now())))
-                ->whereNotIn('kind', ['start', 'callback', 'bot'])->orderBy('created_at')->get(['id', 'direction', 'kind', 'text', 'created_at']);
+                    ->where('created_at', '>=', $r->created_at->copy()->subHour())->where('created_at', '<', $until)))
+                ->whereNotIn('kind', ['start', 'callback', 'bot'])->orderBy('created_at')->get(['id', 'request_id', 'direction', 'kind', 'text', 'created_at']);
             foreach ($chat as $mm) {
+                // После заявки один артикул без заявки — клиент узнаёт цену у бота, а не пишет по заявке.
+                if ($mm->request_id === null && Carbon::parse($mm->created_at)->gt($r->created_at)
+                    && preg_match('/^\s*(?:артикул:?\s*)?[MМ]\d{4,6}(?:\s+\d+)?\s*$/iu', (string) $mm->text) === 1) {
+                    continue;
+                }
                 $letters[] = ['id' => 'm'.$mm->id, 'at' => self::at($mm->created_at), 'who' => in_array($mm->direction, ['in', 'inbound'], true) ? 'client' : 'we_client',
                     'from' => $r->source ?: 'мессенджер', 'to' => [], 'subject' => '',
                     'snippet' => mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $mm->text)).($mm->kind && $mm->kind !== 'text' ? ' ['.$mm->kind.']' : ''), 0, 900),
