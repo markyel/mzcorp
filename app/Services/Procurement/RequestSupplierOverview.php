@@ -73,6 +73,15 @@ class RequestSupplierOverview
                 $byCode[mb_strtoupper($code)] = $it->id;
             }
         }
+        // Код прежней карточки: менеджер отвязал позицию от карточки уже после запроса цен (MZ2026-02256: спросили по
+        // M15823, YuanQi дал цену, позицию отвязали — «дал цену», а цены нигде нет). Цена — у этой позиции, с пометкой.
+        $byPrevCode = [];
+        foreach ($items as $it) {
+            $prev = (string) ($it->quality_assessment_payload['previous_catalog_match']['catalog_sku'] ?? '');
+            if ($prev !== '' && ! isset($byCode[mb_strtoupper($prev)])) {
+                $byPrevCode[mb_strtoupper($prev)] = $it->id;
+            }
+        }
         $rows = [];
 
         // Письма рассылки: ответ поставщика по позиции (цена / отказ) или ждём.
@@ -115,10 +124,12 @@ class RequestSupplierOverview
                 $base = ['supplier' => (string) ($this->supplierNames()[$key] ?? $key), 'channel' => 'quoteparts', 'key' => $key, 'tag' => $rfq->tag];
                 $replied = ! empty($s['last_reply_at']) ? Carbon::parse($s['last_reply_at']) : null;
                 foreach ((array) ($s['lines'] ?? []) as $line) {
-                    $itemId = $byCode[mb_strtoupper((string) ($line['code'] ?? ''))] ?? null;
+                    $code = mb_strtoupper((string) ($line['code'] ?? ''));
+                    $itemId = $byCode[$code] ?? $byPrevCode[$code] ?? null;
                     if ($itemId === null) {
                         continue;
                     }
+                    $base['stale_code'] = isset($byCode[$code]) ? null : (string) ($line['code'] ?? '');
                     $status = (string) ($line['status'] ?? 'pending');
                     $offers = ($line['offers'] ?? []) ?: (empty($line['offer']) ? [] : [$line['offer']]);
                     if ($status === 'offered' && $offers !== []) {
