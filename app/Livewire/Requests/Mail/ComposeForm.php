@@ -16,6 +16,8 @@ use App\Services\Mail\MailQuoteBuilder;
 use App\Services\Mail\OutboundReplyHooks;
 use App\Services\Mail\OutgoingMailSender;
 use App\Services\Mail\OutgoingSendRetryService;
+use App\Services\Plan\PlanModeService;
+use App\Services\Request\RequestFilesService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -610,6 +612,63 @@ class ComposeForm extends Component
         $suffix = $isPersonal ? '' : ' (общий)';
 
         return $mailbox->email.$suffix;
+    }
+
+    /** Подсказка шага «Моего плана», если менеджер пишет по шагу этой заявки (режим плана, PlanModeService). */
+    #[Computed]
+    public function planHint(): ?array
+    {
+        $m = app(PlanModeService::class)->current();
+
+        return $m !== null && (int) $m['request_id'] === $this->requestId ? ['action' => $m['action'], 'text' => $m['comment']] : null;
+    }
+
+    /**
+     * Файлы заявки для «Из заявки» — те же, что в «Файлах» карточки и плана (RequestFilesService). Запоминаем на 5 минут:
+     * окно перерисовывается на каждом автосохранении черновика, пересобирать список так часто незачем.
+     */
+    #[Computed(persist: true, seconds: 300)]
+    public function requestFilesToAttach(): array
+    {
+        try {
+            return app(RequestFilesService::class)->forRequest($this->request(), auth()->user());
+        } catch (\Throwable $e) {
+            return []; // список — подсказка: без него письмо пишется
+        }
+    }
+
+    /** «Из заявки»: копия файла заявки (фото клиента, КП, счёт) во вложения черновика — как при пересылке письма. */
+    public function attachFromRequest(int $attachmentId): void
+    {
+        $this->ensureAuthorized();
+        abort_unless(collect($this->requestFilesToAttach)->contains('id', $attachmentId), 404);
+        $draft = $this->loadDraftOrFail();
+        $src = EmailAttachment::query()->findOrFail($attachmentId);
+        try {
+            $content = $src->contents();
+        } catch (\Throwable $e) {
+            $content = null;
+        }
+        if ($content === null) {
+            Log::warning('ComposeForm: request file not readable', ['request_id' => $this->requestId, 'attachment_id' => $attachmentId]);
+            $this->dispatch('toast', type: 'error', message: 'Файл не прочитался — приложите его с компьютера.');
+
+            return;
+        }
+        $name = mb_substr($src->display_filename, 0, 255);
+        $path = sprintf('mail/%d/drafts/%d/%s', $draft->mailbox_id ?? 0, $draft->id, Str::random(8).'_'.$this->safeFilename($name));
+        Storage::disk('local')->put($path, $content);
+        EmailAttachment::create([
+            'email_message_id' => $draft->id,
+            'filename' => $name,
+            'mime_type' => $src->mime_type ?: 'application/octet-stream',
+            'size_bytes' => $src->size_bytes ?: strlen($content),
+            'content_id' => null,
+            'file_path' => $path,
+            'disk' => 'local',
+            'is_inline' => false,
+        ]);
+        unset($this->attachments);
     }
 
     #[Computed]

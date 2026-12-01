@@ -40,7 +40,7 @@ class PlanBoard
 
     /**
      * @return array{now: ?array, next: list<array>, waiting: list<array>, started: list<array>, postponed: list<array>,
-     *               offline: list<array>, wrong: list<array>, total: int, passed: int}
+     *               offline: list<array>, wrong: list<array>, order: list<int>, total: int, passed: int}
      */
     public function forUser(User $user, ?int $currentRequestId = null): array
     {
@@ -92,6 +92,8 @@ class PlanBoard
         $pick = $currentRequestId !== null ? collect($actionable)->firstWhere('request_id', $currentRequestId) : null;
         $groups['now'] = $pick ?? ($actionable[0] ?? null);
         $groups['next'] = array_values(array_filter($actionable, fn ($r) => $r['request_id'] !== ($groups['now']['request_id'] ?? null)));
+        // Шаги по порядку (заявки): «Шаг N из M» и листание к соседнему шагу — текущий стоит на своём месте.
+        $groups['order'] = array_column($actionable, 'request_id');
         $groups['passed'] = count($groups['started']) + count($groups['offline']) + count($groups['wrong']);
         $groups['total'] = count($actionable) + $groups['passed'];
 
@@ -132,7 +134,8 @@ class PlanBoard
             'button' => $label,
             'tab' => $tab,
             'acts' => (bool) ($step['acts'] ?? false),
-            'url' => route('requests.show', ['request' => $r->id, 'tab' => $tab]),
+            // Шаг «написать клиенту» (вкладка «Переписка») — карточка открывается сразу с окном ответа (detail: ?reply=1).
+            'url' => route('requests.show', ['request' => $r->id, 'tab' => $tab] + ($tab === 'thread' ? ['reply' => 1] : [])),
             'mark' => $mark ? ['kind' => $mark->kind, 'reason' => $mark->reason, 'until' => $mark->until] : null,
             // По заявке было событие после сборки картины — шаг пересчитывается (до ~2 мин): не показываем прежний
             // совет рядом с новым статусом (MZ2026-03503: «ждёт счёт», а шаг ещё «ждать решения по КП»).

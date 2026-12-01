@@ -35,6 +35,13 @@
         <div class="min-h-screen flex flex-col">
             @include('layouts.navigation')
 
+            {{-- Полоса «Режим плана»: менеджер делает шаг из «Моего плана» (Plan\ModeBar). В самом плане не нужна. --}}
+            @auth
+                @if(session()->has(\App\Services\Plan\PlanModeService::SESSION) && ! request()->routeIs('plan.*'))
+                    <livewire:plan.mode-bar />
+                @endif
+            @endauth
+
             {{-- Опциональная sub-шапка для legacy-страниц (профиль, mail-rules).
                  Новые экраны (dashboard, requests) рисуют subnav внутри себя. --}}
             @isset($header)

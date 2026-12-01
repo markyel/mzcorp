@@ -10,6 +10,14 @@
      Livewire-morph затирал бы при каждом autosave. Alpine-состояние morph
      переживает. Все новые стили — inline (прод не пересобирает Tailwind). --}}
 <div class="compose-form">
+    {{-- Телефон: окно ответа — на весь экран (геометрию окна Alpine пишет inline, поэтому !important). --}}
+    <style>
+        @media (max-width: 767px) {
+            .cf-win { left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important;
+                      max-width: none !important; max-height: none !important; border-radius: 0 !important; border: 0 !important; }
+            .cf-win textarea { font-size: 16px !important; }
+        }
+    </style>
     @if($open)
         {{-- x-teleport="body" ОБЯЗАТЕЛЕН: у предков в layout есть transform,
              и position:fixed позиционируется относительно него, а не viewport
@@ -93,6 +101,7 @@
                 }
              }"
              x-ref="win"
+             class="cf-win"
              :style="styleStr()"
              style="position: fixed; z-index: 60; display: flex; flex-direction: column;
                     max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
@@ -133,6 +142,17 @@
             <div x-show="!min" data-rcpt-group
                  style="flex: 1 1 auto; overflow: auto; display: flex; flex-direction: column;
                         gap: 10px; padding: 12px 14px; background: var(--bg-surface-2);">
+
+                {{-- Пишем по шагу «Моего плана» — подсказка, что ответить, прямо над письмом. --}}
+                @if($hint = $this->planHint)
+                    <div x-data="{ hintOpen: true }" style="flex: 0 0 auto; border-radius: 8px; background: var(--sky-50);">
+                        <button type="button" x-on:click="hintOpen = ! hintOpen"
+                                style="display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 12px; border: 0; background: none; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--sky-700); cursor: pointer;">
+                            Что ответить<span style="flex: 1;"></span><span x-text="hintOpen ? '▴' : '▾'"></span>
+                        </button>
+                        <div x-show="hintOpen" style="padding: 0 12px 10px; font-size: 13.5px; line-height: 1.5; color: var(--fg-1); overflow-wrap: anywhere;">{{ $hint['text'] !== '' ? $hint['text'] : $hint['action'] }}</div>
+                    </div>
+                @endif
 
                 {{-- От: --}}
                 <div class="flex items-center gap-2 text-[12px]" style="flex: 0 0 auto;">
@@ -386,6 +406,27 @@
                         </div>
                     </div>
                     @error('newFiles.*') <div class="text-red-700 text-[12px] mt-1">{{ $message }}</div> @enderror
+
+                    {{-- «Из заявки»: приложить фото клиента, КП или счёт этой заявки, не скачивая их (макет «Мой план», 01.12.2026). --}}
+                    @php $reqFiles = $this->requestFilesToAttach; @endphp
+                    @if($reqFiles !== [])
+                        <div x-data="{ pick: false }" style="margin-top: 8px;">
+                            <button type="button" x-on:click="pick = ! pick" class="btn" style="height: 32px;">
+                                Из заявки <span x-text="pick ? '▴' : '▾'"></span>
+                            </button>
+                            <div x-show="pick" x-cloak style="margin-top: 6px; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface);">
+                                @foreach($reqFiles as $rf)
+                                    <button type="button" wire:key="rf-{{ $rf['id'] }}" wire:click="attachFromRequest({{ $rf['id'] }})" wire:loading.attr="disabled"
+                                            style="display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 10px; border: 0; {{ $loop->first ? '' : 'border-top: 1px solid var(--border-subtle);' }} background: none; text-align: left; font-size: 13px; color: var(--fg-1); cursor: pointer;">
+                                        <span style="flex-shrink: 0; width: 34px; font-size: 10px; font-weight: 700; color: {{ $rf['image'] ? 'var(--sky-700)' : 'var(--red-700)' }};">{{ $rf['image'] ? 'ФОТО' : \Illuminate\Support\Str::upper(\Illuminate\Support\Str::afterLast($rf['name'], '.')) }}</span>
+                                        <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ $rf['name'] }}</span>
+                                        @if($rf['doc'])<span class="chip chip-info" style="flex-shrink: 0;">{{ $rf['doc'] }}</span>@endif
+                                        <span style="flex-shrink: 0; font-size: 12px; color: var(--fg-3);">{{ $rf['at'] }}</span>
+                                    </button>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
                 </div>
             </div>
 

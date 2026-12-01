@@ -6,6 +6,7 @@ use App\Models\Request;
 use App\Models\User;
 use App\Services\Plan\PlanBoard;
 use App\Services\Plan\PlanMarkService;
+use App\Services\Plan\PlanModeService;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
@@ -23,11 +24,18 @@ class MyPlan extends Component
 
     public ?int $current = null;
 
+    /** Справа вместо шага — группа: ждём ответа, сделано, отложено, вне системы, неверно (null — текущий шаг). */
+    public ?string $show = null;
+
+    private const GROUPS = ['waiting', 'started', 'postponed', 'offline', 'wrong'];
+
     public function mount(): void
     {
         if (! $this->canChoose()) {
             $this->managerId = null;
         }
+        // Вернулся в план — режим плана с прошлого шага закончен: полоса на других страницах больше не нужна.
+        app(PlanModeService::class)->leave();
     }
 
     public function canChoose(): bool
@@ -134,7 +142,45 @@ class MyPlan extends Component
     public function pick(int $requestId): void
     {
         $this->current = $requestId;
+        $this->show = null;
         unset($this->board, $this->requestPicture, $this->requestStory, $this->requestFiles);
+    }
+
+    /** Соседний шаг по порядку (стрелки, свайп на телефоне): ничего не отмечает, только листает. */
+    public function step(int $delta): void
+    {
+        $order = $this->board['order'];
+        $i = array_search($this->nowRequestId(), $order, true);
+        $to = $i === false ? null : ($order[$i + ($delta < 0 ? -1 : 1)] ?? null);
+        if ($to !== null) {
+            $this->pick($to);
+        }
+    }
+
+    public function showGroup(?string $group): void
+    {
+        $this->show = in_array($group, self::GROUPS, true) ? $group : null;
+    }
+
+    /** Номер текущего шага по порядку (с 1). */
+    public function position(): int
+    {
+        $i = array_search($this->nowRequestId(), $this->board['order'], true);
+
+        return $i === false ? 1 : $i + 1;
+    }
+
+    /**
+     * Главная кнопка: в той же вкладке — нужный раздел заявки, сверху полоса режима плана (Plan\ModeBar) с этим шагом.
+     * Отметка «начал» — кнопкой «Сделал — к следующему шагу» на полосе, если система к тому времени результата не увидит.
+     */
+    public function go(int $requestId): void
+    {
+        $now = $this->board['now'];
+        abort_unless($now !== null && $now['request_id'] === $requestId, 404);
+        $this->request($requestId);
+        app(PlanModeService::class)->enter($now, $this->managerId, $this->position(), count($this->board['order']));
+        $this->redirect($now['url']);
     }
 
     /** Главная кнопка: заявка открывается в новой вкладке (ссылкой), шаг уходит в «Ждут подтверждения». */

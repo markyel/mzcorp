@@ -1,6 +1,6 @@
 <x-app-layout>
-    <div class="py-4 px-4">
-        <div class="max-w-[1100px] mx-auto">
+    <div class="mp-page" style="padding: 16px 24px 32px;">
+        <div style="max-width: 1368px; margin: 0 auto;">
             <livewire:plan.my-plan />
         </div>
     </div>

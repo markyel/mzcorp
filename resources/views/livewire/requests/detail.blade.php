@@ -3509,6 +3509,11 @@
         <livewire:requests.mail.compose-form
             :request-id="$req->id"
             wire:key="compose-{{ $req->id }}" />
+        {{-- Пришли с шага «Моего плана» «Написать ответ / клиенту / напоминание» (PlanBoard: ?reply=1) — окно ответа
+             сразу открыто. Параметр убираем из адреса: после отправки композер возвращается сюда же (Referer). --}}
+        @if(request()->query('reply'))
+            <div x-data x-init="const u = new URL(location.href); u.searchParams.delete('reply'); history.replaceState(history.state, '', u); $nextTick(() => $wire.composeReply({{ $lastInbound?->id ?: 'null' }}))"></div>
+        @endif
     @endif
 
     {{-- Окно переписки с клиентом в Telegram/MAX — для заявок из бота.
