@@ -2,6 +2,7 @@
 
 namespace App\Services\Procurement;
 
+use App\Models\CatalogItem;
 use App\Models\QuotePartsOffer;
 use App\Models\QuotePartsRfq;
 use App\Models\RequestItem;
@@ -75,11 +76,28 @@ class RequestSupplierOverview
         }
         // Код прежней карточки: менеджер отвязал позицию от карточки уже после запроса цен (MZ2026-02256: спросили по
         // M15823, YuanQi дал цену, позицию отвязали — «дал цену», а цены нигде нет). Цена — у этой позиции, с пометкой.
+        // Так же — карточки из журнала правок позиции: перепривязка к карточке нашего КП (замена, аналог) — цены, спрошенные
+        // по прежнему коду, иначе пропадали (проба 01.12.2026: 9 из 16 заявок с «потерянными» ценами QuoteParts).
+        $prevIds = [];
+        foreach ($items as $it) {
+            $payload = is_array($it->quality_assessment_payload) ? $it->quality_assessment_payload : [];
+            foreach ((array) ($payload['manual_edits'] ?? []) as $e) {
+                if (! empty($e['old']['catalog_item_id'])) {
+                    $prevIds[(int) $e['old']['catalog_item_id']] = $it->id;
+                }
+            }
+        }
+        $prevSkus = $prevIds === [] ? collect() : CatalogItem::query()->whereIn('id', array_keys($prevIds))->pluck('sku', 'id');
         $byPrevCode = [];
         foreach ($items as $it) {
             $prev = (string) ($it->quality_assessment_payload['previous_catalog_match']['catalog_sku'] ?? '');
             if ($prev !== '' && ! isset($byCode[mb_strtoupper($prev)])) {
                 $byPrevCode[mb_strtoupper($prev)] = $it->id;
+            }
+        }
+        foreach ($prevSkus as $id => $sku) {
+            if ($sku && ! isset($byCode[mb_strtoupper($sku)])) {
+                $byPrevCode[mb_strtoupper($sku)] ??= $prevIds[$id];
             }
         }
         $rows = [];

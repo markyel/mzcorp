@@ -224,7 +224,7 @@
                                         @endif
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--fg-2); min-width: 0">
-                                        @if(! empty($r['stale_code']))<span class="rs-review" title="Цену спрашивали по карточке {{ $r['stale_code'] }}, потом позицию от неё отвязали — это цена не за текущую позицию">за {{ $r['stale_code'] }} — прежняя карточка, отвязана</span>@endif
+                                        @if(! empty($r['stale_code']))<span class="rs-review" title="Цену спрашивали по карточке {{ $r['stale_code'] }}, потом позицию перепривязали (замена по КП) или отвязали — это цена не за текущую карточку позиции">за {{ $r['stale_code'] }} — прежняя карточка позиции</span>@endif
                                         @if($r['state'] === 'priced')
                                             <span>{{ implode(' · ', $r['terms']) }}</span>
                                             @if($r['review'])<span class="rs-review" title="{{ \Illuminate\Support\Str::ucfirst(\App\Models\QuotePartsOffer::kindLabel($r['kind'])) }}: {{ \App\Models\QuotePartsOffer::kindHint($r['kind']) }}. Цена позиции — после «Принять к закупке» в «Снабжении»">{{ \App\Models\QuotePartsOffer::reviewLabel(null) }}</span>@endif
