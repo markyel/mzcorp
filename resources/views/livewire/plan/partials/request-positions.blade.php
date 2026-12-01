@@ -3,7 +3,7 @@
 @php
     $all = collect($this->requestPicture['picture']['positions'] ?? []);
     $issued = ['quoted', 'quoted_probably', 'invoiced', 'invoiced_probably', 'paid'];
-    $identified = ['matched', 'matched_noprice', 'chosen', 'supplier_price', 'waiting_supplier'];
+    $identified = ['matched', 'matched_noprice', 'chosen', 'supplier_price', 'waiting_supplier', 'ask_more'];
     $groups = [
         'Выдано в КП' => $all->where('active', true)->whereIn('state', $issued),
         'Не выдано · опознаны' => $all->where('active', true)->whereIn('state', $identified),

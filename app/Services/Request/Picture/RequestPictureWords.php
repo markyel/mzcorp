@@ -40,6 +40,7 @@ class RequestPictureWords
             $key === 'identify' => 'опознать: '.self::positions($picture, $ps),
             $key === 'choose' => 'выбрать поставщика и актуализировать цену: '.self::positions($picture, $ps),
             $key === 'price' => 'запросить цену у поставщиков: '.self::positions($picture, $ps),
+            $key === 'more' => 'дозапросить поставщиков: '.self::positions($picture, $ps),
             $key === 'reply:client' => 'ответить на письмо клиента',
             $key === 'clarification' => 'ответы на наши уточняющие вопросы',
             str_starts_with($key, 'ai:q:') && $o['who'] === 'client' => 'ответ на наш вопрос «'.self::after($what, 'ответ на наш вопрос:').'»'.($ps === [] ? '' : (count($ps) > 4 ? ' ('.self::count(count($ps)).')' : ' (поз. '.implode(', ', $ps).')')),
@@ -75,6 +76,10 @@ class RequestPictureWords
             if ($x = $owed->firstWhere('key', $k)) {
                 $lines[] = $title.': '.self::positions($picture, $x['positions']);
             }
+        }
+        // Срок сбора вышел без цены: «Дозапросить поставщиков: 1 — Микровыключатель… (ответили 0 из 1, срок вышел 20.11)».
+        foreach ($byState(['ask_more']) as $p) {
+            $lines[] = 'Дозапросить поставщиков: '.self::position($picture, (int) $p['n'], 35).' ('.preg_replace('/^цен нет: | — дозапросить поставщиков$/u', '', (string) $p['state_label']).')';
         }
         $waiting = $byState(['waiting_supplier']);
         if ($waiting->isNotEmpty()) {

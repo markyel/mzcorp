@@ -34,7 +34,7 @@ class RequestPictureBuilder
     public const WHO_SUPPLIER = 'supplier';
 
     /** Работа по позиции не закончена — по ней кто-то кому-то должен. */
-    public const OPEN_STATES = ['unmatched', 'matched', 'matched_noprice', 'supplier_price', 'chosen', 'waiting_supplier'];
+    public const OPEN_STATES = ['unmatched', 'matched', 'matched_noprice', 'supplier_price', 'chosen', 'waiting_supplier', 'ask_more'];
 
     private const CLOSED = ['closed_won', 'closed_lost'];
 
@@ -299,6 +299,10 @@ class RequestPictureBuilder
                 // Цена в каталоге актуальна — к КП готова (собранные цены уже приняты в каталог).
                 $it->catalogItem?->is_price_actual && (float) $it->catalogItem->price > 0 => ['matched', 'подобрана, цена актуальна — к КП готова'],
                 $choice !== null => ['chosen', 'поставщик выбран — актуализировать цену'],
+                // Цен нет, а срок сбора вышел или все спрошенные отказали — ждать некого: дозапросить других поставщиков
+                // (MZ2026-02155: «ответили 0 из 1, ждём до 20.11» висело «Ждать поставщика» 11 дней).
+                $collect !== null && $collect['offered'] === 0 && ($collect['overdue'] || $collect['all_declined'])
+                    => ['ask_more', 'цен нет: '.($collect['all_declined'] ? 'отказали все спрошенные ('.$collect['asked'].')' : 'ответили 0 из '.$collect['asked'].', срок вышел '.$collect['until']).' — дозапросить поставщиков'],
                 $collect !== null && ! $collect['ready'] => ['waiting_supplier', 'собираем цены: ответили '.$collect['offered'].' из '.$collect['asked'].', ждём до '.$collect['until']],
                 $itemOffers->where('outcome', 'quoted')->isNotEmpty() || $itemQp->isNotEmpty() => ['supplier_price', 'цены собраны — выбрать поставщика'],
                 $itemAsked->isNotEmpty() || ($c['qpRfqs']->isNotEmpty() && ($it->catalog_item_id || $qpCode)) => ['waiting_supplier', 'ждём цену поставщика'],
@@ -592,7 +596,9 @@ class RequestPictureBuilder
             $sku = mb_strtoupper((string) $sku);
             if ($skus->contains($sku)) {
                 $out[$sku] = ['asked' => count($st['asked']), 'offered' => count($st['offered']), 'ready' => $this->readiness->isReady($st),
-                    'until' => $this->readiness->waitUntil($st['requested_at'])->format('d.m')];
+                    'until' => $this->readiness->waitUntil($st['requested_at'])->format('d.m'),
+                    'overdue' => now()->gt($this->readiness->waitUntil($st['requested_at'])),
+                    'all_declined' => $st['asked'] !== [] && array_diff($st['asked'], $st['declined'] ?? []) === []];
             }
         }
 
@@ -640,6 +646,11 @@ class RequestPictureBuilder
         if ($noPrice !== []) {
             $out[] = ['key' => 'price', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'запросить цену у поставщиков по позициям '.$nums($noPrice),
                 'since' => $since($noPrice), 'positions' => array_column($noPrice, 'n'), 'detail' => null];
+        }
+        $more = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'ask_more'));
+        if ($more !== []) {
+            $out[] = ['key' => 'more', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'дозапросить поставщиков по позициям '.$nums($more),
+                'since' => $since($more), 'positions' => array_column($more, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $more))];
         }
         $unknown = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'unmatched'));
         if ($unknown !== []) {

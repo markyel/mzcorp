@@ -153,6 +153,21 @@ class RequestNextStepRulesTest extends TestCase
         $this->assertSame('Подготовить КП', RequestNextStepRules::decide($this->picture($owed, [['n' => 1, 'active' => true, 'flags' => [], 'state' => 'matched', 'article' => null, 'identification' => null]]), $this->now)['verb']);
     }
 
+    public function test_no_price_after_the_collection_deadline_means_asking_more_suppliers(): void
+    {
+        // MZ2026-02155: спросили одного, срок сбора 20.11 вышел, цены нет — не «ждать поставщика», а дозапросить.
+        $pos = ['n' => 1, 'name' => 'Микровыключатель Crouzet 83186657', 'active' => true, 'flags' => [], 'article' => null, 'identification' => null,
+            'state' => 'ask_more', 'state_label' => 'цен нет: ответили 0 из 1, срок вышел 20.11 — дозапросить поставщиков'];
+        $p = $this->picture([
+            $this->owed('more', 'we', 'client', 'дозапросить поставщиков по позициям 1', '2026-11-18 10:00', ['positions' => [1]]),
+            $this->owed('price:QuoteParts [QP-1]', 'supplier', 'we', 'цену: QuoteParts [QP-1]', '2026-11-18 10:00'),
+        ], [$pos]);
+
+        $step = RequestNextStepRules::decide($p, $this->now);
+        $this->assertSame('Дозапросить поставщиков', $step['verb']);
+        $this->assertStringContainsString('Дозапросить поставщиков: 1 — Микровыключатель Crouzet 83186657 (ответили 0 из 1, срок вышел 20.11)', $step['why']);
+    }
+
     public function test_quote_verb_follows_the_positions(): void
     {
         $quote = fn (array $pos) => $this->picture([$this->owed('quote', 'we', 'client', 'КП по позициям 1', '2026-11-28 10:00', ['positions' => [1]])], [$pos + ['n' => 1, 'active' => true, 'flags' => []]]);
