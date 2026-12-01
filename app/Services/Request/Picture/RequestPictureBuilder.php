@@ -188,8 +188,10 @@ class RequestPictureBuilder
                 $who = $this->signal->isSupplierLetter($m) ? 'supplier' : (self::domain($m->from_email) === $client ? 'client' : 'other');
             }
             $text = trim((string) preg_replace('/\s+/u', ' ', $this->router->ownBodyText($m)));
+            // Без картинок подписи (иконки, фото отправителя) — иначе «прислал 3 фото» (MZ2026-03752).
             $files = EmailAttachment::query()->where('email_message_id', $m->id)->where('is_inline', false)
-                ->where('filename', 'not like', 'mylift-%')->pluck('filename')->all();
+                ->where('filename', 'not like', 'mylift-%')->get(['filename', 'mime_type', 'size_bytes', 'is_inline', 'content_id'])
+                ->reject(fn ($a) => EmailAttachment::isSignatureImage($a))->pluck('filename')->all();
             $req = in_array((int) $m->related_request_id, $ids, true) || $m->supplier_inquiry_id ? null : ($codeOf[$m->related_request_id] ?? null);
             // Подтверждение «письмо получено, принято в работу» — автоответ, не ответ менеджера.
             if ($who === 'we_client' && preg_match('/принято в работу|приняли его в работу|Номер вашей заявки/iu', mb_substr($text, 0, 400))) {

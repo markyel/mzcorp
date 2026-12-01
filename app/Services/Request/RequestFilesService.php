@@ -40,7 +40,7 @@ class RequestFilesService
 
         $atts = EmailMessage::dropDuplicateCopies($messages)
             ->flatMap(fn (EmailMessage $m) => $m->attachments->map(fn ($a) => [$a, $m->sent_at]))
-            ->reject(fn ($x) => RequestItemParsingService::isOwnEmbeddedImage($x[0]));
+            ->reject(fn ($x) => RequestItemParsingService::isOwnEmbeddedImage($x[0]) || EmailAttachment::isSignatureImage($x[0]));
         // PDF КП, ушедший письмом без связи с заявкой, — тоже файл заявки (как во вкладке «Файлы»).
         $have = $atts->map(fn ($x) => $x[0]->id)->all();
         $extra = EmailAttachment::query()->whereIn('id', $docs->keys()->diff($have))->with('emailMessage:id,sent_at')

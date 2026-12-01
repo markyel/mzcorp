@@ -120,6 +120,26 @@ class EmailAttachment extends Model
     }
 
     /**
+     * Картинка из подписи: встроена в текст письма (is_inline или content_id — Outlook ставит cid «image001.png» без
+     * флага inline) и мелкая (< INLINE_PHOTO_MIN_BYTES). Иконки «сайт / почта» и фото отправителя в подписи считались
+     * фотографиями клиента (MZ2026-03752: три «фото» по 2,6–27 КБ). Крупное встроенное фото товара — не подпись.
+     * Между 10 и 50 КБ — только с именем, какое дают подписи почтовые программы (image001, mailrusigimg_, logo):
+     * снимок экрана или вставленное с телефона фото (UUID.WEBP) того же веса — содержимое письма (проба 01.12.2026:
+     * 1706 картинок подписи из 5838 за две недели).
+     */
+    public static function isSignatureImage(object $a): bool
+    {
+        $name = (string) ($a->filename ?? '');
+        $mime = strtolower((string) ($a->mime_type ?? ''));
+        $image = str_starts_with($mime, 'image/') || preg_match('/\.(png|jpe?g|gif|bmp|webp)$/i', $name) === 1;
+        $embedded = (bool) ($a->is_inline ?? false) || trim((string) ($a->content_id ?? '')) !== '';
+        $size = (int) ($a->size_bytes ?? 0);
+        $signatureName = preg_match('/^(image\d*|mailrusigimg_|int_\d|outlook-|logo|signature|sig[_\-\d])/i', $name) === 1;
+
+        return $image && $embedded && $size < self::INLINE_PHOTO_MIN_BYTES && ($signatureName || $size < 10 * 1024);
+    }
+
+    /**
      * Прочитать содержимое файла из storage.
      */
     public function contents(): ?string
