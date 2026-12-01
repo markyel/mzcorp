@@ -34,7 +34,8 @@ class RequestStoryService
             ->sortBy('at')
             ->map(fn ($c) => $dm($c['at']).' '.preg_replace('/^\[(\S+)\] /u', '[связанная заявка $1] ', (string) $c['text']))
             ->take(-self::EVENTS_LIMIT)->values()->all();
-        $positions = array_map(fn ($x) => $x['n'].'. '.$x['name'].' — '.$x['state_label'], $p['positions'] ?? []);
+        // Откуда позиция — чтобы модель не выдала добавленную менеджером за просьбу клиента (MZ2026-03680, 01.12.2026).
+        $positions = array_map(fn ($x) => $x['n'].'. '.$x['name'].' — '.$x['state_label'].' ('.($x['origin']['text'] ?? '').')', $p['positions'] ?? []);
         $owed = array_map(fn ($o) => implode(': ', RequestPictureWords::owed($o, $p)), $p['owed'] ?? []);
         $s = (array) $row->next_step;
         $step = ($s['verb'] ?? '—').(($s['object'] ?? '') !== '' ? ': '.$s['object'] : '');
@@ -85,10 +86,9 @@ class RequestStoryService
             $photos ? $photos.' фото' : null,
             $docs ? ($docs === 1 ? 'файл' : $docs.' файла') : null,
         ]);
+        // Только позиции из письма клиента: «все активные» подставляли ручную позицию менеджера как просьбу клиента
+        // (MZ2026-03680: клиент просил LCECPU375, а в первой строке стояла LCECPU561, добавленная менеджером).
         $first = array_values(array_filter($p['positions'] ?? [], fn ($x) => ($x['origin']['kind'] ?? null) === 'first_letter'));
-        if ($first === []) {
-            $first = array_values(array_filter($p['positions'] ?? [], fn ($x) => $x['active'] ?? false));
-        }
         $arts = count(array_filter($first, fn ($x) => trim((string) ($x['article'] ?? '')) !== ''));
         $name = fn ($x) => Str::limit(trim((string) preg_replace('/\s+/u', ' ', (string) $x['name'])), 40, '…', true);
         $names = implode(', ', array_map($name, array_slice($first, 0, 3))).(count($first) > 3 ? ' и ещё '.(count($first) - 3) : '');
@@ -97,8 +97,11 @@ class RequestStoryService
         $cont = collect($p['request']['related'] ?? [])->first(fn ($x) => str_contains((string) $x['relation'], 'родител') || str_contains((string) $x['relation'], 'продолж'));
         $date = isset($p['request']['created_at']) ? date('d.m', strtotime((string) $p['request']['created_at'])) : '';
 
+        $words = Str::limit(trim((string) preg_replace('/\s+/u', ' ', (string) ($origin['snippet'] ?? ''))), 300, '…', true);
+
         return trim($date.' '.($cont ? 'продолжение заявки '.$cont['code'].', ' : '').'запрос '.$via.($how ? ' — '.implode(' и ', $how) : '')
-            .': '.count($first).' поз.'.($names !== '' ? ' ('.$names.')' : '')
-            .($first === [] ? '' : ($arts === count($first) ? ', все с артикулами' : ($arts > 0 ? ', с артикулами '.$arts : ', без артикулов'))));
+            .': '.($first === [] ? 'позиции из письма в заявку не заведены' : count($first).' поз.'.($names !== '' ? ' ('.$names.')' : '')
+                .($arts === count($first) ? ', все с артикулами' : ($arts > 0 ? ', с артикулами '.$arts : ', без артикулов')))
+            .($words !== '' ? '. Клиент написал: «'.$words.'»' : ''));
     }
 }

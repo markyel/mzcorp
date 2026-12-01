@@ -17,11 +17,16 @@ class RequestStoryOpeningTest extends TestCase
             'positions' => [$pos(1, 'Пульт ревизии эскалатора SJEC разъем 10pin', null), $pos(2, 'Шкив зубчатый', null)],
         ];
 
-        $this->assertSame('30.11 запрос по почте — текстом и 1 фото: 2 поз. (Пульт ревизии эскалатора SJEC разъем…, Шкив зубчатый), без артикулов', RequestStoryService::opening($p));
+        $this->assertSame('30.11 запрос по почте — текстом и 1 фото: 2 поз. (Пульт ревизии эскалатора SJEC разъем…, Шкив зубчатый), без артикулов. Клиент написал: «Есть ли в наличии пульт…»', RequestStoryService::opening($p));
 
         $p['request']['related'] = [['code' => 'M-2026-4384', 'relation' => 'родитель (эта — child)']];
         $p['positions'][1]['article'] = 'M01234';
         $this->assertStringStartsWith('30.11 продолжение заявки M-2026-4384, запрос по почте', RequestStoryService::opening($p));
-        $this->assertStringEndsWith(', с артикулами 1', RequestStoryService::opening($p));
+        $this->assertStringContainsString(', с артикулами 1.', RequestStoryService::opening($p));
+
+        // Позиций из письма нет (скопированы, добавлены менеджером) — не выдаём чужие позиции за просьбу клиента.
+        $p['positions'] = [['n' => 24, 'name' => 'Плата Kone LCECPU561 (G06)', 'article' => null, 'active' => true, 'origin' => ['kind' => 'manual']]];
+        $this->assertStringContainsString('позиции из письма в заявку не заведены. Клиент написал:', RequestStoryService::opening($p));
+        $this->assertStringNotContainsString('LCECPU561', RequestStoryService::opening($p));
     }
 }
