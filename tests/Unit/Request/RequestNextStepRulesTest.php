@@ -3,6 +3,8 @@
 namespace Tests\Unit\Request;
 
 use App\Services\Request\Picture\RequestNextStepRules;
+use App\Services\Request\Picture\RequestPictureBuilder;
+use App\Services\Request\Picture\RequestPictureDialog;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
@@ -89,6 +91,34 @@ class RequestNextStepRulesTest extends TestCase
             [['type' => 'счёт', 'payment' => ['state' => 'unpaid']]],
         );
         $this->assertSame('Сверить оплату', RequestNextStepRules::decide($p, $this->now)['verb']);
+    }
+
+    public function test_a_promise_to_pay_is_waited_and_a_resent_invoice_moves_the_payment_term(): void
+    {
+        // MZ2026-01201: «сейчас оплатим, пришлите 5 шт» — обещание, не оплата; счёт 11898 перевыставлен 01.12 на 11 шт.
+        $letter = 'Илья, сейчас оплатим, пришлите 5 шт, что в наличии. Остальное по мере поступления.';
+        $this->assertSame('обещали оплатить', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => 'Сейчас оплатим'], $letter));
+        $this->assertSame('оплатили', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => 'Оплатили'], 'Добрый день, оплатили, платёжка во вложении'));
+        $this->assertSame('оплатили', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => 'Счёт оплачен'], 'Счет оплачен, ждём отгрузку'));
+        $this->assertSame('обещали оплатить', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => 'Счёт будет оплачен завтра']));
+        foreach (['Добрый день! Сегодня доплатим.', 'Да ,сегодня будет оплата.', 'Счет запустила в оплату.', 'Счет в оплате просьба переместить к отгрузке'] as $l) {
+            $this->assertSame('обещали оплатить', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => '—'], $l), $l);
+        }
+        $this->assertSame('оплатили', RequestPictureDialog::claimKind(['kind' => 'оплатили', 'text' => '—'], 'Андрей, Счёт №12470 уже оплачен. Выставьте отдельный счёт на оплату'));
+        $this->assertSame('согласовали', RequestPictureDialog::claimKind(['kind' => 'согласовали', 'text' => 'Заказчик согласовал, жду оплату']));
+
+        $docs = [['type' => 'счёт', 'number' => '11898', 'at' => '2026-12-01 11:24', 'versions' => 2]];
+        $this->assertSame(['2026-12-01 11:24', '2026-12-08 23:59'], RequestPictureBuilder::paymentTerm('2026-11-12 00:00', '2026-11-19 23:59', $docs, '11898'));
+        $this->assertSame(['2026-11-12 00:00', '2026-11-19 23:59'], RequestPictureBuilder::paymentTerm('2026-11-12 00:00', '2026-11-19 23:59', [['versions' => 1] + $docs[0]], '11898'));
+
+        $now = Carbon::parse('2026-12-01 12:00');
+        $pay = $this->owed('payment:11898', 'client', 'we', 'оплату счёта №11898', '2026-11-12 00:00', ['due' => '2026-11-19 23:59']);
+        $promise = ['who' => 'клиент', 'kind' => 'обещали оплатить', 'at' => '2026-12-01 11:21', 'text' => 'Сейчас оплатим, пришлите 5 шт из наличия.'];
+        $step = RequestNextStepRules::decide($this->picture([$pay], [], [$promise], [['type' => 'счёт', 'payment' => ['state' => 'unpaid']]]), $now);
+        $this->assertSame('Ждать клиента', $step['verb']);
+        $this->assertStringContainsString('Сейчас оплатим', $step['why']);
+        // Обещание старое — напоминаем по сроку.
+        $this->assertSame('Напомнить об оплате', RequestNextStepRules::decide($this->picture([$pay], [], [$promise]), Carbon::parse('2026-12-05 12:00'))['verb']);
     }
 
     public function test_a_matched_position_without_an_actual_price_goes_through_price_collection_before_the_quote(): void

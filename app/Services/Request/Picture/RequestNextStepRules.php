@@ -72,10 +72,16 @@ class RequestNextStepRules
         $days = (array) config('services.request_picture.remind_days', []);
         $age = fn (?string $at) => $at ? Carbon::parse($at)->diffInHours($now, false) / 24 : 0.0;
         $waitClient = $waitSupplier = null;
+        // Клиент пообещал оплатить — несколько дней ждём, не напоминаем (MZ2026-01201: «сейчас оплатим, пришлите 5 шт»).
+        $promise = collect((array) ($picture['dialog']['claims'] ?? []))->last(fn ($c) => $c['who'] === 'клиент' && $c['kind'] === 'обещали оплатить');
+        $promised = $promise !== null && $age($promise['at']) < (float) ($days['payment_promise'] ?? 2);
         foreach ($owed as $o) {
             $key = (string) $o['key'];
             if ($o['who'] === RequestPictureBuilder::WHO_CLIENT) {
                 $waitClient ??= $o;
+                if (str_starts_with($key, 'payment:') && $promised) {
+                    return $step('Ждать клиента', $o, $w($o).' — клиент '.RequestPictureBuilder::human($promise['at']).' пишет: '.$promise['text']);
+                }
                 if (str_starts_with($key, 'payment:') && ($o['due'] ?? null) && Carbon::parse($o['due'])->diffInHours($now, false) > -24 * (float) ($days['payment_due'] ?? 1)) {
                     return $step('Напомнить об оплате', $o, $w($o).', срок до '.RequestPictureBuilder::human($o['due']));
                 }

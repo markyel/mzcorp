@@ -148,6 +148,23 @@ class RequestPictureDialog
     }
 
     /**
+     * Вид утверждения с поправкой: «сейчас оплатим», «оплатим сегодня» модель записывала в «оплатили» — шаг «Сверить
+     * оплату» по счёту, который ещё не платили (MZ2026-01201, 01.12.2026). Решает текст письма, без него — текст утверждения.
+     */
+    public static function claimKind(array $c, string $letter = ''): string
+    {
+        $kind = (string) ($c['kind'] ?? 'другое');
+        if ($kind !== 'оплатили') {
+            return $kind;
+        }
+        $text = $letter !== '' ? $letter : (string) ($c['text'] ?? '');
+        $done = '/(?<!\p{L})(?:оплатили|оплатил[аи]?|(?<!будет\s)(?<!будут\s)оплачен[оаы]?|плат[её]жк\p{L}*|п\/п|платёжн\p{L}* поручени\p{L}*)(?!\p{L})/iu';
+        $promise = '/(?<!\p{L})(?:оплатим|доплатим|оплатят|доплатят|оплачу|оплатит|оплачиваем|будем оплачивать|будет оплат\p{L}*|будет оплачен\p{L}*|будут оплачен\p{L}*|(?:передал|отправил|направил|запустил|поставил)\p{L}* (?:в|на) оплат\p{L}*|в оплате|жд[её]м оплат\p{L}*|жду оплат\p{L}*)(?!\p{L})/iu';
+
+        return preg_match($promise, $text) === 1 && preg_match($done, $text) !== 1 ? 'обещали оплатить' : $kind;
+    }
+
+    /**
      * Позиции нашего вопроса клиенту. Модель не назвала позиций (вопрос обо всей заявке — «уточните марку лифта», разбор
      * до 30.11.2026 позиций не знал) — вопрос держит неопознанные позиции, появившиеся до него: спрашиваем обычно о том,
      * что не можем опознать, а в заявке с одной позицией вопрос «обо всей заявке» — о ней.
@@ -196,6 +213,8 @@ class RequestPictureDialog
             return $picture;
         }
         $stale = $dialog['fingerprint'] !== self::fingerprint($picture);
+        $snippets = collect($picture['letters'] ?? [])->mapWithKeys(fn ($l) => [(string) $l['id'] => (string) ($l['snippet'] ?? '')]);
+        $dialog['claims'] = array_map(fn ($c) => ['kind' => self::claimKind($c, $snippets[(string) ($c['letter_id'] ?? '')] ?? '')] + $c, (array) ($dialog['claims'] ?? []));
         $picture['dialog'] = $dialog + ['stale' => $stale];
         $analyzed = array_map('strval', (array) $dialog['letter_ids']);
 

@@ -669,8 +669,9 @@ class RequestPictureBuilder
         }
         foreach ($invoices->whereNull('cancelled_at') as $i) {
             if ($i->paid_at === null) {
+                [$since, $due] = self::paymentTerm(self::at($i->issued_at ?? $i->created_at), self::at($i->expires_at), $documents, (string) $i->invoice_number);
                 $out[] = ['key' => 'payment:'.$i->invoice_number, 'who' => self::WHO_CLIENT, 'to' => self::WHO_WE, 'what' => 'оплату счёта №'.$i->invoice_number.($i->partially_paid_at ? ' (оплачен частично)' : ''),
-                    'since' => self::at($i->issued_at ?? $i->created_at), 'positions' => [], 'detail' => null, 'due' => self::at($i->expires_at)];
+                    'since' => $since, 'positions' => [], 'detail' => null, 'due' => $due];
             } elseif ($st === 'paid') {
                 $out[] = ['key' => 'shipment:'.$i->invoice_number, 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'отгрузку по оплаченному счёту №'.$i->invoice_number, 'since' => self::at($i->paid_at), 'positions' => [], 'detail' => null];
             }
@@ -683,6 +684,27 @@ class RequestPictureBuilder
         usort($out, fn ($a, $b) => strcmp((string) $a['since'], (string) $b['since']));
 
         return $out;
+    }
+
+    /**
+     * Ожидание оплаты по последней версии счёта: перевыставили тот же номер (другое количество, 01.12 вместо 12.11) —
+     * ждём с новой отправки, срок — тот же по длине от неё. Иначе «Напомнить об оплате» по сроку старой версии
+     * (MZ2026-01201).
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    public static function paymentTerm(?string $issued, ?string $due, array $documents, string $number): array
+    {
+        $resent = collect($documents)->first(fn ($d) => $d['type'] === 'счёт' && (string) $d['number'] === $number && ($d['versions'] ?? 1) > 1);
+        if ($resent === null || $issued === null || (string) $resent['at'] <= $issued) {
+            return [$issued, $due];
+        }
+        if ($due !== null && $due < (string) $resent['at']) {
+            $days = (int) Carbon::parse($issued)->startOfDay()->diffInDays(Carbon::parse($due)->startOfDay());
+            $due = self::at(Carbon::parse($resent['at'])->addDays($days)->endOfDay());
+        }
+
+        return [(string) $resent['at'], $due];
     }
 
     private function statusSince(Request $r): ?string

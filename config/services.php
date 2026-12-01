@@ -1507,6 +1507,8 @@ return [
             'client_answer' => (float) env('REQUEST_PICTURE_REMIND_ANSWER_DAYS', 2),
             'supplier_price' => (float) env('REQUEST_PICTURE_REMIND_SUPPLIER_DAYS', 2),
             'payment_due' => (float) env('REQUEST_PICTURE_REMIND_PAYMENT_DAYS', 1),
+            // Клиент пообещал оплатить («сейчас оплатим») — столько дней ждём, не напоминаем.
+            'payment_promise' => (float) env('REQUEST_PICTURE_REMIND_PROMISE_DAYS', 2),
         ],
     ],
 

@@ -773,7 +773,9 @@ class InvoiceService
      */
     private function refreshFromNewerQuote(Invoice $existing, \App\Models\OutboundQuote $quote, string $number): void
     {
-        if ($existing->status !== InvoiceStatus::Pending) {
+        // Просроченный тоже: перевыставили тот же номер с новым сроком — счёт снова ждёт оплаты (MZ2026-01201: счёт
+        // 11898 истёк 19.11, 01.12 ушёл на 11 шт вместо 12, а в «Счетах» остался старый и просроченный).
+        if (! in_array($existing->status, [InvoiceStatus::Pending, InvoiceStatus::Expired], true)) {
             return;
         }
 
@@ -784,15 +786,22 @@ class InvoiceService
         }
 
         $issuedAt = $quote->document_date ? Carbon::parse((string) $quote->document_date) : now();
+        // Без срока в документе срок считаем от новой отправки: дата счёта при перевыставлении часто прежняя.
+        $base = $quote->valid_until === null && $incoming->sent_at !== null && $incoming->sent_at->greaterThan($issuedAt) ? Carbon::parse($incoming->sent_at) : $issuedAt;
         [$expiresAt, $validityDays] = self::computeExpiry(
             $this->calendar,
-            $issuedAt,
+            $base,
             $quote->valid_until,
             (int) config('services.invoices.default_validity_business_days', 5),
         );
         $amount = $quote->total_amount !== null ? (float) $quote->total_amount : $existing->amount_snapshot;
+        $revived = $existing->status === InvoiceStatus::Expired && $expiresAt->isFuture();
+        if ($existing->status === InvoiceStatus::Expired && ! $revived) {
+            return; // ушла копия старого счёта, срок прошёл — просроченный остаётся как был
+        }
 
         $existing->update([
+            'status' => InvoiceStatus::Pending->value,
             'invoice_number' => mb_substr($number, 0, 128),
             'issued_at' => $issuedAt,
             'expires_at' => $expiresAt,
@@ -800,7 +809,7 @@ class InvoiceService
             'amount_snapshot' => $amount,
             'email_message_id' => $quote->email_message_id,
             'comment' => sprintf(
-                'Обновлён по последнему отправленному счёту (документ #%d, %s от %s, %s ₽).',
+                $revived ? 'Перевыставлен (документ #%d, %s от %s, %s ₽).' : 'Обновлён по последнему отправленному счёту (документ #%d, %s от %s, %s ₽).',
                 $quote->id,
                 $number,
                 $issuedAt->format('d.m.Y'),
@@ -808,12 +817,27 @@ class InvoiceService
             ),
         ]);
 
+        if ($revived && $existing->request) {
+            $status = is_object($existing->request->status) ? $existing->request->status->value : (string) $existing->request->status;
+            \App\Models\RequestStateChange::create([
+                'request_id' => $existing->request_id,
+                'from_status' => $status,
+                'to_status' => $status,
+                'by_user_id' => null,
+                'event' => 'invoice_reissued',
+                'comment' => sprintf('Счёт №%s перевыставлен: %s ₽, оплатить до %s.', $number,
+                    $amount !== null ? number_format((float) $amount, 2, ',', ' ') : '—', $expiresAt->format('d.m.Y')),
+                'payload' => ['invoice_id' => $existing->id, 'invoice_number' => $number, 'outbound_quote_id' => $quote->id],
+            ]);
+        }
+
         Log::info('InvoiceService: refreshed invoice from newer outbound quote', [
             'invoice_id' => $existing->id,
             'invoice_number' => $number,
             'outbound_quote_id' => $quote->id,
             'request_id' => $existing->request_id,
             'amount' => $amount,
+            'revived' => $revived,
         ]);
     }
 
