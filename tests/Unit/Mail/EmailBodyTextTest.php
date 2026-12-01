@@ -13,6 +13,24 @@ class EmailBodyTextTest extends TestCase
         return new EmailTextCleanerService;
     }
 
+    public function test_an_items_table_inside_a_layout_table_is_found(): void
+    {
+        // MZ2026-03737 (Liftway): таблица позиций в каркасе письма; текстовая часть обрезана на «<=4м/с» — одна строка из 7.
+        $html = '<html><body><table><tr><td><div class="card">Запросы на поставку</div>'
+            .'<table class="items"><tr><th>#</th><th>Наименование</th><th>Кол-во</th></tr>'
+            .'<tr><td>1</td><td>Датчик шахтной информации MSRBI ЗА 250В &lt;=4м/с</td><td>2 шт.</td></tr>'
+            .'<tr><td>2</td><td>Тормоз электромагнитный привода ДК QKS9 /10</td><td>1 шт.</td></tr></table>'
+            .'</td></tr></table></body></html>';
+
+        $this->assertTrue($this->cleaner()->htmlHasStructuredTable($html));
+        // «&lt;=4м/с» в ячейке не обрывает текст: обе позиции на месте, знак «<» сохранён.
+        $text = $this->cleaner()->htmlToText($html);
+        $this->assertStringContainsString('1 | Датчик шахтной информации MSRBI ЗА 250В <=4м/с | 2 шт.', $text);
+        $this->assertStringContainsString('2 | Тормоз электромагнитный привода ДК QKS9 /10 | 1 шт.', $text);
+        // Каркас из одной ячейки без таблицы позиций — не таблица позиций.
+        $this->assertFalse($this->cleaner()->htmlHasStructuredTable('<table><tr><td><table><tr><td>Текст письма</td></tr></table></td></tr></table>'));
+    }
+
     public function test_nested_layout_tables_keep_the_letter_text(): void
     {
         // Вёрстка рассылки: таблица-каркас, в ячейке — таблицы с текстом (bidzaar «Запрос изменен»).

@@ -104,7 +104,10 @@ class EmailTextCleanerService
         if (trim($html) === '') {
             return false;
         }
-        if (! preg_match_all('/<table\b[^>]*>(.*?)<\/table>/is', $html, $tables)) {
+        // Самые внутренние таблицы (без вложенной <table>): нежадный «<table>…</table>» брал внешнюю таблицу-каркас до
+        // первого «</table>» вложенной, и таблица позиций внутри вёрстки не находилась — у заявки Liftway с 7 позициями
+        // разбор читал обрезанную текстовую часть (одна строка, MZ2026-03737, 01.12.2026). Как в htmlToText (19.11.2026).
+        if (! preg_match_all('/<table\b[^>]*>((?:(?!<table\b).)*?)<\/table>/is', $html, $tables)) {
             return false;
         }
         foreach ($tables[1] as $tableHtml) {
@@ -175,6 +178,10 @@ class EmailTextCleanerService
                     foreach ($cs[1] as $cellHtml) {
                         $cell = strip_tags($cellHtml);
                         $cell = html_entity_decode($cell, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                        // «<» и «>» из текста ячейки — обратно сущностями: общий strip_tags ниже принимал «<=4м/с» за
+                        // незакрытый тег и выбрасывал всё письмо после него (MZ2026-03737: Liftway, 1 позиция из 7).
+                        // Раскодирует их общий html_entity_decode в конце.
+                        $cell = str_replace(['<', '>'], ['&lt;', '&gt;'], $cell);
                         $cell = preg_replace('/\s+/u', ' ', $cell) ?? $cell;
                         $cells[] = trim($cell);
                     }
