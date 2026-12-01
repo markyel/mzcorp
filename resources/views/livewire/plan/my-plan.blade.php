@@ -239,6 +239,8 @@
                         <div style="font-size: 12.5px; color: var(--fg-3);">
                             <span class="mp-only-d">Откроется заявка, сверху будет полоса плана. </span>Шаг закроется сам, когда система увидит результат.
                         </div>
+                        {{-- Остальные наши действия по этой заявке — отдельными строками со своими кнопками. --}}
+                        @include('livewire.plan.partials.also-actions', ['alsoList' => $now['also'] ?? [], 'alsoInCard' => false])
                     </div>
                 </article>
 

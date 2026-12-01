@@ -30,7 +30,74 @@ class RequestNextStepRules
      *                              сама, менеджеру не напоминать — «Напоминание после КП» уходит на 3-й день, дальше заявка
      *                              закрывается сама (343 лишних шага «Напомнить о КП» на пробе 30.11.2026)
      */
+    /**
+     * Шаг заявки и остальные наши действия по ней («also»: глагол, основание, ключ долга) — каждое со своей кнопкой:
+     * «Подготовить КП» по готовым позициям, «Запросить цену» по другим, «Опознать» по третьим — разные дела, и сделав
+     * одно, остальное упускали (MZ2026-03737, 01.12.2026).
+     */
     public static function decide(array $picture, Carbon $now, array $auto = []): array
+    {
+        $main = self::main($picture, $now, $auto);
+        $also = [];
+        $seen = [($main['verb'] ?? '').'|'.($main['why'] ?? '') => true];
+        foreach (self::ourDebts($picture) as $o) {
+            if (($main['owed']['key'] ?? null) === $o['key']) {
+                continue;
+            }
+            $s = self::stepOf($picture, $o);
+            if (isset($seen[$s['verb'].'|'.$s['why']])) {
+                continue;
+            }
+            $seen[$s['verb'].'|'.$s['why']] = true;
+            // Одно и то же действие (запросить цену: по одним позициям — цена, по другой — опознать по артикулу) — одной
+            // строкой с одной кнопкой, основания друг под другом.
+            if (isset($also[$s['verb']])) {
+                $also[$s['verb']]['why'] .= "\n".$s['why'];
+
+                continue;
+            }
+            $also[$s['verb']] = ['verb' => $s['verb'], 'why' => $s['why'], 'key' => (string) $o['key']];
+        }
+
+        return $main + ['also' => array_values($also)];
+    }
+
+    /** Наши долги по важности действия, внутри — по давности. */
+    private static function ourDebts(array $picture): array
+    {
+        $ours = array_values(array_filter((array) ($picture['owed'] ?? []), fn ($o) => $o['who'] === RequestPictureBuilder::WHO_WE));
+        usort($ours, fn ($a, $b) => [self::WE_ORDER[self::type($a)], (string) $a['since']] <=> [self::WE_ORDER[self::type($b)], (string) $b['since']]);
+
+        return $ours;
+    }
+
+    /** Действие по одному нашему долгу: глагол и основание — только о нём. */
+    private static function stepOf(array $picture, array $o): array
+    {
+        $w = fn (array $o) => RequestPictureWords::owed($o, $picture)['text'];
+        $step = fn (string $verb, ?array $o, string $why, array $family = []) => ['verb' => $verb, 'owed' => $o, 'family' => $family ?: [$verb], 'why' => $why];
+        $basis = fn (string $only) => RequestPictureWords::positionsBasis($picture, $only) ?: $w($o);
+
+        return match (self::type($o)) {
+            'reply' => $step('Ответить клиенту', $o, $w($o), self::REPLY_FAMILY),
+            'shipment' => $step('Подготовить отгрузку', $o, $w($o)),
+            'chain' => $step($o['to'] === RequestPictureBuilder::WHO_SUPPLIER ? 'Переслать поставщику ответ клиента' : 'Спросить клиента (вопрос поставщика)', $o, $w($o)),
+            'rejected' => $step('Предложить замену', $o, $w($o)),
+            'invoice' => $step('Выставить счёт', $o, $w($o)),
+            'quote' => $step(self::quoteVerb($picture, $o), $o, $basis('quote')),
+            'identify' => $step(self::quoteVerb($picture, $o), $o, $basis('identify')),
+            // Цены собраны (или поставщик выбран) — выбрать победителя, рассчитать цену и срок; потом КП (01.12.2026).
+            'choose' => $step('Выбрать поставщика и актуализировать цену', $o, $basis('choose')),
+            // Новая заявка — сначала проверить, что заведено и к чему подобрано (решение заказчика 01.12.2026).
+            'check' => $step('Проверить позиции и подбор', $o, RequestPictureWords::checkBasis($picture) ?: $w($o)),
+            'price' => $step('Запросить цену у поставщиков', $o, $basis('price')),
+            // Срок сбора цен вышел без цены — спросить тех, кого не спрашивали («Не всех спросили» во вкладке «Поставщики»).
+            'more' => $step('Дозапросить поставщиков', $o, $basis('more')),
+            default => $step('Ответить поставщику', $o, $w($o)),
+        };
+    }
+
+    private static function main(array $picture, Carbon $now, array $auto = []): array
     {
         $owed = (array) ($picture['owed'] ?? []);
         // Основание — словами для менеджера (RequestPictureWords), не служебными формулировками картины.
@@ -53,27 +120,9 @@ class RequestNextStepRules
             }
         }
 
-        $ours = array_values(array_filter($owed, fn ($o) => $o['who'] === RequestPictureBuilder::WHO_WE));
-        usort($ours, fn ($a, $b) => [self::WE_ORDER[self::type($a)], (string) $a['since']] <=> [self::WE_ORDER[self::type($b)], (string) $b['since']]);
+        $ours = self::ourDebts($picture);
         if ($ours !== []) {
-            $o = $ours[0];
-
-            return match (self::type($o)) {
-                'reply' => $step('Ответить клиенту', $o, $w($o), self::REPLY_FAMILY),
-                'shipment' => $step('Подготовить отгрузку', $o, $w($o)),
-                'chain' => $step($o['to'] === RequestPictureBuilder::WHO_SUPPLIER ? 'Переслать поставщику ответ клиента' : 'Спросить клиента (вопрос поставщика)', $o, $w($o)),
-                'rejected' => $step('Предложить замену', $o, $w($o)),
-                'invoice' => $step('Выставить счёт', $o, $w($o)),
-                'quote', 'identify' => $step(self::quoteVerb($picture, $o), $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
-                // Цены собраны (или поставщик выбран) — выбрать победителя, рассчитать цену и срок; потом КП (01.12.2026).
-                'choose' => $step('Выбрать поставщика и актуализировать цену', $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
-                // Новая заявка — сначала проверить, что заведено и к чему подобрано (решение заказчика 01.12.2026).
-                'check' => $step('Проверить позиции и подбор', $o, RequestPictureWords::checkBasis($picture) ?: $w($o)),
-                'price' => $step('Запросить цену у поставщиков', $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
-                // Срок сбора цен вышел без цены — спросить тех, кого не спрашивали («Не всех спросили» во вкладке «Поставщики»).
-                'more' => $step('Дозапросить поставщиков', $o, RequestPictureWords::positionsBasis($picture) ?: $w($o)),
-                default => $step('Ответить поставщику', $o, $w($o)),
-            };
+            return self::stepOf($picture, $ours[0]);
         }
 
         $days = (array) config('services.request_picture.remind_days', []);

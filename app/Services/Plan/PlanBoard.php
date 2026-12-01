@@ -133,6 +133,13 @@ class PlanBoard
             'described' => (bool) ($step['described'] ?? false),
             'since' => $step['since'] ?? null,
             'button' => $label,
+            // Остальные наши действия по заявке — каждое со своей кнопкой (RequestNextStepRules: also).
+            'also' => array_map(function ($a) use ($r) {
+                [$l, $t] = self::ACTIONS[$a['verb'] ?? ''] ?? ['Открыть заявку', 'overview'];
+
+                return ['verb' => (string) ($a['verb'] ?? ''), 'why' => (string) ($a['why'] ?? ''), 'button' => $l, 'tab' => $t,
+                    'url' => route('requests.show', ['request' => $r->id, 'tab' => $t] + ($t === 'thread' ? ['reply' => 1] : []))];
+            }, (array) ($step['also'] ?? [])),
             'tab' => $tab,
             'acts' => (bool) ($step['acts'] ?? false),
             // Шаг «написать клиенту» (вкладка «Переписка») — карточка открывается сразу с окном ответа (detail: ?reply=1).

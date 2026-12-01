@@ -89,7 +89,15 @@ class PlanStepService
             // Ключ не меняем — к нему привязаны отметки менеджера (MZ2026-03621: «КП по позициям 1, 2» стало «по 1»,
             // а в карточке висели прежние основание и комментарий, 01.12.2026).
             $stored = (array) $picture->next_step;
+            // Остальные действия по заявке («Ещё по заявке») — сразу, без описания моделью.
+            $also = array_map(fn ($a) => ['verb' => $a['verb'], 'why' => $a['why']], (array) ($rule['also'] ?? []));
+            if (($stored['also'] ?? []) !== $also && ($stored['basis'] ?? '') === $rule['why']) {
+                $picture->forceFill(['next_step' => ['also' => $also] + $stored, 'next_step_priority' => $priority])->save();
+
+                return;
+            }
             if (($stored['basis'] ?? '') !== $rule['why']) {
+                $stored['also'] = $also;
                 $picture->forceFill(['next_step' => ['basis' => $rule['why']] + $stored, 'next_step_priority' => $priority])->save();
                 if (! in_array($rule['verb'], RequestNextStepRules::IDLE, true)) {
                     $describeNow ? $this->describeStored($picture) : DescribePlanStepJob::dispatchFor($request->id);
@@ -104,6 +112,7 @@ class PlanStepService
             return;
         }
         $step = ['verb' => $rule['verb'], 'object' => '', 'comment' => '', 'basis' => $rule['why'],
+            'also' => array_map(fn ($a) => ['verb' => $a['verb'], 'why' => $a['why']], (array) ($rule['also'] ?? [])),
             'acts' => ! in_array($rule['verb'], RequestNextStepRules::IDLE, true), 'since' => $rule['owed']['since'] ?? null, 'described' => false];
         if ($describeNow && $step['acts']) {
             $step = $this->describe($picture, $rule) + $step;

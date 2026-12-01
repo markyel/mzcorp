@@ -71,6 +71,8 @@
                     </div>
                 </div>
             @endif
+            {{-- Остальные наши действия по заявке — каждое со своей кнопкой (вкладка карточки). --}}
+            @include('livewire.plan.partials.also-actions', ['alsoList' => $ps['also'] ?? [], 'alsoInCard' => true])
         </div>
         @endif
     </div>

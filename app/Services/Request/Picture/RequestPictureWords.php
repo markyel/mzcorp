@@ -78,33 +78,39 @@ class RequestPictureWords
             .($active->count() > 6 ? "\n".'и ещё '.self::count($active->count() - 6) : '');
     }
 
-    public static function positionsBasis(array $picture): string
+    /**
+     * Основание по позициям. $only — строки одного действия (quote / identify / choose / price / more): у каждого
+     * действия заявки своё основание и своя кнопка (01.12.2026: «КП, запросить цену, опознать» были одним шагом, и
+     * сделав одно, остальное упускали). Без $only — всё, и ожидание (шаг «Ждать поставщика»).
+     */
+    public static function positionsBasis(array $picture, ?string $only = null): string
     {
         $owed = collect($picture['owed'] ?? []);
         $lines = [];
-        if ($q = $owed->firstWhere('key', 'quote')) {
+        $want = fn (string $k) => $only === null || $only === $k;
+        if ($want('quote') && $q = $owed->firstWhere('key', 'quote')) {
             $lines[] = 'Готово к КП: '.self::positions($picture, $q['positions']);
         }
-        if ($i = $owed->firstWhere('key', 'identify')) {
+        if ($want('identify') && $i = $owed->firstWhere('key', 'identify')) {
             $byN = collect($picture['positions'] ?? [])->keyBy('n');
             $lines[] = 'Опознать: '.implode('; ', array_map(fn ($n) => self::position($picture, (int) $n).' ('.self::need((array) ($byN[$n] ?? [])).')', array_slice((array) $i['positions'], 0, 3)))
                 .(count((array) $i['positions']) > 3 ? ' и ещё '.self::count(count((array) $i['positions']) - 3) : '');
         }
-        foreach ($owed->filter(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client' && ! empty($o['positions'])) as $o) {
+        foreach ($only !== null ? [] : $owed->filter(fn ($o) => str_starts_with((string) $o['key'], 'ai:q:') && $o['who'] === 'client' && ! empty($o['positions'])) as $o) {
             $lines[] = 'Ждём клиента: '.self::positions($picture, $o['positions'], 35).' — «'.self::after((string) $o['what'], 'ответ на наш вопрос:').'», спросили '.RequestPictureBuilder::human($o['since']);
         }
         $byState = fn (array $states) => collect($picture['positions'] ?? [])->where('active', true)->whereIn('state', $states)->values();
         foreach ([['choose', 'Выбрать поставщика и актуализировать цену'], ['price', 'Запросить цену у поставщиков']] as [$k, $title]) {
-            if ($x = $owed->firstWhere('key', $k)) {
+            if ($want($k) && $x = $owed->firstWhere('key', $k)) {
                 $lines[] = $title.': '.self::positions($picture, $x['positions']);
             }
         }
         // Срок сбора вышел без цены: «Дозапросить поставщиков: 1 — Микровыключатель… (ответили 0 из 1, срок вышел 20.11)».
-        foreach ($byState(['ask_more']) as $p) {
+        foreach ($want('more') ? $byState(['ask_more']) : [] as $p) {
             $lines[] = 'Дозапросить поставщиков: '.self::position($picture, (int) $p['n'], 35).' ('.preg_replace('/^цен нет: | — дозапросить поставщиков$/u', '', (string) $p['state_label']).')';
         }
         $waiting = $byState(['waiting_supplier']);
-        if ($waiting->isNotEmpty()) {
+        if ($only === null && $waiting->isNotEmpty()) {
             $lines[] = 'Собираем цены: '.$waiting->take(3)->map(fn ($p) => self::position($picture, (int) $p['n'], 35)
                 .(str_starts_with((string) $p['state_label'], 'собираем цены: ') ? ' ('.mb_substr((string) $p['state_label'], 15).')' : ''))->implode('; ')
                 .($waiting->count() > 3 ? ' и ещё '.self::count($waiting->count() - 3) : '');

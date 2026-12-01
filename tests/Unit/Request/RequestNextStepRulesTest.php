@@ -189,6 +189,30 @@ class RequestNextStepRulesTest extends TestCase
         $this->assertStringContainsString('Позиции не заведены', $none['why']);
     }
 
+    public function test_each_of_our_actions_on_a_request_is_listed_with_its_own_basis(): void
+    {
+        // MZ2026-03737: КП по 1, 4, 6; цена у поставщиков по 2, 3, 5; опознать 7 — три дела, не одно.
+        $pos = fn (int $n, string $name, string $state, ?string $art = null) => ['n' => $n, 'name' => $name, 'article' => $art, 'active' => true, 'flags' => [],
+            'identification' => null, 'state' => $state, 'state_label' => $state];
+        $p = $this->picture([
+            $this->owed('quote', 'we', 'client', 'КП по позициям 1, 4, 6', '2026-12-01 12:52', ['positions' => [1, 4, 6]]),
+            $this->owed('price', 'we', 'client', 'запросить цену у поставщиков по позициям 2, 3, 5', '2026-12-01 12:52', ['positions' => [2, 3, 5]]),
+            $this->owed('identify', 'we', 'client', 'опознать позиции 7', '2026-12-01 12:52', ['positions' => [7]]),
+        ], [$pos(1, 'Датчик MSRBI', 'matched'), $pos(2, 'Тормоз QKS9/10', 'matched_noprice'), $pos(3, 'Плата QKS 910', 'matched_noprice'),
+            $pos(4, 'Микровыключатель Honeywell', 'matched'), $pos(5, 'Пружина QKS10', 'matched_noprice'), $pos(6, 'Плата SKD 105.Q', 'matched'),
+            $pos(7, 'sz-15gd-b3', 'unmatched', 'sz-15gd-b3')]);
+
+        $step = RequestNextStepRules::decide($p, $this->now);
+        $this->assertSame('Подготовить КП', $step['verb']);
+        $this->assertStringContainsString('Готово к КП: 1 — Датчик MSRBI; 4 — Микровыключатель Honeywell; 6 — Плата SKD 105.Q', $step['why']);
+        $this->assertStringNotContainsString('Запросить цену', $step['why']);
+        // Цена по 2, 3, 5 и опознание 7 по артикулу — одно действие «Запросить цену у поставщиков», основания друг под другом.
+        $this->assertSame(['Запросить цену у поставщиков'], array_column($step['also'], 'verb'));
+        $this->assertStringContainsString('2 — Тормоз QKS9/10', $step['also'][0]['why']);
+        $this->assertStringContainsString("
+Опознать: 7 — sz-15gd-b3", $step['also'][0]['why']);
+    }
+
     public function test_quote_verb_follows_the_positions(): void
     {
         $quote = fn (array $pos) => $this->picture([$this->owed('quote', 'we', 'client', 'КП по позициям 1', '2026-11-28 10:00', ['positions' => [1]])], [$pos + ['n' => 1, 'active' => true, 'flags' => []]]);
