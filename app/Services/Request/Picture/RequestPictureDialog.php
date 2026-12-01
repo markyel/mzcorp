@@ -23,9 +23,10 @@ class RequestPictureDialog
     /**
      * Версия разбора (промпт PictureDialogPrompt): входит в отпечаток — сменили промпт, прежние разборы устарели и
      * разбираются заново (2 — вопросы в письмах с КП, обещание ≠ ответ, разные просьбы порознь; 3 — просьбы клиента
-     * порознь, счёт закрывает только счёт; 01.12.2026).
+     * порознь, счёт закрывает только счёт; 4 — ответ не только следующим письмом, наше обещание и встречный вопрос,
+ * шаблоны и сообщения о своих делах — не вопросы, указание к отгрузке, «снято с производства»; 01.12.2026).
      */
-    public const VERSION = 3;
+    public const VERSION = 4;
 
     /** Просьба клиента о КП / цене / поставке — её ведут правила по позициям, отдельным «ответить» не делаем (isQuoteAsk). */
     public const QUOTE_ASK = '/(?<!\p{L})КП(?!\p{L})|коммерческ|предложени|цен[уыа]?(?!\p{L})|стоимост|расцен|наличи|(?:може|сможе|возможн)\p{L}*\s+(?:ли\s+)?(?:вы\s+)?(?:постав|привез)|возможност\p{L}*\s+постав|(?<!\p{L})нуж(?:ен|на|ны)(?!\p{L})|интересу|(?<!\p{L})запрос\s+(?:на|цен)|купит|купить|куплю|приобрест|опозна|подобрат|подберите/iu';
@@ -105,7 +106,9 @@ class RequestPictureDialog
             $ans = $later($q['i'], $q['answer_i'] ?? null);
             $questions[] = ['letter_id' => $id($q['i']), 'at' => $at($q['i']), 'from' => $q['from'], 'to' => $q['to'], 'q' => mb_substr((string) $q['q'], 0, 200),
                 'positions' => array_values(array_intersect(array_map('intval', array_filter((array) ($q['positions'] ?? []), 'is_numeric')), $validPositions)),
-                'answer_letter_id' => $id($ans), 'answered_at' => $at($ans), 'answer' => $ans !== null ? mb_substr((string) ($q['answer'] ?? ''), 0, 200) : null];
+                'answer_letter_id' => $id($ans), 'answered_at' => $at($ans), 'answer' => $ans !== null ? mb_substr((string) ($q['answer'] ?? ''), 0, 200) : null,
+                // Каким был ответ: по существу, обещанием («уточню у поставщика») или встречным вопросом (версия 4).
+                'answer_kind' => $ans !== null && in_array($q['answer_kind'] ?? null, ['ответ', 'обещание', 'встречный вопрос'], true) ? $q['answer_kind'] : null];
         }
         $claims = [];
         foreach ((array) ($a['claims'] ?? []) as $c) {
@@ -279,6 +282,14 @@ class RequestPictureDialog
         $invoiceAts = collect($picture['documents'] ?? [])->where('type', 'счёт')->pluck('at')->filter()->map(fn ($at) => (string) $at)->all();
         foreach ($dialog['questions'] as $q) {
             if ($q['answer_letter_id'] !== null) {
+                // Мы пообещали («уточню у поставщика, напишу», «договор — завтра») — не «ответить клиенту», а выполнить
+                // обещание; клиент потом принял решение — обещание снято (разбор 30 шагов плана, 01.12.2026).
+                if (($q['answer_kind'] ?? null) === 'обещание' && $q['from'] === 'клиент' && $q['to'] === 'мы'
+                    && ($letterOf[(string) $q['letter_id']]['request'] ?? null) === null
+                    && ($decidedAt === null || (string) $q['answered_at'] >= (string) $decidedAt)) {
+                    $add('promise:'.$q['letter_id'], 'we', 'client', 'выполнить обещание клиенту: «'.($q['answer'] ?: '—').'» на вопрос «'.$q['q'].'»', $q['answered_at']);
+                }
+
                 continue;
             }
             if ($onApproval !== null && $q['from'] === 'клиент' && (string) $q['at'] < (string) $onApproval['at']

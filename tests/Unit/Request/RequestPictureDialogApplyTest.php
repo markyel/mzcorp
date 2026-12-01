@@ -137,6 +137,18 @@ class RequestPictureDialogApplyTest extends TestCase
             [['letter_id' => 2, 'at' => '2026-11-23 14:00', 'who' => 'клиент', 'kind' => 'передали на согласование', 'text' => 'на согласовании']]));
         $this->assertContains('ai:q:1', array_column($p['owed'], 'key'));
 
+        // MZ2026-01451: «уточню у поставщика, напишу» — не «Ответить клиенту», а выполнить обещание.
+        $promised = $q(2, '2026-11-23 14:00', 'клиент', 'Какой год выпуска ограничителя?', 3);
+        $promised['answer_kind'] = 'обещание';
+        $promised['answered_at'] = '2026-11-23 14:27';
+        $promised['answer'] = 'Уточню у поставщика, напишу';
+        $p = RequestPictureDialog::apply($base, $dialog([$promised]));
+        $this->assertSame(['promise:2'], array_column($p['owed'], 'key'));
+        $this->assertStringContainsString('Уточню у поставщика', $p['owed'][0]['what']);
+        // Ответ по существу — долга нет.
+        $promised['answer_kind'] = 'ответ';
+        $this->assertSame([], RequestPictureDialog::apply($base, $dialog([$promised]))['owed']);
+
         // MZ2026-02622: «можно ли купить кнопки» — просьба о поставке, её ведут позиции.
         $this->assertTrue(RequestPictureDialog::isQuoteAsk('Можно ли купить кнопки ELEX?'));
         $this->assertTrue(RequestPictureDialog::isQuoteAsk('Помогите опознать плату в пульт ревизии'));

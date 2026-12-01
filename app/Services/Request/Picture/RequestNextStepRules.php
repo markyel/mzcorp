@@ -22,7 +22,7 @@ class RequestNextStepRules
 
     /** Наши долги по важности (меньше — раньше). */
     /** КП по готовым позициям — раньше, чем опознание остальных: КП на готовые сразу, остальные продолжаем (30.11.2026). */
-    private const WE_ORDER = ['check' => 0, 'reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'choose' => 7, 'price' => 8, 'more' => 8, 'identify' => 9, 'supplier' => 10];
+    private const WE_ORDER = ['check' => 0, 'reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'choose' => 7, 'price' => 8, 'more' => 8, 'identify' => 9, 'promise' => 9, 'supplier' => 10];
 
     /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
     /**
@@ -93,6 +93,8 @@ class RequestNextStepRules
             'price' => $step('Запросить цену у поставщиков', $o, $basis('price')),
             // Срок сбора цен вышел без цены — спросить тех, кого не спрашивали («Не всех спросили» во вкладке «Поставщики»).
             'more' => $step('Дозапросить поставщиков', $o, $basis('more')),
+            // Мы пообещали клиенту («уточню у поставщика, напишу») — выполнить, не «ответить» с нуля.
+            'promise' => $step('Выполнить обещание клиенту', $o, $w($o)),
             default => $step('Ответить поставщику', $o, $w($o)),
         };
     }
@@ -202,6 +204,7 @@ class RequestNextStepRules
             $key === 'choose' => 'choose',
             $key === 'price' => 'price',
             $key === 'check' => 'check',
+            str_starts_with($key, 'promise:') => 'promise',
             $key === 'more' => 'more',
             default => 'supplier',
         };

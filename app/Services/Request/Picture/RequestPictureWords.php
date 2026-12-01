@@ -43,6 +43,7 @@ class RequestPictureWords
             $key === 'more' => 'дозапросить поставщиков: '.self::positions($picture, $ps),
             $key === 'check' => $ps === [] ? 'завести позиции: из письма не заведено ни одной' : 'проверить позиции и подбор: '.self::positions($picture, $ps),
             $key === 'reply:client' => 'ответить на письмо клиента',
+            str_starts_with($key, 'promise:') => $what,
             $key === 'clarification' => 'ответы на наши уточняющие вопросы',
             str_starts_with($key, 'ai:q:') && $o['who'] === 'client' => 'ответ на наш вопрос «'.self::after($what, 'ответ на наш вопрос:').'»'.($ps === [] ? '' : (count($ps) > 4 ? ' ('.self::count(count($ps)).')' : ' (поз. '.implode(', ', $ps).')')),
             str_starts_with($key, 'ai:q:') && $o['who'] === 'we' && $o['to'] === 'client' => 'ответить на вопрос клиента «'.self::after($what, 'ответ на вопрос клиента:').'»',
