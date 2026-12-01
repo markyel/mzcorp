@@ -38,6 +38,8 @@ class PictureDialogReplayTest extends TestCase
         $this->assertTrue($ask('Нужен редуктор главного привода'));
         $this->assertTrue($ask('Стоимость и сроки поставки фотобарьера'));
         $this->assertTrue($ask('Сможете привезти лебёдку с такими характеристиками (см. фото)?')); // MZ2026-02470
+        $this->assertTrue($ask('Запрос на 1 шт. M32149')); // MZ2026-03726
+        $this->assertFalse($ask('Запрос документов по сертификации'));
         $this->assertFalse($ask('Цена на двигатель с доставкой и счёт'));
         $this->assertFalse($ask('Когда можно забрать мотор?'));
         $this->assertFalse($ask('Подойдёт ли комплект M10046?'));

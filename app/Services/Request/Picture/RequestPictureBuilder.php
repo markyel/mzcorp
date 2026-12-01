@@ -258,6 +258,10 @@ class RequestPictureBuilder
             $merge = $merges->first(fn ($mg) => abs(Carbon::parse($mg->created_at)->diffInSeconds($it->created_at)) < 120);
             [$kind, $originText] = match (true) {
                 $it->data_source === 'manual' => ['manual', 'добавлена менеджером'],
+                // Заявку из Max / Telegram заводит бот вместе с позициями — это первое сообщение, а не дописанное позже
+                // (MZ2026-03726: рассказ «позиции из письма не завелись, клиент сам добавил в чате»).
+                $it->data_source === 'bot' && $r->messenger_chat_id && $r->created_at && abs($r->created_at->diffInSeconds($it->created_at)) <= 600
+                    => ['first_letter', 'из первого сообщения в чате'],
                 $it->data_source === 'bot' => ['bot', 'добавил клиент в чате'],
                 in_array($it->data_source, ['inherited_from_parent', 'successor_from_parent'], true) => ['inherited', $c['parent'] ? 'перешла из заявки '.$c['parent']->internal_code : 'перешла из другой заявки'],
                 in_array($it->data_source, ['own_quote_seed', 'cited_quote', 'retro_quote'], true) => ['own_quote', 'из нашего КП'],
