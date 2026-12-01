@@ -88,15 +88,17 @@ class RequestMergeService
     public function merge(Request $winner, Request $loser, User $by, bool $allowCrossClient = false): array
     {
         $this->validate($winner, $loser, $by, $allowCrossClient);
+        // До транзакции (вызов модели): какие позиции loser — та же позиция winner.
+        $sameAs = $this->sameAsWinner($winner, $loser);
 
-        return DB::transaction(function () use ($winner, $loser, $by) {
+        return DB::transaction(function () use ($winner, $loser, $by, $sameAs) {
             // 1. Перенос email_messages.
             $emailsMoved = EmailMessage::query()
                 ->where('related_request_id', $loser->id)
                 ->update(['related_request_id' => $winner->id]);
 
             // 2. Перенос items с дедупликацией.
-            [$itemsAdded, $itemsSkipped] = $this->mergeItems($winner, $loser);
+            [$itemsAdded, $itemsSkipped] = $this->mergeItems($winner, $loser, $sameAs);
 
             // 3. Перенос ClarificationBatch'ей.
             $batchesMoved = ClarificationBatch::query()
@@ -168,6 +170,12 @@ class RequestMergeService
             // 6. Winner — поднимаем activity timestamp, тип StatusChange
             // (новости в заявке, но reason attention не меняется).
             $this->activity->touch($winner, RequestActivityType::StatusChange);
+            // Похожие позиции после слияния — пометка «возможно дубль» (как после разбора письма).
+            try {
+                app(RequestItemPersister::class)->recomputePossibleDuplicates($winner);
+            } catch (\Throwable $e) {
+                Log::warning('RequestMergeService: duplicate check failed (non-fatal)', ['winner_id' => $winner->id, 'error' => $e->getMessage()]);
+            }
 
             Log::info('RequestMergeService: merged', [
                 'winner_id' => $winner->id,
@@ -312,8 +320,10 @@ class RequestMergeService
      *
      * @return array{0: int, 1: int}  [added, skipped]
      */
-    private function mergeItems(Request $winner, Request $loser): array
+    private function mergeItems(Request $winner, Request $loser, array $sameAs = []): array
     {
+        $winnerItems = RequestItem::query()->where('request_id', $winner->id)->where('is_active', true)->get(['id', 'position', 'parsed_name'])->keyBy('position');
+        $pending = [];
         $winnerKeys = $this->buildItemKeySet($winner);
         $maxPosition = (int) (RequestItem::query()
             ->where('request_id', $winner->id)
@@ -335,14 +345,40 @@ class RequestMergeService
                 $skipped++;
                 continue;
             }
-
+            // Та же позиция winner (письмо loser — ответ на наш вопрос: фото, подсветка, другой артикул): не новой
+            // строкой, а фото — к ней, данные — уточнением на решение менеджера (MZ2026-03771: «кнопка 10128505» и
+            // по фото «кнопка с подсветкой красной WP.108-05R1» стали двумя позициями).
+            $same = $sameAs[$src->id] ?? null;
+            if ($same !== null && ($same['kind'] ?? 'same') === 'same' && ($target = $winnerItems->get($same['position'])) !== null) {
+                $this->copyPhotos((int) $src->id, (int) $target->id);
+                if ($same['entry'] !== null) {
+                    $pending[] = $same['entry'];
+                }
+                $src->is_active = false;
+                $src->save();
+                $skipped++;
+                continue;
+            }
             // Replicate как новую строку у winner-а. Используем replicate(),
             // потом подменяем request_id и position. RequestItemObserver
             // дёрнет touch на winner — это норм.
             $copy = $src->replicate();
             $copy->request_id = $winner->id;
             $copy->position = ++$maxPosition;
+            // Похожа на позицию winner, но артикул или количество другие (MZ2026-03771: WP.108-05R1 с фото и 10128505 из
+            // текста) — не второй строкой, а предложением менеджеру, как строка ответа клиента; фото — и к той позиции.
+            $similarTo = $same !== null && ($same['kind'] ?? null) === 'similar' ? $winnerItems->get($same['position']) : null;
+            if ($similarTo !== null) {
+                $copy->is_active = false;
+                $copy->suggestion_status = 'pending';
+                $copy->suggestion_confidence = 0.6;
+                $copy->suggestion_reason = mb_substr('Похоже на поз. '.$same['position'].' «'.\Illuminate\Support\Str::limit((string) $similarTo->parsed_name, 60, '…', true).'», но артикул или количество другие', 0, 300);
+                $copy->suggestion_source_email_id = $loser->email_message_id;
+                $this->copyPhotos((int) $src->id, (int) $similarTo->id);
+            }
             $copy->save();
+            // Фото позиции — тоже: replicate() строк request_item_photos не копирует.
+            $this->copyPhotos((int) $src->id, (int) $copy->id);
 
             // Помечаем оригинал у loser как inactive — он остаётся в БД
             // (исторический след), но не показывается в UI loser-а.
@@ -352,10 +388,83 @@ class RequestMergeService
             $winnerKeys[$key] = true;
             $added++;
         }
+        if ($pending !== []) {
+            $winner->refresh();
+            $winner->forceFill(['pending_clarifications' => array_merge((array) ($winner->pending_clarifications ?? []), $pending)])->save();
+        }
 
         return [$added, $skipped];
     }
 
+    /** Фото позиции (request_item_photos) — и к другой позиции; уже привязанные не дублируются. */
+    private function copyPhotos(int $fromItemId, int $toItemId): void
+    {
+        $hasMain = DB::table('request_item_photos')->where('request_item_id', $toItemId)->where('is_main', true)->exists();
+        foreach (DB::table('request_item_photos')->where('request_item_id', $fromItemId)->orderBy('id')->get(['email_attachment_id', 'is_main', 'sort_order']) as $ph) {
+            $inserted = DB::table('request_item_photos')->insertOrIgnore([
+                'request_item_id' => $toItemId, 'email_attachment_id' => $ph->email_attachment_id,
+                'is_main' => $ph->is_main && ! $hasMain, 'sort_order' => $ph->sort_order, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $hasMain = $hasMain || ($inserted && $ph->is_main);
+        }
+    }
+
+    /**
+     * Позиции loser, которые модель считает той же позицией winner, — как при разборе ответа клиента
+     * (RequestItemParsingService::decideClarifications): письмо loser часто ответ на наш вопрос, пришедший без меток
+     * («Fwd: (Без темы)» с фото). Сбой модели — объединение как раньше.
+     *
+     * @return array<int, array{kind: string, position: int, entry: ?array}> id позиции loser => same (та же позиция winner,
+     *         уточнение или null — повтор) | similar (похожа, артикул другой — предложением)
+     */
+    private function sameAsWinner(Request $winner, Request $loser): array
+    {
+        $winnerItems = RequestItem::query()->where('request_id', $winner->id)->where('is_active', true)->orderBy('position')->get();
+        $keys = $winnerItems->map(fn ($it) => $this->itemKey($it->parsed_article, $it->parsed_name))->flip();
+        $loserItems = RequestItem::query()->where('request_id', $loser->id)->where('is_active', true)->orderBy('position')->get()
+            ->reject(fn ($it) => isset($keys[$this->itemKey($it->parsed_article, $it->parsed_name)]))->values();
+        if ($winnerItems->isEmpty() || $loserItems->isEmpty()) {
+            return [];
+        }
+        try {
+            $letter = $loser->email_message_id ? EmailMessage::query()->find($loser->email_message_id) : null;
+            $context = null;
+            if ($letter !== null) {
+                try {
+                    $context = app(\App\Services\Request\Picture\RequestPictureBrief::class)->forLetter($winner, $letter, null);
+                } catch (\Throwable) {
+                    $context = null;
+                }
+            }
+            $split = app(\App\Services\RequestItemParsingService::class)->decideClarifications(
+                $loserItems->map(fn ($it) => ['name' => (string) $it->parsed_name, 'brand' => $it->parsed_brand, 'article' => $it->parsed_article,
+                    'qty' => (float) $it->parsed_qty, 'unit' => (string) ($it->parsed_unit ?: 'шт.')])->all(),
+                $winnerItems, $letter?->id, (string) ($letter?->body_plain ?? ''), $context,
+            );
+        } catch (\Throwable $e) {
+            Log::warning('RequestMergeService: same-position check failed — merge as before', ['winner_id' => $winner->id, 'loser_id' => $loser->id, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+        $entries = collect($split['clarifications'] ?? [])->groupBy('target_position')->map(fn ($g) => $g->values()->all())->all();
+        $out = [];
+        foreach ((array) ($split['same_as'] ?? []) as $idx => $position) {
+            $src = $loserItems[$idx] ?? null;
+            if ($src === null) {
+                continue;
+            }
+            // Уточнение — на решение менеджера (pending_clarifications), даже уверенное: позиции слили руками.
+            $entry = isset($entries[$position]) ? array_shift($entries[$position]) : null;
+            $out[(int) $src->id] = ['kind' => 'same', 'position' => (int) $position, 'entry' => $entry ? array_merge($entry, ['confidence' => 'low']) : null];
+        }
+        foreach ((array) ($split['similar_to'] ?? []) as $idx => $position) {
+            if (($src = $loserItems[$idx] ?? null) !== null && ! isset($out[(int) $src->id])) {
+                $out[(int) $src->id] = ['kind' => 'similar', 'position' => (int) $position, 'entry' => null];
+            }
+        }
+
+        return $out;
+    }
     /**
      * @return array<string, true>
      */

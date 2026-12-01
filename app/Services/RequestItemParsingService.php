@@ -3162,6 +3162,8 @@ PROMPT;
         $newLow = [];
         $similar = [];
         $related = [];
+        // Строка => позиция, которую она повторяет или уточняет (и пустые повторы): объединению заявок — куда перенести фото.
+        $sameAs = [];
         // Фраза для менеджера (поле note модели): почему строка — не новая позиция или на что похожа.
         $reasons = [];
         // Ответ на наш вопрос: без явного «high» новая позиция — только предложением менеджеру (MZ2026-03621).
@@ -3253,6 +3255,7 @@ PROMPT;
             $confidence = ($d['confidence'] ?? null) === 'high' ? 'high' : 'low';
 
             $consumedAsClar[$idx] = true;
+            $sameAs[$idx] = $targetPos;
             $entry = [
                 'id' => 'clr_' . substr(bin2hex(random_bytes(8)), 0, 12),
                 'source_email_message_id' => $sourceEmailMessageId,
@@ -3302,6 +3305,7 @@ PROMPT;
             'new_low_indexes' => array_values(array_filter($remainingNew, fn ($i) => isset($newLow[$i]))),
             'similar_to' => $similar,
             'related_to' => $related,
+            'same_as' => $sameAs,
             'reasons' => $reasons,
         ];
     }

@@ -497,7 +497,7 @@ class RequestItemPersister
      * Идемпотентно: предыдущие записи `possible_duplicate_of` затираются
      * на каждом вызове (после reparse список items может измениться).
      */
-    private function recomputePossibleDuplicates(Request $request): void
+    public function recomputePossibleDuplicates(Request $request): void
     {
         $items = $request->items()
             ->where('is_active', true)
