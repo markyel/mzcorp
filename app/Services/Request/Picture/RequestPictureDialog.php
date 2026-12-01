@@ -20,6 +20,12 @@ class RequestPictureDialog
     /** Свежие письма идут текстом, более старые с готовой сутью — сутью: длинная переписка не раздувает запрос. */
     private const RAW_TAIL = 12;
 
+    /**
+     * Версия разбора (промпт PictureDialogPrompt): входит в отпечаток — сменили промпт, прежние разборы устарели и
+     * разбираются заново (2 — вопросы в письмах с КП, обещание ≠ ответ, разные просьбы порознь; 01.12.2026).
+     */
+    public const VERSION = 2;
+
     private const WHO = ['client' => 'клиент', 'we_client' => 'мы → клиенту', 'we_supplier' => 'мы → поставщику', 'supplier' => 'поставщик', 'other' => 'другой адрес'];
 
     public function __construct(private readonly OpenAIChatService $chat)
@@ -34,7 +40,7 @@ class RequestPictureDialog
 
     public static function fingerprint(array $picture): string
     {
-        return sha1(implode(',', array_map(fn ($l) => $l['id'].'×'.$l['copies'], self::humanLetters($picture))));
+        return sha1(self::VERSION.':'.implode(',', array_map(fn ($l) => $l['id'].'×'.$l['copies'], self::humanLetters($picture))));
     }
 
     /** Разбор переписки моделью; null — писем нет или модель не ответила (картина живёт без слоя ИИ). */
