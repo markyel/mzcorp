@@ -396,6 +396,10 @@ class ParseRequestItemsJob implements ShouldQueue, ShouldBeUnique
                     $name = (string) ($existing->firstWhere('position', $pos)?->parsed_name ?? '');
                     $items[$i]['suggestion_reason'] = 'Похоже на поз. '.$pos.($name !== '' ? ' «'.\Illuminate\Support\Str::limit($name, 60, '…', true).'»' : '').', но артикул или количество другие';
                 }
+                foreach ($split['related_to'] ?? [] as $i => $pos) {
+                    $name = (string) ($existing->firstWhere('position', $pos)?->parsed_name ?? '');
+                    $items[$i]['suggestion_reason'] = 'Возможно, это к поз. '.$pos.($name !== '' ? ' «'.\Illuminate\Support\Str::limit($name, 60, '…', true).'»' : '').' — проверьте, нужен ли отдельно';
+                }
                 foreach ($split['not_items'] ?? [] as $ni) {
                     $items[$ni['index']]['suggestion_reason'] = 'Похоже, это не новый товар'.(($split['reasons'][$ni['index']] ?? '') !== '' ? ': '.$split['reasons'][$ni['index']] : '');
                 }

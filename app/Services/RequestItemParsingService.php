@@ -3161,6 +3161,7 @@ PROMPT;
         $notItems = [];
         $newLow = [];
         $similar = [];
+        $related = [];
         // Фраза для менеджера (поле note модели): почему строка — не новая позиция или на что похожа.
         $reasons = [];
         // Ответ на наш вопрос: без явного «high» новая позиция — только предложением менеджеру (MZ2026-03621).
@@ -3221,8 +3222,14 @@ PROMPT;
                 Log::info('decideClarifications: LLM clarification overruled — other kind of product or a list of variants', [
                     'new' => mb_substr((string) ($newItems[$idx]['name'] ?? ''), 0, 80), 'target_position' => $targetPos,
                 ]);
-                if ($answersUs) {
+                // Другой вид — предложением с подсказкой «возможно, к поз. N»: модель видит связь с позицией, а новой
+                // позицией такие строки были повтором (приёмник и передатчик CEDES к «фотозавесе», лебёдка в сборе к
+                // «лебёдке»; 8 из 8 на корпусе ответов 01.12.2026). Список вариантов — отдельные товары: новые.
+                if ($answersUs || ! isset($variants[$idx])) {
                     $newLow[$idx] = true;
+                }
+                if (! isset($variants[$idx])) {
+                    $related[$idx] = $targetPos;
                 }
 
                 continue;
@@ -3294,6 +3301,7 @@ PROMPT;
             'not_items' => $notItems,
             'new_low_indexes' => array_values(array_filter($remainingNew, fn ($i) => isset($newLow[$i]))),
             'similar_to' => $similar,
+            'related_to' => $related,
             'reasons' => $reasons,
         ];
     }
