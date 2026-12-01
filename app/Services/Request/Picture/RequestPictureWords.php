@@ -41,6 +41,7 @@ class RequestPictureWords
             $key === 'choose' => 'выбрать поставщика и актуализировать цену: '.self::positions($picture, $ps),
             $key === 'price' => 'запросить цену у поставщиков: '.self::positions($picture, $ps),
             $key === 'more' => 'дозапросить поставщиков: '.self::positions($picture, $ps),
+            $key === 'check' => $ps === [] ? 'завести позиции: из письма не заведено ни одной' : 'проверить позиции и подбор: '.self::positions($picture, $ps),
             $key === 'reply:client' => 'ответить на письмо клиента',
             $key === 'clarification' => 'ответы на наши уточняющие вопросы',
             str_starts_with($key, 'ai:q:') && $o['who'] === 'client' => 'ответ на наш вопрос «'.self::after($what, 'ответ на наш вопрос:').'»'.($ps === [] ? '' : (count($ps) > 4 ? ' ('.self::count(count($ps)).')' : ' (поз. '.implode(', ', $ps).')')),
@@ -56,6 +57,27 @@ class RequestPictureWords
      * Основание шага по позициям — по этапам, строками: что готово к КП, что опознать и чего не хватает, о чём ждём
      * клиента и поставщика.
      */
+    /**
+     * «Проверить позиции и подбор»: по позиции — что написал клиент и к какой карточке система привязала, чтобы ошибку
+     * подбора было видно сразу («1 — Плата FSR2 [M04489] → M04489 «Плата FSR2 …»», «2 — Поручень … → не подобрано»).
+     */
+    public static function checkBasis(array $picture): string
+    {
+        $active = collect($picture['positions'] ?? [])->where('active', true)->values();
+        if ($active->isEmpty()) {
+            return 'Позиции не заведены: проверьте письмо клиента и заведите их вручную.';
+        }
+        $lines = $active->take(6)->map(function ($p) {
+            $client = \Illuminate\Support\Str::limit(trim((string) $p['name']), 45, '…', true).(trim((string) ($p['article'] ?? '')) !== '' ? ' ['.\Illuminate\Support\Str::limit((string) $p['article'], 25, '…', true).']' : '');
+            $card = ($p['catalog']['sku'] ?? null) ? $p['catalog']['sku'].' «'.\Illuminate\Support\Str::limit((string) ($p['catalog']['name'] ?? ''), 45, '…', true).'»' : 'не подобрано';
+
+            return $p['n'].' — '.$client.' → '.$card;
+        });
+
+        return 'Проверьте, всё ли заведено из письма и верно ли подобрано:'."\n".$lines->implode("\n")
+            .($active->count() > 6 ? "\n".'и ещё '.self::count($active->count() - 6) : '');
+    }
+
     public static function positionsBasis(array $picture): string
     {
         $owed = collect($picture['owed'] ?? []);

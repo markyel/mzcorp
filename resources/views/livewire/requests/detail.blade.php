@@ -1705,6 +1705,8 @@
                      сводный блок теперь рендерится один раз под списком
                      позиций (см. ниже после @foreach($items)). --}}
 
+                {{-- Новая заявка: проверить состав и подбор — «Всё верно — позиции проверены». --}}
+                <div style="margin-bottom: 12px;">@include('livewire.requests.partials.items-check')</div>
                 {{-- «Не покрыто КП» — позиции без предложения клиенту («Частичное КП», QuoteCoverageService). --}}
                 <livewire:requests.quote-coverage :request-id="$req->id" :key="'quote-coverage-'.$req->id" />
                 <livewire:requests.item-source-files :request-id="$req->id" :key="'item-source-files-'.$req->id" />

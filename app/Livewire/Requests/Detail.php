@@ -3172,6 +3172,37 @@ class Detail extends Component
         unset($this->planStep);
     }
 
+    /** Новая заявка ждёт проверки позиций и подбора (долг «check» картины) — показать кнопку «Позиции проверены». */
+    #[Computed]
+    public function itemsCheckPending(): bool
+    {
+        $raw = \App\Models\RequestPicture::query()->where('request_id', $this->request->id)->value('picture');
+        $picture = is_string($raw) ? (array) json_decode($raw, true) : (array) $raw;
+
+        return collect($picture['owed'] ?? [])->contains('key', 'check');
+    }
+
+    /**
+     * «Всё верно — позиции проверены»: менеджер проверил состав заявки и подбор карточек — шаг «Проверить позиции и
+     * подбор» снят, картина пересобрана, дальше КП / цены / счёт (01.12.2026).
+     */
+    public function confirmItemsChecked(): void
+    {
+        abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
+        $status = $this->request->status?->value;
+        \App\Models\RequestStateChange::create([
+            'request_id' => $this->request->id, 'from_status' => $status, 'to_status' => $status, 'by_user_id' => auth()->id(),
+            'event' => 'items_checked', 'comment' => 'Позиции и подбор проверены',
+        ]);
+        try {
+            app(\App\Services\Request\Picture\RequestPictureService::class)->rebuild($this->request->fresh());
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Detail: picture rebuild after items check failed', ['request_id' => $this->request->id, 'error' => $e->getMessage()]);
+        }
+        unset($this->itemsCheckPending, $this->planStep, $this->requestPicture);
+        $this->dispatch('toast', type: 'success', message: 'Отмечено: позиции проверены.');
+    }
+
     public function planWrong(string $stepKey, string $reason, string $stepText, string $comment = ''): void
     {
         abort_unless($this->request->isAccessibleBy(auth()->user()), 403);

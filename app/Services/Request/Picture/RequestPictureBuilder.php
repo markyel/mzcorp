@@ -636,6 +636,18 @@ class RequestPictureBuilder
         $nums = fn (array $ps) => implode(', ', array_map(fn ($p) => $p['n'], $ps));
         $since = fn (array $ps) => min(array_map(fn ($p) => $p['origin']['at'] ?? '', $ps));
 
+        // Новая заявка: сначала менеджер проверяет состав и подбор (что заведено из письма, к каким карточкам каталога
+        // привязано) — от этого зависят КП, цены и вся картина (решение заказчика 01.12.2026, особенно запросы с
+        // M-артикулами). Снимается кнопкой «Позиции проверены» (событие items_checked) или первым КП / счётом.
+        $checkSince = Carbon::parse((string) config('services.request_picture.check_items_since', '2026-12-01 00:00'));
+        if ($documents === [] && $r->created_at !== null && $r->created_at->gte($checkSince)
+            && ! DB::table('request_state_changes')->where('request_id', $r->id)->where('event', 'items_checked')->exists()) {
+            $active = array_values(array_filter($positions, fn ($p) => $p['active']));
+            $out[] = ['key' => 'check', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT,
+                'what' => $active !== [] ? 'проверить позиции и подбор: '.$nums($active) : 'завести позиции: из письма не заведено ни одной',
+                'since' => self::at($r->created_at), 'positions' => array_column($active, 'n'), 'detail' => null];
+        }
+
         // По этапам позиции: КП — только по готовым (подобрана в каталоге, есть цена поставщика); неопознанные — сначала
         // опознать (данные у клиента или цена у поставщиков). Не опознали — КП не дать (30.11.2026: «КП по позициям
         // 1, 2, 3», где 2 и 3 не опознаны, а про 3 мы ждём фото от клиента, — шаг «Подготовить КП» был неверным).

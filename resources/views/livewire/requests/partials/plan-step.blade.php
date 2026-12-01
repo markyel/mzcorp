@@ -35,6 +35,7 @@
         @else
         <div class="ds-card-body" style="display: flex; flex-direction: column; gap: 8px;">
             <div style="font-size: 14px; font-weight: 600; color: var(--fg-1);">{{ $ps['action'] }}</div>
+            @if($ps['verb'] === 'Проверить позиции и подбор')@include('livewire.requests.partials.items-check')@endif
             @if($ps['comment'] !== '')
                 <div style="font-size: 13px; color: var(--fg-1); line-height: 1.45;">{{ $ps['comment'] }}</div>
             @elseif($ps['acts'] && ! $ps['described'])

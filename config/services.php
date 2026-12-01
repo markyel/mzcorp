@@ -1498,6 +1498,9 @@ return [
     'request_picture' => [
         'enabled' => (bool) env('REQUEST_PICTURE_ENABLED', true),
         'since' => env('REQUEST_PICTURE_SINCE', '2026-11-09'),
+        // Первый шаг новой заявки — «Проверить позиции и подбор» (до КП, цен, счёта): с этой даты, чтобы старые открытые
+        // заявки без КП разом не получили этот шаг.
+        'check_items_since' => env('REQUEST_PICTURE_CHECK_ITEMS_SINCE', '2026-12-01 00:00'),
         'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 10),
         // Разбор переписки моделью (вопросы, утверждения, цепочки) — задачей в очереди heavy при новых письмах.
         'dialog_enabled' => (bool) env('REQUEST_PICTURE_DIALOG_ENABLED', true),
