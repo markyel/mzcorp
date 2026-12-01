@@ -37,6 +37,7 @@ class PictureDialogReplayTest extends TestCase
         $this->assertTrue($ask('Можете поставить 2 платы LCECPU375?'));
         $this->assertTrue($ask('Нужен редуктор главного привода'));
         $this->assertTrue($ask('Стоимость и сроки поставки фотобарьера'));
+        $this->assertTrue($ask('Сможете привезти лебёдку с такими характеристиками (см. фото)?')); // MZ2026-02470
         $this->assertFalse($ask('Цена на двигатель с доставкой и счёт'));
         $this->assertFalse($ask('Когда можно забрать мотор?'));
         $this->assertFalse($ask('Подойдёт ли комплект M10046?'));

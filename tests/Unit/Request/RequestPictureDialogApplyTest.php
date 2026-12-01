@@ -68,6 +68,16 @@ class RequestPictureDialogApplyTest extends TestCase
         // Потом согласовали — счёт снова за нами.
         $p = RequestPictureDialog::apply($picture, $dialog([$claim('передали на согласование', '2026-11-16 06:25'), $claim('согласовали', '2026-11-20 09:00')]));
         $this->assertSame(['ai:q:1'], array_column($p['owed'], 'key'));
+
+        // MZ2026-02734: «выставьте счёт» первым письмом, ответили КП, клиент молчит — счёт не за нами (решение по КП
+        // ведёт статус «КП отправлено»).
+        $p = RequestPictureDialog::apply($picture, $dialog([]));
+        $this->assertSame([], $p['owed']);
+
+        // Просьба о счёте после КП — закрывает только счёт.
+        $later = $dialog([]);
+        $later['questions'][0]['at'] = '2026-11-16 06:25';
+        $this->assertSame(['ai:q:1'], array_column(RequestPictureDialog::apply($picture, $later)['owed'], 'key'));
     }
 
     public function test_positions_we_asked_the_client_about_wait_for_the_client_and_the_rest_go_on(): void
