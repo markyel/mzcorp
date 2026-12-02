@@ -34,7 +34,7 @@ class DirectCandidateService
      */
     public function queue(int $limit = 50): Collection
     {
-        $limit = max(1, min($limit, 500));
+        $limit = max(1, min($limit, DirectSyncService::MAX_BENCH));
 
         return Cache::remember(
             'direct:candidates:'.$limit,
@@ -56,7 +56,7 @@ class DirectCandidateService
     public function forget(): void
     {
         Cache::forget('direct:ready_count');
-        for ($i = 1; $i <= 500; $i++) {
+        for ($i = 1; $i <= DirectSyncService::MAX_BENCH; $i++) {
             Cache::forget('direct:candidates:'.$i);
         }
     }

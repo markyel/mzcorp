@@ -40,7 +40,8 @@ class Index extends Component
 
     public const MIN_ADS_LIMIT = 1;
 
-    public const MAX_ADS_LIMIT = 500;
+    /** Показываем не больше, чем держим готовыми. */
+    public const MAX_ADS_LIMIT = DirectSyncService::MAX_BENCH;
 
     /** Ключ настройки «тон рекламных текстов». */
     public const SETTING_AD_TONE = 'direct.ad_tone';
