@@ -170,7 +170,7 @@
                 <span class="rs-hint" style="flex: 1 1 300px">Как в «Актуализации цен»: по каждой позиции — «Закупаем здесь», «Уточнить» или «Игнорировать». Выгрузка в 1С — внизу.</span>
                 @if($usd)<span class="rs-hint" style="white-space: nowrap">₽ по курсу {{ number_format($usd, 2, ',', ' ') }}</span>@endif
             </div>
-            <livewire:quote-parts.price-offers :request-id="$this->requestId" :key="'po-card-'.$this->requestId" />
+            <livewire:quote-parts.price-offers :request-id="$this->requestId" :can-export="$canPick" :key="'po-card-'.$this->requestId" />
         </section>
     @endif
     @if($cmpNoSku !== [])

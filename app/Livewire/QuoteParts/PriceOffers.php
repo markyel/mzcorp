@@ -343,6 +343,84 @@ class PriceOffers extends Component
         if ($list->isEmpty()) {
             return null;
         }
+
+        return $this->exportPositions($list, $finish, $service, $finish
+            ? 'Завершено: '.$list->count().' поз. выгружено и убрано с экрана. Вернутся, если придёт новое предложение.'
+            : 'Выгружено в 1С: '.$list->count().' поз. Сбор цен по ним продолжается.');
+    }
+
+    /**
+     * Карточка заявки: можно ли выгружать в 1С и завершать сбор цен — то же право, что у запроса поставщикам
+     * (SupplierDispatchPanel::canDispatch), передаётся из карточки.
+     */
+    #[\Livewire\Attributes\Locked]
+    public bool $canExport = false;
+
+    /**
+     * Нижняя полоса карточки заявки — та же, что в «Актуализации цен», и выгружает тем же путём (все цены позиции,
+     * выбранная — «закупаем здесь», сопроводительный файл). Отличие одно: списка «+ В выгрузку» в карточке нет —
+     * выгружаются позиции заявки с выбранным поставщиком. Прежде у карточки была своя полоса со своей выгрузкой: она
+     * знала только запросы этой заявки, и выбор на письме по другой заявке в неё не попадал (MZ2026-03291, 02.12.2026).
+     *
+     * @return array{chosen: Collection<int, array<string, mixed>>, total: int, sum: float}
+     */
+    #[Computed]
+    public function cardBar(): array
+    {
+        $items = $this->cardItems;
+        $choices = app(SupplierChoiceService::class)->forKeys($items->map(fn ($it) => $it['ckey'] ?? $it['cid'])->filter()->unique()->values()->all());
+        $picked = function (array $it) use ($choices) {
+            $c = ($key = $it['ckey'] ?? $it['cid']) ? $choices->get($key) : null;
+
+            return $c !== null && (($c->source === 'quoteparts' && $it['offers']->contains('id', (int) $c->offer_ref))
+                || ($c->source === 'email' && ($it['mail'] ?? collect())->contains('id', (int) $c->offer_ref))) ? $c : null;
+        };
+        $chosen = $items->filter(fn ($it) => $picked($it) !== null)->values();
+
+        return [
+            'chosen' => $chosen,
+            'total' => $items->count(),
+            'sum' => (float) $chosen->sum(function ($it) use ($picked) {
+                $c = $picked($it);
+                $rub = IqotCurrencyConverter::toRub($c->price !== null ? (float) $c->price : null, $c->currency);
+
+                return $rub['known'] ? (float) $rub['rub'] : 0.0;
+            }),
+        ];
+    }
+
+    /** «Выгрузить в 1С» / «Выгрузить и завершить сбор цен» из карточки заявки — позиции заявки с выбором. */
+    public function exportCard(bool $finish, PriceActualizationService $service)
+    {
+        abort_unless($this->requestId !== null && $this->canExport, 403);
+        $positions = $this->cardBar['chosen']->map(fn ($it) => PricePosition::query()->firstOrCreate(['sku' => (string) $it['sku']], ['catalog_item_id' => $it['cid'] ?: null]))->values();
+        if ($positions->isEmpty()) {
+            $this->dispatch('toast', type: 'error', message: 'Нет позиций с выбранным поставщиком — нажмите «Закупаем здесь» у предложения позиции.');
+
+            return null;
+        }
+
+        return $this->exportPositions($positions, $finish, $service, $finish
+            ? 'Выгружено в 1С и сбор цен завершён: '.$positions->count().' поз. Уйдут из «Актуализации цен», вернутся с новым предложением.'
+            : 'Выгружено в 1С: '.$positions->count().' поз. Сбор цен по ним продолжается.');
+    }
+
+    /** «Завершить сбор цен» из карточки без выгрузки: позиции заявки с выбором уходят из «Актуализации цен». */
+    public function finishCard(PriceActualizationService $service): void
+    {
+        abort_unless($this->requestId !== null && $this->canExport, 403);
+        $map = $this->cardBar['chosen']->filter(fn ($it) => $it['cid'])->mapWithKeys(fn ($it) => [(int) $it['cid'] => (string) $it['sku']])->all();
+        if ($map === []) {
+            return;
+        }
+        $n = $service->finish($map, auth()->user());
+        $this->exportNote = 'Сбор цен завершён: '.$n.' поз. Уйдут из «Актуализации цен», вернутся с новым предложением.';
+        $this->forget();
+    }
+
+    /** Выгрузка позиций в 1С: файл для загрузки и сопроводительный (что покупаем и у кого). */
+    private function exportPositions(Collection $list, bool $finish, PriceActualizationService $service, string $note)
+    {
         try {
             $export = $service->export($list, $finish, auth()->user());
         } catch (Throwable $e) {
@@ -351,9 +429,7 @@ class PriceOffers extends Component
 
             return null;
         }
-        $this->exportNote = $finish
-            ? 'Завершено: '.$list->count().' поз. выгружено и убрано с экрана. Вернутся, если придёт новое предложение.'
-            : 'Выгружено в 1С: '.$list->count().' поз. Сбор цен по ним продолжается.';
+        $this->exportNote = $note;
         $this->companionExportId = $export->companion_path ? $export->id : null;
         if ($this->companionExportId) {
             $this->dispatch('qp-companion-download', url: route('quoteparts.price-exports.companion', $export->id));
@@ -372,7 +448,7 @@ class PriceOffers extends Component
     /** Сбросить посчитанное: решения, список выгрузки, разделы. */
     private function forget(): void
     {
-        unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems,
+        unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
             $this->positions, $this->newItems, $this->readyList, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
