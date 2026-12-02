@@ -43,6 +43,9 @@ class OutboundQuoteCatalogEnricher
                 && $qi->matched_request_item_id !== null
         );
         if ($candidates->isEmpty()) {
+            // Карточки M-артикула ещё нет в каталоге — связь новой позиции T → M всё равно запоминаем.
+            $this->linkDrafts($quote);
+
             return $stats;
         }
 
@@ -119,7 +122,45 @@ class OutboundQuoteCatalogEnricher
             ]);
         }
 
+        $this->linkDrafts($quote);
+
         return $stats;
+    }
+
+    /**
+     * Новая позиция (код T-… в QuoteParts) в КП под M-артикулом: предложения поставщиков, выбор и строка выгрузки — на
+     * карточку, как при ручном вводе M-артикула (PriceDraftSkuService::linkFromQuote, 02.12.2026). Только когда строка
+     * КП у позиции одна и карточка позиции — из неё (варианты, аксессуары, ручная привязка — не трогаем). Карточки в
+     * каталоге ещё нет (товар заведён в 1С под это КП) — связь T → M ждёт её. Сбой не мешает разбору КП.
+     */
+    /**
+     * @return list<array{draft: string, sku: string, result: string, request_item_id: int}>
+     */
+    public function linkDrafts(OutboundQuote $quote, bool $dry = false): array
+    {
+        $out = [];
+        $drafts = app(\App\Services\QuoteParts\PriceDraftSkuService::class);
+        foreach ($quote->items->whereNotNull('matched_request_item_id')->groupBy('matched_request_item_id') as $lines) {
+            $qi = $lines->first();
+            $ri = $qi->requestItem?->fresh();
+            if ($lines->count() !== 1 || $ri === null || ! str_starts_with((string) $ri->quoteparts_code, 'T-')) {
+                continue;
+            }
+            $sku = $qi->catalogItem?->sku
+                ?? \App\Console\Commands\QuotesLinkNewCardsCommand::sku((string) $qi->raw_article)
+                ?? \App\Console\Commands\QuotesLinkNewCardsCommand::sku((string) $qi->raw_name);
+            $ours = $qi->matched_catalog_item_id !== null ? (int) $ri->catalog_item_id === (int) $qi->matched_catalog_item_id : $ri->catalog_item_id === null;
+            if ($sku === null || ! $ours) {
+                continue;
+            }
+            try {
+                $out[] = ['draft' => (string) $ri->quoteparts_code, 'sku' => $sku, 'result' => $drafts->linkFromQuote((string) $ri->quoteparts_code, $sku, $dry), 'request_item_id' => (int) $ri->id];
+            } catch (\Throwable $e) {
+                Log::warning('OutboundQuoteCatalogEnricher: draft link failed', ['request_item_id' => $ri->id, 'draft' => $ri->quoteparts_code, 'sku' => $sku, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $out;
     }
 
     /**

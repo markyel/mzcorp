@@ -56,6 +56,43 @@ class PriceDraftSkuService
         return ['sku' => $norm, 'catalog_item_id' => $item?->id];
     }
 
+    /**
+     * M-артикул новой позиции — из нашего КП / счёта (02.12.2026). КП выдано из 1С, значит артикул известен: позиция
+     * заявки получает карточку из КП (OutboundQuoteCatalogEnricher), а предложения поставщиков, выбор и строка выгрузки
+     * оставались на коде T-…, и в «Актуализации цен» позиция висела «новой без карточки» (116 из 152 таких позиций с
+     * выданным КП). Тот же перенос, что при ручном вводе M-артикула; карточки ещё нет — связь T → M запоминается, и
+     * linkPending() привяжет её, когда 1С выгрузит товар. Связь, которую снабжение указало руками, не перебиваем.
+     *
+     * @return string linked — перенесено на карточку; pending — карточки ещё нет; same — уже связано так же;
+     *                conflict — уже связано иначе (руками или другой карточкой); skip — не T-… или не M-артикул
+     */
+    public function linkFromQuote(string $draftCode, string $sku, bool $dry = false): string
+    {
+        $norm = self::normalize($sku);
+        if (! str_starts_with($draftCode, 'T-') || $norm === null) {
+            return 'skip';
+        }
+        $row = PriceDraftSku::query()->where('draft_code', $draftCode)->first();
+        if ($row !== null && $row->sku !== $norm && ($row->catalog_item_id !== null || $row->set_by_user_id !== null)) {
+            return 'conflict';
+        }
+        if ($row !== null && $row->sku === $norm && $row->catalog_item_id !== null) {
+            return 'same';
+        }
+        $item = CatalogItem::query()->where('sku', $norm)->first();
+        if ($dry) {
+            return $item === null ? 'pending' : 'linked';
+        }
+        $row = PriceDraftSku::query()->updateOrCreate(['draft_code' => $draftCode], ['sku' => $norm]);
+        if ($item === null) {
+            return 'pending';
+        }
+        $this->link($row, $item);
+        Log::info('PriceDraftSku: linked from quote', ['draft' => $draftCode, 'sku' => $norm, 'catalog_item_id' => $item->id]);
+
+        return 'linked';
+    }
+
     /** Снять M-артикул (ошиблись), пока позиция не привязана к карточке. */
     public function clear(string $draftCode): void
     {
