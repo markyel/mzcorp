@@ -190,6 +190,34 @@ class PriceActualizationService
     }
 
     /**
+     * «Убрать — отказали все» (02.12.2026): позиция без цен, где все спрошенные поставщики отказали, — из «Актуализации
+     * цен», как завершённая, с пометкой. Вернётся с новым предложением или новым запросом цены (PriceOffers::waitItems);
+     * дозапросить других — работа заявки.
+     *
+     * @param  array<string, ?int>  $positions  артикул (M-… или код новой позиции T-…) => карточка каталога
+     */
+    public function closeRefused(array $positions, User $by): int
+    {
+        DB::transaction(function () use ($positions, $by) {
+            foreach ($positions as $sku => $cid) {
+                PricePosition::query()->updateOrCreate(['sku' => (string) $sku], [
+                    'catalog_item_id' => $cid,
+                    'in_export_at' => null,
+                    'in_export_by_user_id' => null,
+                    'closed_at' => now(),
+                    'closed_by_user_id' => $by->id,
+                    'closed_offer' => ['reason' => self::REFUSED],
+                ]);
+            }
+        });
+
+        return count($positions);
+    }
+
+    /** Пометка позиции, убранной из «Актуализации цен» потому, что отказали все. */
+    public const REFUSED = 'отказали все';
+
+    /**
      * Закупочное решение (12.11.2026): цена «Закупаем здесь», выгруженная в 1С с завершением сбора цен, — в журнал.
      * Следующая цена позиции сравнивается с ним («Результаты» раздела QuoteParts).
      */

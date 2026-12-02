@@ -81,6 +81,12 @@
                     <span class="pa-count {{ $s['chip'] }}">{{ $s['count'] }}</span>
                 </div>
                 <span class="pa-sec-hint">{{ $s['hint'] }}</span>
+                @if($s['key'] === 'wait' && ($refusedN = $this->refusedItems()->count()) > 0)
+                    <button type="button" wire:click="closeAllRefused" wire:loading.attr="disabled"
+                            wire:confirm="Убрать из «Актуализации цен» {{ $refusedN }} поз., где отказали все спрошенные поставщики? Вернутся, если придёт предложение или их запросят снова."
+                            title="Позиции без цен, где все спрошенные поставщики отказали. Дозапросить других — из заявки."
+                            style="height: 26px; padding: 0 10px; font-size: 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-surface); color: var(--fg-1); cursor: pointer; white-space: nowrap">убрать, где отказали все · {{ $refusedN }}</button>
+                @endif
                 @if($s['key'] === 'ready')
                     <div class="pa-seg" style="background: var(--bg-surface)">
                         @foreach(\App\Livewire\QuoteParts\PriceOffers::DECISIONS as $k => $label)

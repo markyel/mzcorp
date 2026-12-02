@@ -72,6 +72,11 @@
             </span>
         </div>
         <div class="pa-head-side">
+            {{-- Отказали все — убрать из «Актуализации цен»; вернётся с предложением или новым запросом. --}}
+            @if($this->requestId === null && $section === 'wait' && $status === 'refused')
+                <button type="button" wire:click="closeRefused(@js($it['sku']))" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary" style="height: 26px"
+                        title="Все спрошенные поставщики отказали — убрать позицию из «Актуализации цен». Вернётся, если придёт предложение или её запросят снова.">Убрать · отказали все</button>
+            @endif
             {{-- В «Ждём» — только когда выбрана цена из письма: такая позиция в «Готово» не попадает (готовность считает QuoteParts). --}}
             {{-- В карточке заявки «+ В выгрузку» нет: выгружает её нижняя полоса (PriceOffers::$requestId). --}}
             @if($this->requestId === null && (! in_array($section, ['wait', 'closed'], true) || ($section === 'wait' && is_string($chosen))) && ($it['ckey'] ?? $it['cid']))

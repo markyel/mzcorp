@@ -1668,8 +1668,48 @@ class PriceOffers extends Component
     public function waitItems(): Collection
     {
         $closed = $this->closedSkus();
+        // Убрана потому, что отказали все, а потом снова запросили (есть кого ждать) — снова ждём ответа.
+        $reasked = fn ($it) => ($it['waiting'] ?? []) !== []
+            && ($this->positions->get($it['sku'])?->closed_offer['reason'] ?? null) === PriceActualizationService::REFUSED;
 
-        return $this->sorted($this->byAuthor($this->items->reject(fn ($it) => in_array($it['sku'], $closed, true))->values()));
+        return $this->sorted($this->byAuthor($this->items->reject(fn ($it) => in_array($it['sku'], $closed, true) && ! $reasked($it))->values()));
+    }
+
+    /** Все спрошенные отказали: цен нет (ни QuoteParts, ни писем), отказы есть, ждать некого — как красная шапка позиции. */
+    public static function refusedAll(array $it): bool
+    {
+        return $it['offers']->isEmpty() && ($it['mail'] ?? collect())->isEmpty()
+            && ($it['declines']->isNotEmpty() || ($it['mail_declines'] ?? collect())->isNotEmpty()) && ($it['waiting'] ?? []) === [];
+    }
+
+    /** «Ждём ответа и отказы»: позиции, где отказали все, — для «убрать, где отказали все». */
+    public function refusedItems(): Collection
+    {
+        return $this->waitItems->filter(fn ($it) => self::refusedAll($it))->values();
+    }
+
+    /** «Убрать · отказали все» у позиции. */
+    public function closeRefused(string $sku, PriceActualizationService $service): void
+    {
+        $it = $this->waitItems->firstWhere('sku', $sku);
+        if ($it === null || ! self::refusedAll($it)) {
+            return;
+        }
+        $service->closeRefused([$sku => $it['cid'] ? (int) $it['cid'] : null], auth()->user());
+        $this->exportNote = null;
+        $this->forget();
+    }
+
+    /** «Убрать, где отказали все» — все такие позиции раздела «Ждём ответа и отказы» (по фильтру «Чьи запросы»). */
+    public function closeAllRefused(PriceActualizationService $service): void
+    {
+        $map = $this->refusedItems()->mapWithKeys(fn ($it) => [(string) $it['sku'] => $it['cid'] ? (int) $it['cid'] : null])->all();
+        if ($map === []) {
+            return;
+        }
+        $n = $service->closeRefused($map, auth()->user());
+        $this->exportNote = 'Убрано '.$n.' поз., где отказали все поставщики. Вернутся, если придёт предложение или их запросят снова.';
+        $this->forget();
     }
 
     /** Все позиции на экране: новое, готово, ждём. */
