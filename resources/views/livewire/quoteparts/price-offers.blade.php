@@ -60,6 +60,13 @@
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Готово к актуализации» не показывать позиции, цена которых в каталоге 1С уже актуальна. Поиск ищет по всем.">
             <input type="checkbox" wire:model.live="hideActual" style="margin: 0; accent-color: var(--sky-600)">скрыть с актуальной ценой@if($actualN > 0) <span class="tnum" style="color: var(--fg-3)">· {{ $actualN }}</span>@endif
         </label>
+        @php $closableN = $actualN > 0 ? $this->closableActual()->count() : 0; @endphp
+        @if($closableN > 0)
+            <button type="button" wire:click="finishActual" wire:loading.attr="disabled"
+                    wire:confirm="Завершить сбор цен по {{ $closableN }} поз. с актуальной ценой в 1С — как выгруженные?{{ $actualN > $closableN ? ' Ещё '.($actualN - $closableN).' — с выбранным поставщиком или в чьей-то выгрузке — не трогаем.' : '' }} Уйдут из «Готово к актуализации» и вернутся, если придёт новое предложение."
+                    title="Цена в 1С уже актуальна — значит, её перенесли руками. Позиции закрываются как отработанные, без файла выгрузки."
+                    style="height: 26px; padding: 0 10px; font-size: 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-surface); color: var(--fg-1); cursor: pointer; white-space: nowrap">завершить сбор по ним · {{ $closableN }}</button>
+        @endif
         @include('livewire.quoteparts._author-filter')
         <div style="flex: 1"></div>
         <span style="font-size: 12px; color: var(--fg-3); white-space: nowrap">Предложений <b class="tnum" style="color: var(--fg-1)">{{ $offersN }}{{ $offersN >= 500 ? '+' : '' }}</b> · отказов <b class="tnum" style="color: var(--fg-1)">{{ $this->declines->count() }}</b>@if($usd) · ₽ по курсу ЦБ {{ number_format($usd, 2, ',', ' ') }}@endif</span>

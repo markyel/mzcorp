@@ -1614,6 +1614,34 @@ class PriceOffers extends Component
         return $this->byAuthor($this->readyItems->reject(fn ($it) => in_array($it['sku'], $closed, true))->values());
     }
 
+    /**
+     * «Завершить сбор по ним»: позиции «Готово к актуализации» с актуальной ценой в каталоге 1С — как отработанные
+     * (сбор цен завершён, без файла выгрузки): цену в 1С уже перенесли руками, второй раз ту же работу не делаем
+     * (заказчик, 02.12.2026). По фильтру «Чьи запросы», как подпись переключателя. Вернутся с новым предложением.
+     */
+    public function finishActual(PriceActualizationService $service): void
+    {
+        $map = $this->closableActual()->mapWithKeys(fn ($it) => [(int) $it['cid'] => (string) $it['sku']])->all();
+        if ($map === []) {
+            return;
+        }
+        $n = $service->finish($map, auth()->user());
+        $this->exportNote = 'Сбор цен завершён по '.$n.' поз. с актуальной ценой в 1С. Вернутся, если придёт новое предложение.';
+        $this->forget();
+    }
+
+    /**
+     * Что закроет «Завершить сбор по ним»: позиции с актуальной ценой, по которым никто не работает — без выбора
+     * «Закупаем здесь» и не в чьём-то списке выгрузки (их решает тот, кто ими занят; 02.12.2026: 18 и 1 из 770).
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function closableActual(): Collection
+    {
+        return $this->readyAll->filter(fn ($it) => $this->priceActual($it) && $this->stateOf($it)['chosen'] === null
+            && ! $this->positions->get($it['sku'])?->in_export_at)->values();
+    }
+
     /** Сколько позиций «Готово к актуализации» с уже актуальной ценой — подпись переключателя. */
     public function actualCount(): int
     {
