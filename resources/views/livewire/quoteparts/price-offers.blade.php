@@ -56,6 +56,9 @@
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Ждём ответа и отказы» — и запрошенные позиции, по которым пока не ответил ни один поставщик">
             <input type="checkbox" wire:model.live="withUnanswered" style="margin: 0; accent-color: var(--sky-600)">в т.ч. где никто не ответил
         </label>
+        <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-1); font-weight: 500; white-space: nowrap; cursor: pointer" title="Только то, что снабжение переносит в 1С: «Готово к актуализации» без решения или с выбранным поставщиком и «Новое предложение». Без «Ждём ответа и отказов», без ждущих ответа на уточнение и игнора.">
+            <input type="checkbox" wire:model.live="toTransfer" style="margin: 0; accent-color: var(--sky-600)">только к переносу в 1С
+        </label>
         @php $actualN = $this->actualCount(); @endphp
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Готово к актуализации» не показывать позиции, цена которых в каталоге 1С уже актуальна. Поиск ищет по всем.">
             <input type="checkbox" wire:model.live="hideActual" style="margin: 0; accent-color: var(--sky-600)">скрыть с актуальной ценой@if($actualN > 0) <span class="tnum" style="color: var(--fg-3)">· {{ $actualN }}</span>@endif
@@ -74,6 +77,8 @@
 
     @foreach($sections as $s)
         @continue(in_array($s['key'], ['new', 'closed'], true) && $s['count'] === 0)
+        {{-- «Только к переносу в 1С»: отказов и ожидания на экране нет. --}}
+        @continue($s['key'] === 'wait' && $toTransfer)
         <div class="pa-section" wire:key="pa-sec-{{ $s['key'] }}">
             <div class="pa-sec-head">
                 <div style="display: flex; align-items: center; gap: 8px">

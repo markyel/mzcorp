@@ -98,6 +98,14 @@ class PriceOffers extends Component
     #[Url(as: 'ph', except: true)]
     public bool $hideActual = true;
 
+    /**
+     * «Только к переносу в 1С»: на экране — только то, что снабжение переносит в 1С: «Готово к актуализации» без
+     * решения или с выбранным поставщиком (без ждущих ответа на уточнение и игнора) и «Новое предложение»; раздела
+     * «Ждём ответа и отказы» нет (заказчик, 02.12.2026: «основную часть занимают отказы и те, по которым ещё ждём»).
+     */
+    #[Url(as: 'pt', except: false)]
+    public bool $toTransfer = false;
+
 
     /** Открытая переписка по отказу: id строки отказа (declines). */
     public ?string $declineDialog = null;
@@ -1601,8 +1609,10 @@ class PriceOffers extends Component
     public function readyList(): Collection
     {
         $all = $this->readyAll;
+        // Выбран поставщик или позиция в чьей-то выгрузке — работа идёт, не прячем (как «Завершить сбор по ним»).
+        $list = $this->hideActual && trim($this->q) === '' ? $all->reject(fn ($it) => $this->idleActual($it))->values() : $all;
 
-        return $this->hideActual && trim($this->q) === '' ? $all->reject(fn ($it) => $this->priceActual($it))->values() : $all;
+        return $this->toTransfer ? $list->filter(fn ($it) => in_array($this->stateOf($it)['state'], ['open', 'buy'], true))->values() : $list;
     }
 
     /** «Готово к актуализации» без завершённых позиций, по фильтру «Чьи запросы» — до «Скрыть с актуальной ценой». */
@@ -1638,14 +1648,23 @@ class PriceOffers extends Component
      */
     public function closableActual(): Collection
     {
-        return $this->readyAll->filter(fn ($it) => $this->priceActual($it) && $this->stateOf($it)['chosen'] === null
-            && ! $this->positions->get($it['sku'])?->in_export_at)->values();
+        return $this->readyAll->filter(fn ($it) => $this->idleActual($it))->values();
+    }
+
+    /**
+     * Цена в 1С актуальна, и по позиции никто не работает (нет выбора «Закупаем здесь», не в чьей-то выгрузке) —
+     * такую «скрыть с актуальной ценой» прячет и «Завершить сбор по ним» закрывает. Позицию с выбранным поставщиком
+     * не прячем: её как раз и выгружать (02.12.2026: «Закупаем 1» вместо 19 — 18 выбранных были спрятаны).
+     */
+    private function idleActual(array $it): bool
+    {
+        return $this->priceActual($it) && $this->stateOf($it)['chosen'] === null && ! $this->positions->get($it['sku'])?->in_export_at;
     }
 
     /** Сколько позиций «Готово к актуализации» с уже актуальной ценой — подпись переключателя. */
     public function actualCount(): int
     {
-        return $this->readyAll->filter(fn ($it) => $this->priceActual($it))->count();
+        return $this->readyAll->filter(fn ($it) => $this->idleActual($it))->count();
     }
 
     /** Цена позиции в каталоге 1С актуальна (is_price_actual). Новая позиция без карточки — нет. */
