@@ -54,7 +54,7 @@
             <input type="checkbox" wire:model.live="withStale" style="margin: 0; accent-color: var(--sky-600)">и устаревшие
         </label>
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Ждём ответа и отказы» — и запрошенные позиции, по которым пока не ответил ни один поставщик">
-            <input type="checkbox" wire:model.live="withUnanswered" style="margin: 0; accent-color: var(--sky-600)">в т.ч. без ответов
+            <input type="checkbox" wire:model.live="withUnanswered" style="margin: 0; accent-color: var(--sky-600)">в т.ч. где никто не ответил
         </label>
         @php $actualN = $this->actualCount(); @endphp
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Готово к актуализации» не показывать позиции, цена которых в каталоге 1С уже актуальна. Поиск ищет по всем.">

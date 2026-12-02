@@ -85,7 +85,7 @@ class PriceOffers extends Component
     public bool $withStale = false;
 
     /**
-     * «в т.ч. без ответов»: в «Ждём ответа и отказы» — и запрошенные позиции, где не ответил никто.
+     * «в т.ч. где никто не ответил» (до 02.12.2026 — «в т.ч. без ответов»: путали с «где ждём ответа»): в «Ждём ответа и отказы» — и запрошенные позиции, где не ответил никто.
      * Включён по умолчанию (решение заказчика 29.10.2026); снятая галочка — `pu=false` в адресе.
      */
     #[Url(as: 'pu', except: true)]
@@ -1300,7 +1300,7 @@ class PriceOffers extends Component
         $rows = $this->rows->merge($this->readyRows->reject(fn ($r) => in_array($r['sku'], $ready, true)))->unique('id');
         $declines = $this->declines->reject(fn ($r) => in_array($r['sku'], $ready, true));
 
-        // «в т.ч. без ответов»: запрошенные за период позиции, где ни цены, ни отказа.
+        // «в т.ч. где никто не ответил»: запрошенные за период позиции, где ни цены, ни отказа.
         $since = now()->subDays(in_array($this->days, self::DAYS, true) ? $this->days : 7);
         $answered = array_merge($ready, $rows->pluck('sku')->all(), $declines->pluck('sku')->all());
         $unanswered = collect();
