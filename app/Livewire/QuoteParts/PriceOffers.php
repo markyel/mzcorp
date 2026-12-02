@@ -91,6 +91,13 @@ class PriceOffers extends Component
     #[Url(as: 'pu', except: true)]
     public bool $withUnanswered = true;
 
+    /**
+     * «Скрыть с актуальной ценой»: в «Готово к актуализации» — без позиций, чья цена в каталоге 1С уже актуальна. Работы
+     * по ним нет, а очередь они забивали: 02.12.2026 — 770 из 888. Включён по умолчанию; снятая галочка — `ph=false`.
+     */
+    #[Url(as: 'ph', except: true)]
+    public bool $hideActual = true;
+
 
     /** Открытая переписка по отказу: id строки отказа (declines). */
     public ?string $declineDialog = null;
@@ -449,7 +456,7 @@ class PriceOffers extends Component
     private function forget(): void
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
-            $this->positions, $this->newItems, $this->readyList, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems);
+            $this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
             $this->dispatch('price-choice-changed');
@@ -1582,17 +1589,50 @@ class PriceOffers extends Component
         if (! app(PriceActualizationService::class)->reopen($sku, auth()->user())) {
             return;
         }
-        unset($this->positions, $this->newItems, $this->readyList, $this->waitItems, $this->closedItems, $this->bar);
+        unset($this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->closedItems, $this->bar);
         $this->dispatch('toast', type: 'success', message: $sku.': сбор цен снова открыт — позиция вернулась в список.');
     }
 
-    /** «Готово к актуализации» без завершённых позиций; фильтр по решению, порядок вида. */
+    /**
+     * «Готово к актуализации» без завершённых позиций; «Скрыть с актуальной ценой» — и без позиций, чья цена в каталоге
+     * уже актуальна (поиск ищет по всем). Фильтр по решению, порядок вида.
+     */
     #[Computed]
     public function readyList(): Collection
+    {
+        $all = $this->readyAll;
+
+        return $this->hideActual && trim($this->q) === '' ? $all->reject(fn ($it) => $this->priceActual($it))->values() : $all;
+    }
+
+    /** «Готово к актуализации» без завершённых позиций, по фильтру «Чьи запросы» — до «Скрыть с актуальной ценой». */
+    #[Computed]
+    public function readyAll(): Collection
     {
         $closed = $this->closedSkus();
 
         return $this->byAuthor($this->readyItems->reject(fn ($it) => in_array($it['sku'], $closed, true))->values());
+    }
+
+    /** Сколько позиций «Готово к актуализации» с уже актуальной ценой — подпись переключателя. */
+    public function actualCount(): int
+    {
+        return $this->readyAll->filter(fn ($it) => $this->priceActual($it))->count();
+    }
+
+    /** Цена позиции в каталоге 1С актуальна (is_price_actual). Новая позиция без карточки — нет. */
+    private function priceActual(array $it): bool
+    {
+        return $it['cid'] && isset($this->actualCids[(int) $it['cid']]);
+    }
+
+    /** @return array<int, true> карточки позиций «Готово к актуализации» с актуальной ценой */
+    #[Computed]
+    public function actualCids(): array
+    {
+        $cids = $this->readyItems->pluck('cid')->filter()->map(fn ($c) => (int) $c)->unique()->values()->all();
+
+        return $cids === [] ? [] : array_fill_keys(CatalogItem::query()->whereIn('id', $cids)->where('is_price_actual', true)->pluck('id')->all(), true);
     }
 
     /** «Ждём ответа и отказы»: остальные позиции периода — мало цен, ждём или все отказали. */

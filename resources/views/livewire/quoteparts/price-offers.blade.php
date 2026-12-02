@@ -56,6 +56,10 @@
         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Ждём ответа и отказы» — и запрошенные позиции, по которым пока не ответил ни один поставщик">
             <input type="checkbox" wire:model.live="withUnanswered" style="margin: 0; accent-color: var(--sky-600)">в т.ч. без ответов
         </label>
+        @php $actualN = $this->actualCount(); @endphp
+        <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer" title="В «Готово к актуализации» не показывать позиции, цена которых в каталоге 1С уже актуальна. Поиск ищет по всем.">
+            <input type="checkbox" wire:model.live="hideActual" style="margin: 0; accent-color: var(--sky-600)">скрыть с актуальной ценой@if($actualN > 0) <span class="tnum" style="color: var(--fg-3)">· {{ $actualN }}</span>@endif
+        </label>
         @include('livewire.quoteparts._author-filter')
         <div style="flex: 1"></div>
         <span style="font-size: 12px; color: var(--fg-3); white-space: nowrap">Предложений <b class="tnum" style="color: var(--fg-1)">{{ $offersN }}{{ $offersN >= 500 ? '+' : '' }}</b> · отказов <b class="tnum" style="color: var(--fg-1)">{{ $this->declines->count() }}</b>@if($usd) · ₽ по курсу ЦБ {{ number_format($usd, 2, ',', ' ') }}@endif</span>
