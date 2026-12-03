@@ -264,9 +264,12 @@ class MediaDataService
             ->groupBy('catalog_item_id')
             ->selectRaw('catalog_item_id, COUNT(*) AS c');
 
+        // У категории нет позиций (категории каталога не проставлены: после восстановления базы 02.11.2026 их не было
+        // ни у одной из 31 484 позиций — советы месяц выходили с обложкой «холл с эскалатором») — ищем по названию.
+        $byCategory = DB::table('catalog_items')->where('equipment_category_id', $category->id)->exists();
         $url = DB::table('catalog_items as ci')
             ->leftJoinSub($asked, 'a', 'a.catalog_item_id', '=', 'ci.id')
-            ->where('ci.equipment_category_id', $category->id)
+            ->when($byCategory, fn ($q) => $q->where('ci.equipment_category_id', $category->id), fn ($q) => $q->where('ci.name', 'ilike', $stem.'%'))
             ->where('ci.is_active', true)
             ->whereNotNull('ci.photo_url')
             ->where('ci.photo_url', '!=', '')
