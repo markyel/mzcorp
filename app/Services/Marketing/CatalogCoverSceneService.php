@@ -120,11 +120,17 @@ class CatalogCoverSceneService
         ],
     ];
 
-    /** Компоновка нескольких деталей — по очереди, не всегда в ряд. */
+    /**
+     * Компоновка нескольких деталей — на разной удалённости, как в студийной съёмке (решение заказчика 03.12.2026: ряд
+     * на одной линии смотрелся каталогом). Размытие дальних — лёгкое: специалист должен узнать каждую деталь.
+     */
     private const LAYOUTS = [
-        'standing side by side in a single horizontal row, evenly spaced',
-        'arranged along a gentle diagonal from the front left to the back right, slightly overlapping in depth, the front one closest to the camera',
-        'grouped as a natural still life: the first part in front at the centre, the others a little behind it on both sides',
+        'staggered in depth: the first part in the foreground close to the camera, slightly left of centre, the others placed further back '
+            .'at clearly different distances and offset to the sides, with a shallow depth of field — the farthest parts only slightly soft, still clearly recognisable',
+        'receding along a diagonal from the front left into the depth on the right, each next part noticeably further from the camera, '
+            .'with a shallow depth of field — the farthest parts only slightly soft, still clearly recognisable',
+        'a studio still life on several depth planes: one part in the foreground slightly right of centre, the others in the middle ground and background '
+            .'at different distances, gentle background blur, every part still clearly recognisable',
     ];
 
     /** Свет — с разных сторон. */
