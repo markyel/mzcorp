@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Storage;
  *  - «если есть второй человек» модель понимала как просьбу дорисовать двойника — число людей берём из перечня фото;
  *  - детали в нижней четверти кадра закрывает плашка заголовка — просим среднюю полосу кадра. Первая выкладка
  *    показала: в сцене упаковки детали ложились на край стола под плашку, ролик в совете рисовался второй раз на
- *    столе — стол поднят до середины кадра, низ 30% — без деталей, «один раз» считая деталь в руке.
+ *    столе. Промптом детали выше не поднять — сцену поднимает MediaCoverService::liftScene; руки модели во всех сценах
+ *    пустые (решение заказчика 03.12.2026): деталь в руке модель рисовала второй раз в сцене в 3 пробах из 5.
  *
  * Фото месяцев — на диске local в services.openai.media_cover.calendar_dir, перечень models.json:
  * {"2026-12": {"file": "2026-12.jpg", "people": 1}, …}. Нет фото на месяц, отказ или сбой модели — null, обложка
@@ -34,25 +35,22 @@ class CalendarModelCoverService
     private const BIG_CM = 30;
 
     /**
-     * Сцены: текст для модели, годится ли для крупных деталей и держит ли модель деталь в руке. {lead} — кто действует: «She» или «One of the women»,
-     * всегда в начале предложения.
+     * Сцены: текст для модели и годится ли для крупных деталей. {lead} — кто действует: «She» или «One of the women»,
+     * всегда в начале предложения. Руки пустые — деталь в руке модель дублировала в сцене.
      * Порядок — контракт выбора по дню, новые сцены дописывать в конец.
      */
     private const SCENES = [
         'shelf' => [
             'big' => false,
-            'hand' => true,
             'text' => 'Camera: we look through an open metal warehouse shelving rack, between two shelves, from the near side of the rack. '
                 .'The shelf boards and uprights frame the picture at the top and the sides, slightly out of focus. '
                 .'On the shelf board across the middle of the frame, close to the camera and in sharp focus, lie the parts, spaced apart at slightly different depths. '
-                .'On the far side of the rack, a little further away, {lead} leans in with a friendly smile and places the last part onto the shelf with her hand; '
+                .'On the far side of the rack, a little further away, {lead} leans in with a friendly smile, one hand resting on the shelf edge beside the parts; '
                 .'faces clearly visible, softly lit. Behind, the bright warehouse aisle with plain closed cardboard boxes, gently blurred. '
                 .'The lower quarter of the frame is only the blurred front edge of a lower shelf, with nothing on it.',
         ],
         'packing' => [
             'big' => true,
-            // Руки пустые: «кладёт деталь в коробку» модель рисовала деталью в руке И её копией на столе (03.12.2026).
-            'hand' => false,
             // Стол модель ставит низко, детали на нём уходят под плашку: подняты на закрытую коробку (как верхний ярус тележки).
             'text' => 'At a packing table in a bright warehouse. On the table stand an open cardboard box with crinkle paper filling and, next to it, a second, closed '
                 .'cardboard box used as a low stand; the parts stand on top of the closed box, raised to the height of her chest, spaced apart, sharp, '
@@ -62,7 +60,6 @@ class CalendarModelCoverService
         ],
         'receiving' => [
             'big' => true,
-            'hand' => false,
             'text' => 'At a goods receiving desk in a warehouse. The camera is at chest height on the near side of the desk, looking slightly down. '
                 .'On the far half of the desk stands a low wide light-grey display riser; the parts stand on top of it, raised to the height of her lower chest, '
                 .'spaced apart, in sharp focus, in the middle band of the frame. The near half of the desk is empty. '
@@ -71,18 +68,16 @@ class CalendarModelCoverService
         ],
         'bins' => [
             'big' => false,
-            'hand' => true,
             'text' => 'In a warehouse in front of a rack of open blue plastic storage bins. The camera is very close to the front row of bins: '
                 .'each part lies in its own open bin, sharp, visible over the bin front lip; the other bins are empty or hold blurred plain bags. '
-                .'{lead} stands beside the rack, reaching into one bin to take out a part, smiling at the camera, face clearly visible. '
+                .'{lead} stands beside the rack, one hand resting on the rack upright, pointing at the bins with the other, smiling at the camera, face clearly visible. '
                 .'The lower quarter of the frame is a blurred lower row of blue bins without any labels.',
         ],
         'trolley' => [
             'big' => true,
-            'hand' => true,
             'text' => 'In a bright warehouse aisle between tall racks with plain closed cardboard boxes. '
                 .'A tall grey two-tier warehouse shelf trolley, seen in three-quarter view from the front corner; its upper tray is high, at her chest height. '
-                .'{lead} stands upright beside the trolley, one hand resting on its push handle, the other hand placing a part onto the upper tray, '
+                .'{lead} stands upright beside the trolley, both hands resting on its push handle, '
                 .'smiling at the camera, face clearly visible. The camera is at chest height. The parts stand on the upper tray, spaced apart, sharp, '
                 .'in the middle band of the frame. The lower tray is empty. The lower quarter of the frame is only the blurred empty lower tray, trolley wheels and floor.',
         ],
@@ -175,12 +170,6 @@ class CalendarModelCoverService
         $lead = $people === 1 ? 'She' : 'One of the women';
         $text = str_replace('{lead}', $lead, self::SCENES[$scene]['text'] ?? self::SCENES['shelf']['text']);
         $n = count($cm);
-        // Деталь в руке модель оставляла и на столе — второй подшипник (первая выкладка 03.12.2026): считаем вслух.
-        $count = match (true) {
-            ! (self::SCENES[$scene]['hand'] ?? false) => '',
-            $n === 1 => 'The part is in her hand and nowhere else. ',
-            default => 'Exactly one of the parts is in her hand, and that one is not repeated anywhere else; the other '.($n - 1).' lie in the scene — '.$n.' parts in total. ',
-        };
 
         $sizes = [];
         foreach ($cm as $ref => $v) {
@@ -200,8 +189,7 @@ class CalendarModelCoverService
             .'colours and pattern style as their outfit in the reference; nothing revealing. Ignore their poses and background in the reference. '
             .$text.' '
             .'The parts are exactly '.($n === 1 ? 'this elevator spare part from the other reference image' : "these {$n} elevator spare parts from the other reference images")
-            .'; each part appears exactly once in the whole picture — no copies, no other parts. '
-            .$count
+            .'; each part appears exactly once in the whole picture — no copies, no other parts. Her hands hold no parts. '
             .'Her face and all the parts are inside the upper 70% of the frame; the lower 30% is covered by a caption later and must contain no parts. '
             .'Keep every part exactly as in its reference: the same shape, proportions, colours, connectors and details. '
             .'Keep real-world sizes: '.implode('; ', $sizes).'.'.$order.' Their sizes relative to each other and to her hands must be realistic. '
@@ -217,7 +205,7 @@ class CalendarModelCoverService
             $cm < 6 => 'small, about the size of a matchbox',
             $cm < 12 => 'about the size of a palm or a smartphone',
             $cm < 25 => 'about the size of a hardcover book',
-            $cm < 50 => 'large, about the size of a car wheel rim, held with both hands',
+            $cm < 50 => 'large, about the size of a car wheel rim',
             default => 'very large, bigger than a suitcase',
         };
     }

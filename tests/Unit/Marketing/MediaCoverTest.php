@@ -344,7 +344,7 @@ class MediaCoverTest extends TestCase
         $two = CalendarModelCoverService::prompt('bins', 2, [2 => 4.7, 3 => 0.0]);
 
         $this->assertStringContainsString('exactly 2 people', $two);
-        $this->assertStringContainsString('Exactly one of the parts is in her hand', $two);
+        $this->assertStringContainsString('Her hands hold no parts', $two);
         $this->assertStringContainsString('One of the women stands beside the rack', $two);
         $this->assertStringContainsString('the part from reference 3 is about the size of a fist', $two);
         $this->assertStringNotContainsString('From smallest to largest', $two);
