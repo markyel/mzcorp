@@ -54,7 +54,7 @@ class CatalogCoverSceneService
      * Сцена ассортиментного поста (байты JPEG 1536×1024) или null — годных
      * деталей меньше двух.
      */
-    public function scene(string $body): ?string
+    public function scene(string $body, ?array $style = null): ?string
     {
         if (! preg_match_all(self::SKU_RE, $body, $m)) {
             return null;
@@ -75,7 +75,7 @@ class CatalogCoverSceneService
             }
         }
 
-        return $this->sceneOf($ordered, self::MIN_PARTS);
+        return $this->sceneOf($ordered, self::MIN_PARTS, $style);
     }
 
     /**
@@ -83,18 +83,77 @@ class CatalogCoverSceneService
      * ролик»): самая спрашиваемая позиция категории, перерисованная по фото,
      * вместо выдуманной. null — фото не годится (снимок на объекте и т.п.).
      */
-    public function sceneForPhoto(string $photoUrl): ?string
+    public function sceneForPhoto(string $photoUrl, ?array $style = null): ?string
     {
         // Артикул — только для имени файла перерисовки: та же деталь в посте
         // каталога возьмёт её из хранилища.
         $sku = (string) (DB::table('catalog_items')->where('photo_url', $photoUrl)->value('sku') ?? 'part');
 
-        return $this->sceneOf([$sku => $photoUrl], 1);
+        return $this->sceneOf([$sku => $photoUrl], 1, $style);
     }
 
-    /** @param  array<string, string>  $urls  sku => фото, в нужном порядке */
-    private function sceneOf(array $urls, int $min): ?string
+    /**
+     * Фон сцены по типу поста — однотонный, без фактуры (детали на обложке находим по отличию от фона, см.
+     * MediaCoverService::objectsFrame). До 03.12.2026 фон, свет и ряд деталей были одни на все посты — лента выглядела
+     * одной и той же картинкой.
+     */
+    private const BACKDROPS = [
+        'catalog_new' => [
+            'one continuous pale mint green seamless paper backdrop and surface (#DDEFE6)',
+            'one continuous pale sky blue seamless paper backdrop and surface (#DCEAF7)',
+            'one continuous soft white seamless backdrop and surface with a very gentle cool blue tint (#EEF3F8)',
+        ],
+        'catalog_price' => [
+            'one continuous warm off-white seamless paper backdrop and surface (#F4EEE6) with a soft coral glow on the wall behind the parts',
+            'one continuous pale peach seamless paper backdrop and surface (#F6E3D6)',
+            'one continuous light warm grey seamless backdrop and surface (#ECE7E2)',
+        ],
+        'stock_arrivals' => [
+            'one continuous warm sand-coloured seamless paper backdrop and surface (#EFE4D2)',
+            'one continuous light warm grey seamless backdrop and surface (#E9E6E1)',
+            'one continuous pale butter yellow seamless paper backdrop and surface (#F5EDD3)',
+        ],
+        'default' => [
+            'one continuous dark graphite matte seamless backdrop and surface (#2F343A) with a soft rim light outlining the parts',
+            'one continuous light grey-blue seamless surface (#E3E9EF)',
+            'one continuous warm light grey seamless backdrop and surface (#E9E6E1)',
+        ],
+    ];
+
+    /** Компоновка нескольких деталей — по очереди, не всегда в ряд. */
+    private const LAYOUTS = [
+        'standing side by side in a single horizontal row, evenly spaced',
+        'arranged along a gentle diagonal from the front left to the back right, slightly overlapping in depth, the front one closest to the camera',
+        'grouped as a natural still life: the first part in front at the centre, the others a little behind it on both sides',
+    ];
+
+    /** Свет — с разных сторон. */
+    private const LIGHTS = ['one soft key light from the upper left', 'one soft key light from the upper right', 'soft diffused overhead light'];
+
+    /**
+     * Стиль обложки: фон по типу поста, компоновка, свет. $seed — день года выпуска: еженедельная тема выходит через 7
+     * дней, и при трёх вариантах (7 mod 3 = 1) каждый следующий выпуск получает другой фон и компоновку.
+     *
+     * @return array{backdrop: string, layout: string, light: string}
+     */
+    public static function style(?string $source, int $seed): array
     {
+        $backdrops = self::BACKDROPS[$source] ?? self::BACKDROPS['default'];
+
+        return [
+            'backdrop' => $backdrops[$seed % count($backdrops)],
+            'layout' => self::LAYOUTS[intdiv($seed, 2) % count(self::LAYOUTS)],
+            'light' => self::LIGHTS[intdiv($seed, 3) % count(self::LIGHTS)],
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $urls  sku => фото, в нужном порядке
+     * @param  array{backdrop: string, layout: string, light: string}|null  $style
+     */
+    private function sceneOf(array $urls, int $min, ?array $style = null): ?string
+    {
+        $style ??= ['backdrop' => 'one continuous light grey-blue seamless surface (#E3E9EF)', 'layout' => self::LAYOUTS[0], 'light' => self::LIGHTS[0]];
         $photos = $this->studioPhotos($this->download($urls), $min);
         if (count($photos) < $min) {
             return null;
@@ -110,12 +169,12 @@ class CatalogCoverSceneService
             ? 'One studio product photograph with exactly this elevator spare part from the reference image, '
                 .'large, centered horizontally, entirely inside the upper 60% of the frame; '
             : 'One studio product photograph with exactly these '.$n.' elevator spare parts from the '.$n.' reference images, '
-                .'standing side by side in a single horizontal row, evenly spaced, all of them entirely inside the upper 60% of the frame; ';
+                .$style['layout'].', all of them entirely inside the upper 60% of the frame; ';
 
         return $this->images->edit(
             array_values($parts),
-            $layout.'the lower 40% of the frame is an empty continuous surface. One continuous light grey-blue seamless surface (#E3E9EF), '
-                .'all objects seen from the same slightly elevated three-quarter angle, one soft key light from the upper left, '
+            $layout.'the lower 40% of the frame is an empty continuous surface. '.ucfirst($style['backdrop']).', '
+                .'all objects seen from the same slightly elevated three-quarter angle, '.$style['light'].', '
                 .'consistent soft contact shadows, realistic relative sizes. '.self::KEEP,
         );
     }

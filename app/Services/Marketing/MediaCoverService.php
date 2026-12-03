@@ -56,10 +56,12 @@ class MediaCoverService
         try {
             $catalog = in_array($source, self::SOURCES, true);
             $scene = null;
+            // Фон, компоновка и свет — по типу поста и дню выпуска: соседние посты не одной картинкой (03.12.2026).
+            $style = CatalogCoverSceneService::style($source, (int) now()->format('z'));
             if ($catalog) {
-                $scene = $this->catalogScene->scene($body);
+                $scene = $this->catalogScene->scene($body, $style);
             } elseif ($source === 'request_tips' && ($photo = $this->data->tipPhotoUrl($subjectKey)) !== null) {
-                $scene = $this->catalogScene->sceneForPhoto($photo);
+                $scene = $this->catalogScene->sceneForPhoto($photo, $style);
             }
             $jpeg = $scene !== null
                 ? $this->compose($scene, $title, fitObjects: true)
