@@ -607,10 +607,8 @@ class BotConversationTest extends TestCase
         $this->assertSame([['M12345', 5.0], ['M23456', 1.0], ['M34567', 4.0]], array_map(fn ($l) => [$l['sku'], (float) $l['qty']], $draft));
     }
 
-    public function test_calendar_gift_checks_the_subscription_and_takes_the_name_company_and_contact(): void
+    private function calendarTable(): void
     {
-        // Календарь в подарок подписчикам канала (18.11.2026): ?start=calendar, проверка подписки, анкета, список.
-        // Бот спрашивает ФИО, организацию, контакт и способ получения: самовывоз или с очередным заказом (30.11.2026).
         Schema::create('calendar_gift_recipients', function (Blueprint $t) {
             $t->id();
             $t->string('campaign', 20);
@@ -629,9 +627,71 @@ class BotConversationTest extends TestCase
             $t->timestamp('sent_at')->nullable();
             $t->text('note')->nullable();
             $t->string('delivery', 16)->nullable();
+            $t->timestamp('cancelled_at')->nullable();
+            $t->string('cancel_reason', 20)->nullable();
             $t->timestamps();
         });
         config(['services.calendar_gift.campaign' => '2027', 'services.calendar_gift.until' => null, 'services.calendar_gift.pickup_address' => 'Москва, ул. Бибиревская, д. 2']);
+    }
+
+    public function test_calendar_gift_recipient_who_unsubscribed_is_cancelled_and_told_by_the_bot(): void
+    {
+        // Решение заказчика 03.12.2026: записался и отписался от канала — заявка отменена, бот пишет получателю.
+        $this->calendarTable();
+        $this->send('/start');
+        $chat = $this->chat();
+        $make = fn (string $user, string $status, ?int $chatId = null) => \App\Models\CalendarGiftRecipient::query()->create([
+            'campaign' => '2027', 'channel' => 'telegram', 'external_user_id' => $user, 'messenger_chat_id' => $chatId,
+            'contact_name' => 'Получатель '.$user, 'phone' => '+79001234567', 'status' => $status, 'subscribed' => true, 'delivery' => 'pickup',
+        ]);
+        $left = $make('77', 'new', $chat->id);
+        $alreadySent = $make('88', 'sent');
+        $glitch = $make('99', 'new');
+
+        $subscribed = ['77' => [false, false], '88' => [false], '99' => [false, true]];
+        $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
+        $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
+        $checker->shouldReceive('isSubscribed')->andReturnUsing(function ($channel, $userId) use (&$subscribed) {
+            return array_shift($subscribed[$userId]) ?? true;
+        });
+        $this->app->instance(\App\Services\CalendarGift\ChannelSubscriptionChecker::class, $checker);
+        $this->messenger->sent = [];
+
+        (new \App\Jobs\CalendarGift\RecheckCalendarGiftSubscriptionsJob('2027'))
+            ->handle($checker, app(\App\Services\CalendarGift\CalendarGiftService::class));
+
+        $left->refresh();
+        $this->assertSame(['cancelled', 'unsubscribed', false], [$left->status, $left->cancel_reason, $left->subscribed]);
+        $this->assertNotNull($left->cancelled_at);
+        $this->assertCount(1, $this->messenger->sent);
+        $this->assertStringContainsString('заявка на календарь MyZip 2027 отменена', $this->messenger->sent[0]['html']);
+        $buttons = collect($this->messenger->sent[0]['buttons'])->flatten(1);
+        $this->assertTrue($buttons->contains(fn ($b) => ($b['url'] ?? null) === 'https://t.me/myzipru'));
+        $this->assertTrue($buttons->contains(fn ($b) => ($b['data'] ?? null) === 'cal_start'));
+        $this->assertTrue(\App\Models\MessengerMessage::query()->where('messenger_chat_id', $chat->id)->where('text', 'like', '%отменена%')->exists());
+        // Календарь уже передан — только отметка; разовое «нет» площадки заявку не снимает.
+        $this->assertSame(['sent', false, null], [$alreadySent->fresh()->status, $alreadySent->fresh()->subscribed, $alreadySent->fresh()->cancel_reason]);
+        $this->assertSame(['new', true], [$glitch->fresh()->status, $glitch->fresh()->subscribed]);
+
+        // Подписался снова и записался — заявка снова в силе, отметка отмены снята.
+        $subscribed['77'] = [true, true, true];
+        $this->assertStringContainsString('Фирменный календарь', $this->send(callback: 'cal_start'));
+        $this->send(callback: 'cal_check');
+        $this->send(callback: 'cal_consent');
+        $this->send('Иван Петров');
+        $this->send('ООО «Лифт-Сервис»');
+        $this->send(phone: '+79001234567');
+        $this->send(callback: 'cal_dlv_pickup');
+        $this->send(callback: 'cal_ok');
+        $left->refresh();
+        $this->assertSame(['new', null, null], [$left->status, $left->cancel_reason, $left->cancelled_at]);
+    }
+
+    public function test_calendar_gift_checks_the_subscription_and_takes_the_name_company_and_contact(): void
+    {
+        // Календарь в подарок подписчикам канала (18.11.2026): ?start=calendar, проверка подписки, анкета, список.
+        // Бот спрашивает ФИО, организацию, контакт и способ получения: самовывоз или с очередным заказом (30.11.2026).
+        $this->calendarTable();
         $subscribed = false;
         $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
         $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');

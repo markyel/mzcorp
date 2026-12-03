@@ -283,6 +283,9 @@ class CalendarGiftFlow
                 'consent_at' => $draft['consent_at'] ?? now(),
                 'subscribed' => true,
                 'subscription_checked_at' => $draft['subscribed_at'],
+                // Отменённая (отписался — RecheckCalendarGiftSubscriptionsJob) и записавшийся снова — заявка снова в силе.
+                'cancelled_at' => null,
+                'cancel_reason' => null,
             ],
         );
         $chat->stateForget('awaiting', 'cal');

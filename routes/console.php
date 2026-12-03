@@ -619,6 +619,13 @@ Schedule::command('bot:release-idle-chats')
     ->onOneServer()
     ->runInBackground();
 
+// «Календарь в подарок»: записался и отписался от канала — заявка отменяется, получателю пишет бот (решение заказчика
+// 03.12.2026). Днём, чтобы сообщение не пришло ночью. См. RecheckCalendarGiftSubscriptionsJob.
+Schedule::job(new \App\Jobs\CalendarGift\RecheckCalendarGiftSubscriptionsJob((string) config('services.calendar_gift.campaign')))
+    ->dailyAt('11:00')
+    ->timezone('Europe/Moscow')
+    ->onOneServer();
+
 // QuoteParts: досылка пула после загрузок каталога (их 6 в день) — только позиции,
 // у которых изменилась передаваемая часть карточки или закупки; заодно подтягиваются
 // статусы позиций, по которым в QuoteParts приняли решение. Без ключа API — пропуск.

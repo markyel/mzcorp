@@ -36,7 +36,7 @@
             <button type="button" wire:click="$set('statusFilter', '{{ $key }}')" class="chip {{ $statusFilter === $key ? 'chip-info' : 'chip-neutral' }}">{{ $label }}</button>
         @endforeach
         <span style="flex: 1"></span>
-        <button type="button" wire:click="recheck" wire:loading.attr="disabled" class="btn btn-sm" title="Перед отправкой: подписаны ли ещё получатели">Проверить подписки</button>
+        <button type="button" wire:click="recheck" wire:loading.attr="disabled" class="btn btn-sm" title="Проверяется и само каждый день в 11:00: записался и отписался — заявка отменяется, бот пишет получателю">Проверить подписки</button>
         <a href="{{ route('calendar-gift.export') }}" class="btn btn-sm btn-primary">Скачать Excel</a>
     </div>
 
@@ -75,6 +75,7 @@
                                 @endforeach
                             </select>
                             @if($r->sent_at)<div style="font-size: 11.5px; color: var(--fg-3);">{{ $r->sent_at->timezone($tz)->format('d.m.Y') }}</div>@endif
+                            @if($r->status === 'cancelled' && $r->cancel_reason)<div style="font-size: 11.5px; color: var(--fg-3);">{{ $r->cancelReasonLabel() }}{{ $r->cancelled_at ? ', '.$r->cancelled_at->timezone($tz)->format('d.m H:i') : '' }}</div>@endif
                         </td>
                     </tr>
                 @empty
