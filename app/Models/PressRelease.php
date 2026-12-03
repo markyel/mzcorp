@@ -20,7 +20,7 @@ class PressRelease extends Model
     ];
 
     protected $fillable = [
-        'title', 'occasion', 'body', 'subject', 'cover_note', 'status', 'planned_for',
+        'title', 'occasion', 'body', 'body_html', 'subject', 'cover_note', 'status', 'planned_for',
         'mailbox_id', 'sent_at', 'model', 'created_by_user_id',
     ];
 

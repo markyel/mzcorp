@@ -38,6 +38,9 @@ class OutgoingMailMimeBuilder
     ) {
     }
 
+    /** detected_artifacts драфта: body_html — готовая вёрстка, без email-safe правки. */
+    public const ARTIFACT_HTML_VERBATIM = 'html_verbatim';
+
     /**
      * Сгенерировать Message-ID, который и пойдёт в MIME, и сохранится в
      * email_messages.message_id (нужно вызвать ДО build()).
@@ -91,9 +94,12 @@ class OutgoingMailMimeBuilder
         // для текста менеджера из редактора. Подпись, реклама, футер и цитата
         // свёрстаны сами и трогать их нельзя (кейс 2026-09-07: таблица
         // телефонов в подписи получила рамки ячеек).
+        // Готовая вёрстка (пресс-релиз редакциям) уходит как есть: emailSafe
+        // дорисовал бы рамки её табличной раскладке.
         $prerenderedHtml = trim((string) ($draft->body_html ?? ''));
+        $verbatim = (bool) data_get($draft->detected_artifacts, self::ARTIFACT_HTML_VERBATIM, false);
         $userHtml = $prerenderedHtml !== ''
-            ? $this->postProcessor->emailSafe((string) $draft->body_html)
+            ? ($verbatim ? (string) $draft->body_html : $this->postProcessor->emailSafe((string) $draft->body_html))
             : $this->plainToHtml($userText);
 
         // Рекламный блок над или под подписью (глобальная настройка

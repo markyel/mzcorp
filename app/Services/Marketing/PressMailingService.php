@@ -10,6 +10,7 @@ use App\Models\PressRelease;
 use App\Models\PressReleaseSend;
 use App\Models\User;
 use App\Services\Mail\EmailDraftService;
+use App\Services\Mail\OutgoingMailMimeBuilder;
 use App\Services\Mail\OutgoingMailSender;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -136,10 +137,11 @@ class PressMailingService
             'subject' => (string) $release->subject,
             'to_recipients' => [['email' => $send->email, 'name' => (string) $send->outlet?->name]],
             'body_plain' => $this->letter($release),
+            'body_html' => $this->letterHtml($release),
         ]);
         // Рекламный блок под подписью — для писем клиентам, не редакциям:
         // «без блока» фиксируется заранее, как это делает сам MarketingBlockService.
-        $draft->forceFill(['detected_artifacts' => [MarketingBlockService::ARTIFACT_BLOCK_ID => null]])->save();
+        $draft->forceFill(['detected_artifacts' => $this->artifacts($release)])->save();
 
         try {
             $res = $this->sender->sendDraft($draft->id, queueOnTransientFailure: true);
@@ -203,8 +205,9 @@ class PressMailingService
             'subject' => '[проба] '.$release->subject,
             'to_recipients' => [['email' => $email, 'name' => '']],
             'body_plain' => $this->letter($release),
+            'body_html' => $this->letterHtml($release),
         ]);
-        $draft->forceFill(['detected_artifacts' => [MarketingBlockService::ARTIFACT_BLOCK_ID => null]])->save();
+        $draft->forceFill(['detected_artifacts' => $this->artifacts($release)])->save();
 
         $res = $this->sender->sendDraft($draft->id);
         if ($res['success']) {
@@ -240,6 +243,45 @@ class PressMailingService
         $cover = trim((string) $release->cover_note);
 
         return ($cover !== '' ? $cover."\n\n" : '').trim((string) $release->body);
+    }
+
+    /**
+     * HTML письма: сопроводительный абзац обычным текстом и свёрстанный релиз
+     * (press_releases.body_html) под ним. Пусто, если вёрстки нет, — тогда
+     * письмо собирается из текста, как раньше.
+     */
+    public function letterHtml(PressRelease $release): string
+    {
+        $html = trim((string) $release->body_html);
+        if ($html === '') {
+            return '';
+        }
+
+        $cover = trim((string) $release->cover_note);
+        $paragraphs = $cover === '' ? [] : (preg_split('/\n\s*\n/u', $cover) ?: []);
+        $coverHtml = implode('', array_map(
+            fn (string $p) => '<p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#17181b;">'
+                .nl2br(e(trim($p))).'</p>',
+            $paragraphs,
+        ));
+
+        return ($coverHtml !== '' ? '<div style="margin:0 0 24px;">'.$coverHtml.'</div>' : '').$html;
+    }
+
+    /**
+     * Метки драфта: без рекламного блока (письма клиентам, не редакциям) и,
+     * если релиз свёрстан, вёрстка уходит как есть.
+     *
+     * @return array<string, mixed>
+     */
+    private function artifacts(PressRelease $release): array
+    {
+        $artifacts = [MarketingBlockService::ARTIFACT_BLOCK_ID => null];
+        if (trim((string) $release->body_html) !== '') {
+            $artifacts[OutgoingMailMimeBuilder::ARTIFACT_HTML_VERBATIM] = true;
+        }
+
+        return $artifacts;
     }
 
     /**
