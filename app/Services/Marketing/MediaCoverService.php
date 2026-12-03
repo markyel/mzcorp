@@ -63,11 +63,13 @@ class MediaCoverService
             } elseif ($source === 'request_tips' && ($photo = $this->data->tipPhotoUrl($subjectKey)) !== null) {
                 $scene = $this->catalogScene->sceneForPhoto($photo, $style);
             }
+            // День выпуска + заголовок: еженедельная тема меняет сюжет от выпуска к выпуску, два поста одного дня — разные.
+            $seed = (int) now()->format('z') + (int) (crc32($title) % 97);
             $jpeg = $scene !== null
                 ? $this->compose($scene, $title, fitObjects: true)
                 : $this->compose($this->images->generate($this->scenePrompt($catalog
-                    ? $this->catalogBackdrop($source)
-                    : $this->scene($title, $body, $source))), $title);
+                    ? self::motif($source, $seed).' '.self::LIGHTING[$seed % count(self::LIGHTING)]
+                    : $this->scene($title, $body, $source, self::motif($source, $seed), self::LIGHTING[$seed % count(self::LIGHTING)]))), $title);
         } catch (\Throwable $e) {
             Log::warning('MediaCoverService: cover failed', ['error' => $e->getMessage()]);
 
@@ -103,18 +105,37 @@ class MediaCoverService
     }
 
     /**
-     * Ассортиментный пост без годных фото деталей: сцена без конкретной детали
-     * крупным планом — выдуманная деталь хуже, чем никакой.
+     * Сюжеты запасной обложки — пост без годных фото деталей (новые позиции, как правило, без фото), новость, дайджест.
+     * Только то, где нечего додумать: здания, холлы, склад, отгрузка; лифты и эскалаторы — целиком и издали (13.10
+     * машинное помещение дало выдуманную лебёдку). До 03.12.2026 сюжетов было три на все посты, а модель сцен сводила
+     * всё к атриуму с эскалатором и коробками — лента повторялась. Теперь сюжет и время суток сменяются по дню выпуска.
      */
-    private function catalogBackdrop(?string $source): string
+    private const MOTIFS = [
+        'A modern residential tower with a panoramic glass elevator shaft running up its facade, seen from the street, the whole building in the frame.',
+        'A skyline of modern high-rise office buildings seen from a wide avenue, the towers in full height.',
+        'A long tidy warehouse aisle between tall metal racks of plain closed cardboard boxes, seen along the aisle, one person seen from behind pushing a hand truck far away.',
+        'A bright packing table in a warehouse: a few plain cardboard boxes being sealed with tape, only hands visible, no labels.',
+        'A plain white delivery van with open rear doors being loaded with plain cardboard boxes in a quiet courtyard, seen from behind, no markings on the van.',
+        'A calm modern office lobby with a row of closed brushed steel elevator doors seen from a distance across a polished stone floor.',
+        'A multi-level shopping centre atrium seen from an upper floor, escalators crossing between the levels in a wide shot.',
+        'A modern business centre facade of glass curtain walls reflecting the sky, low angle from the plaza in front of it.',
+        'A long underground metro escalator tunnel seen from the top landing, the escalators running far down in perspective.',
+    ];
+
+    /** Время суток и свет — тоже по очереди. */
+    private const LIGHTING = [
+        'Morning sun with long soft shadows.',
+        'Soft overcast daylight.',
+        'Warm golden hour light.',
+        'Blue hour at dusk with warm lights glowing in the windows.',
+    ];
+
+    /** Сюжет запасной обложки: по дню выпуска, у разных типов постов — со сдвигом, чтобы соседние дни не совпадали. */
+    private static function motif(?string $source, int $seed): string
     {
-        // Только сюжеты, где нечего додумать: 13.10 машинное помещение дало
-        // выдуманную лебёдку — специалист такое замечает сразу.
-        return match ($source) {
-            'stock_arrivals' => 'A tidy modern spare parts warehouse: neat metal shelving with closed plain cardboard boxes, soft daylight, shallow depth of field.',
-            'catalog_price' => 'A bright modern building lobby with closed brushed steel elevator doors seen from a distance, calm and clean, soft daylight.',
-            default => 'A bright modern glass atrium of a business centre with escalators seen from a distance in a wide shot, soft daylight.',
-        };
+        $shift = ['stock_arrivals' => 2, 'catalog_price' => 5, 'catalog_new' => 7, 'weekly_roundup' => 3, 'industry_digest' => 1, 'news' => 4][$source] ?? 0;
+
+        return self::MOTIFS[($seed + $shift) % count(self::MOTIFS)];
     }
 
     private function scenePrompt(string $scene): string
@@ -130,7 +151,7 @@ class MediaCoverService
     // модель картинок прочла как подсказку и поставила на склад шестерни
     // (13.10). Описываем, ЧТО в кадре, — запреты только в промпте сцены (чат).
     private const RESTRICTIONS = 'Strictly no text, letters, digits, logos, brand names, labels, stickers, signs, QR codes or markings anywhere in the image. '
-        .'The frame contains only architecture, interiors, shelves with closed plain boxes and people seen from behind; '
+        .'The frame contains only architecture, interiors, city views, shelves and plain closed boxes, unmarked vehicles, hands and people seen from behind; '
         .'elevators and escalators appear only as part of the building, seen whole from a distance. '
         .'Keep the bottom third of the frame calm and uncluttered for a caption.';
 
@@ -141,7 +162,7 @@ class MediaCoverService
      * выдуманными символами, ролик с рулеткой) — её нет. Модель описывает
      * картинку по-английски, без брендов и надписей.
      */
-    private function scene(string $title, string $body, ?string $source): string
+    private function scene(string $title, string $body, ?string $source, string $motif, string $lighting): string
     {
         $kind = match ($source) {
             'request_tips' => 'a practical tip for customers on how to request a spare part',
@@ -154,12 +175,15 @@ class MediaCoverService
         $res = $this->openai->chat([
             ['role' => 'system', 'content' => 'You design a cover picture for a Russian social media post of an elevator and escalator spare parts supplier. '
                 .'Read the post and describe ONE concrete photorealistic scene that matches its mood and subject (2 sentences, English). '
-                .'Use architecture only: modern buildings, bright lobbies with closed elevator doors seen from a distance, glass atriums, escalators in a wide shot, tidy warehouses with plain boxes. '
+                .'Use architecture and logistics only: modern buildings and city views, lobbies with closed elevator doors seen from a distance, atriums and escalators in a wide shot, '
+                .'warehouses with plain boxes, packing and loading of plain boxes. '
+                .'Use exactly the given motif as the subject of the picture — do not replace it with a lobby or an atrium; adapt only details, mood and season to the post. '
+                .'Do not put shelves with boxes, an atrium and escalators into one frame — one clear subject per picture. '
                 .'Never show close-ups of spare parts, machinery, machine rooms, control panels, call buttons, displays, tools or measuring tapes: '
                 .'an invented technical detail makes specialists distrust the post. '
                 .'No text, signs, logos, brands, screens with text, documents with text, recognisable landmarks or identifiable faces. '
                 .'Answer JSON {"scene": "..."}.'],
-            ['role' => 'user', 'content' => 'Type: '.$kind."\nTitle: ".$title."\n\n".mb_substr($body, 0, 3000)],
+            ['role' => 'user', 'content' => 'Type: '.$kind."\nMotif: ".$motif."\nLight: ".$lighting."\nTitle: ".$title."\n\n".mb_substr($body, 0, 3000)],
         ], (string) config('services.openai.media_cover.scene_model', 'gpt-4o-mini'), ['response_format' => ['type' => 'json_object'], 'temperature' => 0.4]);
 
         $scene = trim((string) (json_decode((string) ($res['content'] ?? ''), true)['scene'] ?? ''));
