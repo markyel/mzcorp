@@ -422,7 +422,11 @@ class EmailDraftService
             'references_header' => $params['references'] ?: null,
             'subject' => mb_substr($params['subject'], 0, 998),
             'from_email' => $fromEmail,
-            'from_name' => $params['author']->name,
+            // Из ящика маркетинга пишет пресс-служба — как и в подписи
+            // (OutgoingMailMimeBuilder::signatureAuthor), не имя из профиля.
+            'from_name' => $mailbox?->isMarketingMailbox()
+                ? (string) config('services.marketing.press.signature_name')
+                : $params['author']->name,
             'to_recipients' => $params['to'],
             'cc_recipients' => $params['cc'] ?: null,
             'sent_at' => null,
