@@ -341,12 +341,13 @@ class MediaCoverTest extends TestCase
 
     public function test_calendar_prompt_keeps_the_number_of_people(): void
     {
-        $two = CalendarModelCoverService::prompt('bins', 2, [2 => 4.7, 3 => 0.0]);
+        $two = CalendarModelCoverService::prompt('bins', 2, [2 => 4.7, 3 => 0.0], [2 => 'Кнопка', 3 => 'КВШ Ø400x8x8мм']);
 
         $this->assertStringContainsString('exactly 2 people', $two);
         $this->assertStringContainsString('Her hands hold no parts', $two);
         $this->assertStringContainsString('One of the women stands beside the rack', $two);
-        $this->assertStringContainsString('the part from reference 3 is about the size of a fist', $two);
+        // Размера нет — название, по нему модель оценит размер сама.
+        $this->assertStringContainsString('the part from reference 3 is «КВШ Ø400x8x8мм» — draw it at the natural real-world size', $two);
         $this->assertStringNotContainsString('From smallest to largest', $two);
     }
 

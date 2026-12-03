@@ -103,11 +103,13 @@ class CalendarModelCoverService
             return null;
         }
 
-        $cm = $this->sizes(array_keys($parts));
+        [$cm, $names] = $this->sizes(array_keys($parts));
+        // Размер хоть одной детали неизвестен (у новинок обычно так) — только сцены, где уместна и крупная.
+        $maxCm = in_array(0.0, $cm, true) ? (float) self::BIG_CM : max($cm);
         try {
             return $this->images->edit(
                 array_merge([$model['bytes']], array_values($parts)),
-                self::prompt(self::pick(max($cm ?: [0]), $seed), $model['people'], $cm),
+                self::prompt(self::pick($maxCm, $seed), $model['people'], $cm, $names),
             );
         } catch (\Throwable $e) {
             Log::warning('CalendarModelCover: scene failed', ['error' => $e->getMessage()]);
@@ -135,21 +137,23 @@ class CalendarModelCoverService
     }
 
     /**
-     * Наибольший габарит каждой детали, см; 0 — в каталоге нет размеров.
+     * Наибольший габарит каждой детали, см (0 — в каталоге нет размеров), и название — по нему модель оценит размер сама.
      *
      * @param  list<string>  $skus
-     * @return array<int, float> номер образца (2, 3, … — первый образец модель) => см
+     * @return array{array<int, float>, array<int, string>} номер образца (2, 3, … — первый образец модель) => см / название
      */
     private function sizes(array $skus): array
     {
-        $rows = DB::table('catalog_items')->whereIn('sku', $skus)->get(['sku', 'size_a', 'size_b', 'size_c'])->keyBy('sku');
-        $out = [];
+        $rows = DB::table('catalog_items')->whereIn('sku', $skus)->get(['sku', 'name', 'size_a', 'size_b', 'size_c'])->keyBy('sku');
+        $cm = [];
+        $names = [];
         foreach ($skus as $i => $sku) {
             $r = $rows[$sku] ?? null;
-            $out[$i + 2] = $r === null ? 0.0 : max((float) $r->size_a, (float) $r->size_b, (float) $r->size_c) / 10;
+            $cm[$i + 2] = $r === null ? 0.0 : max((float) $r->size_a, (float) $r->size_b, (float) $r->size_c) / 10;
+            $names[$i + 2] = trim((string) ($r->name ?? ''));
         }
 
-        return $out;
+        return [$cm, $names];
     }
 
     /** Сцена по дню выпуска; крупная деталь — только из сцен, где она уместна. */
@@ -160,8 +164,11 @@ class CalendarModelCoverService
         return $names[$seed % count($names)];
     }
 
-    /** @param  array<int, float>  $cm  номер образца => наибольший габарит, см */
-    public static function prompt(string $scene, int $people, array $cm): string
+    /**
+     * @param  array<int, float>  $cm  номер образца => наибольший габарит, см
+     * @param  array<int, string>  $names  номер образца => название из каталога (для деталей без размеров)
+     */
+    public static function prompt(string $scene, int $people, array $cm, array $names = []): string
     {
         $who = $people === 1
             ? 'exactly one woman — the one from the reference; no other people, no twins or clones'
@@ -173,7 +180,10 @@ class CalendarModelCoverService
 
         $sizes = [];
         foreach ($cm as $ref => $v) {
-            $sizes[] = "the part from reference {$ref} is ".self::scale($v).($v > 0 ? ' ('.round($v, 1).' cm across)' : '');
+            // Без размеров «с кулак» делало КВШ 400 мм и лебёдку игрушечными (предпросмотр новинок 03.12.2026) — даём название.
+            $sizes[] = $v > 0
+                ? "the part from reference {$ref} is ".self::scale($v).' ('.round($v, 1).' cm across)'
+                : "the part from reference {$ref} is «".mb_substr($names[$ref] ?? 'elevator spare part', 0, 90).'» — draw it at the natural real-world size of such an elevator part';
         }
         $known = array_filter($cm, fn (float $v) => $v > 0);
         asort($known);
@@ -200,7 +210,6 @@ class CalendarModelCoverService
     private static function scale(float $cm): string
     {
         return match (true) {
-            $cm <= 0 => 'about the size of a fist',
             $cm < 3 => 'tiny, about the size of a coin or a fingertip',
             $cm < 6 => 'small, about the size of a matchbox',
             $cm < 12 => 'about the size of a palm or a smartphone',

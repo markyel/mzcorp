@@ -339,7 +339,7 @@ class MediaCoverService
     /**
      * Сцена с моделью календаря: детали модель ставит на 72–80% высоты кадра — ровно на плашку (пробы 03.12.2026,
      * промптом не сдвигается). Картинку уменьшаем и прижимаем к верху так, чтобы над плашкой осталась доля $keep её
-     * высоты; поля по бокам и снизу — та же картинка, сильно размытая и чуть притушенная.
+     * высоты; поля по бокам — та же картинка, сильно размытая и чуть притушенная.
      */
     private static function liftScene(\GdImage $img, \GdImage $src, int $plateTop, float $keep): void
     {
@@ -363,7 +363,17 @@ class MediaCoverService
 
         $dw = (int) round(self::W * $s);
         $dh = (int) round(self::H * $s);
-        imagecopyresampled($img, $src, intdiv(self::W - $dw, 2), 0, $sx, $sy, $dw, $dh, $sw, $sh);
+        $x0 = intdiv(self::W - $dw, 2);
+        imagecopyresampled($img, $src, $x0, 0, $sx, $sy, $dw, $dh, $sw, $sh);
+
+        // Под плашкой — низ самой картинки, растянутый на всю ширину: иначе сквозь стекло виден край поднятой картинки
+        // (предпросмотр новинок 03.12.2026). Граница полей и картинки остаётся только над плашкой.
+        if ($dh > $plateTop) {
+            $band = imagecreatetruecolor($dw, $dh - $plateTop);
+            imagecopy($band, $img, 0, 0, $x0, $plateTop, $dw, $dh - $plateTop);
+            imagecopyresampled($img, $band, 0, $plateTop, 0, 0, self::W, self::H - $plateTop, $dw, $dh - $plateTop);
+            imagedestroy($band);
+        }
     }
 
     /**
