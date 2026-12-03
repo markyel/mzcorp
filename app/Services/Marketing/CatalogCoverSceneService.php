@@ -47,14 +47,17 @@ class CatalogCoverSceneService
     public function __construct(
         private readonly OpenAIChatService $chat,
         private readonly OpenAIImageService $images,
+        private readonly CalendarModelCoverService $calendar,
     ) {
     }
 
     /**
-     * Сцена ассортиментного поста (байты JPEG 1536×1024) или null — годных
-     * деталей меньше двух.
+     * Сцена ассортиментного поста или null — годных деталей меньше двух. studio — детали на однотонном фоне
+     * (обложка кадрирует по ним), иначе — сцена с моделью календаря, кадр целиком.
+     *
+     * @return array{image: string, studio: bool}|null
      */
-    public function scene(string $body, ?array $style = null): ?string
+    public function scene(string $body, ?array $style = null): ?array
     {
         if (! preg_match_all(self::SKU_RE, $body, $m)) {
             return null;
@@ -82,8 +85,10 @@ class CatalogCoverSceneService
      * Сцена из одной детали — к совету по категории («Как оформить заявку на
      * ролик»): самая спрашиваемая позиция категории, перерисованная по фото,
      * вместо выдуманной. null — фото не годится (снимок на объекте и т.п.).
+     *
+     * @return array{image: string, studio: bool}|null
      */
-    public function sceneForPhoto(string $photoUrl, ?array $style = null): ?string
+    public function sceneForPhoto(string $photoUrl, ?array $style = null): ?array
     {
         // Артикул — только для имени файла перерисовки: та же деталь в посте
         // каталога возьмёт её из хранилища.
@@ -140,7 +145,7 @@ class CatalogCoverSceneService
      * Стиль обложки: фон по типу поста, компоновка, свет. $seed — день года выпуска: еженедельная тема выходит через 7
      * дней, и при трёх вариантах (7 mod 3 = 1) каждый следующий выпуск получает другой фон и компоновку.
      *
-     * @return array{backdrop: string, layout: string, light: string}
+     * @return array{backdrop: string, layout: string, light: string, seed: int}
      */
     public static function style(?string $source, int $seed): array
     {
@@ -150,14 +155,16 @@ class CatalogCoverSceneService
             'backdrop' => $backdrops[$seed % count($backdrops)],
             'layout' => self::LAYOUTS[intdiv($seed, 2) % count(self::LAYOUTS)],
             'light' => self::LIGHTS[intdiv($seed, 3) % count(self::LIGHTS)],
+            'seed' => $seed,
         ];
     }
 
     /**
      * @param  array<string, string>  $urls  sku => фото, в нужном порядке
-     * @param  array{backdrop: string, layout: string, light: string}|null  $style
+     * @param  array{backdrop: string, layout: string, light: string, seed?: int}|null  $style
+     * @return array{image: string, studio: bool}|null
      */
-    private function sceneOf(array $urls, int $min, ?array $style = null): ?string
+    private function sceneOf(array $urls, int $min, ?array $style = null): ?array
     {
         $style ??= ['backdrop' => 'one continuous light grey-blue seamless surface (#E3E9EF)', 'layout' => self::LAYOUTS[0], 'light' => self::LIGHTS[0]];
         $photos = $this->studioPhotos($this->download($urls), $min);
@@ -170,6 +177,11 @@ class CatalogCoverSceneService
             return null;
         }
 
+        // Модель месяца со складом и этими деталями (03.12.2026); выключено, нет фото, сбой — студийная сцена.
+        if (($withModel = $this->calendar->scene($parts, (int) ($style['seed'] ?? 0))) !== null) {
+            return ['image' => $withModel, 'studio' => false];
+        }
+
         $n = count($parts);
         $layout = $n === 1
             ? 'One studio product photograph with exactly this elevator spare part from the reference image, '
@@ -177,12 +189,12 @@ class CatalogCoverSceneService
             : 'One studio product photograph with exactly these '.$n.' elevator spare parts from the '.$n.' reference images, '
                 .$style['layout'].', all of them entirely inside the upper 60% of the frame; ';
 
-        return $this->images->edit(
+        return ['image' => $this->images->edit(
             array_values($parts),
             $layout.'the lower 40% of the frame is an empty continuous surface. '.ucfirst($style['backdrop']).', '
                 .'all objects seen from the same slightly elevated three-quarter angle, '.$style['light'].', '
                 .'consistent soft contact shadows, realistic relative sizes. '.self::KEEP,
-        );
+        ), 'studio' => true];
     }
 
     /**

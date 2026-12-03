@@ -20,6 +20,8 @@ use Illuminate\Support\Str;
  * чтобы не выдумывать конкретную деталь. Совет по категории — та же сцена из
  * одной детали: самой спрашиваемой позиции категории. Новость, дайджест и
  * совет без годного фото — сцена по смыслу текста, только архитектура.
+ * С 03.12.2026 те же детали может держать модель месяца из нашего календаря
+ * (CalendarModelCoverService, включается в «Настройках»).
  * Текст на картинку модель не пишет (кириллицу она путает) — заголовок
  * накладываем сами шрифтом PT Sans.
  */
@@ -66,7 +68,7 @@ class MediaCoverService
             // День выпуска + заголовок: еженедельная тема меняет сюжет от выпуска к выпуску, два поста одного дня — разные.
             $seed = (int) now()->format('z') + (int) (crc32($title) % 97);
             $jpeg = $scene !== null
-                ? $this->compose($scene, $title, fitObjects: true)
+                ? $this->compose($scene['image'], $title, fitObjects: $scene['studio'])
                 : $this->compose($this->images->generate($this->scenePrompt($catalog
                     ? self::motif($source, $seed).' '.self::LIGHTING[$seed % count(self::LIGHTING)]
                     : $this->scene($title, $body, $source, self::motif($source, $seed), self::LIGHTING[$seed % count(self::LIGHTING)]))), $title);

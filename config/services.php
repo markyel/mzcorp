@@ -190,6 +190,11 @@ return [
             'edit_quality' => env('MEDIA_COVER_EDIT_QUALITY', 'high'),
             'scene_model' => env('MEDIA_COVER_SCENE_MODEL', 'gpt-4o-mini'),
             'timeout' => (int) env('MEDIA_COVER_TIMEOUT', 240),
+            // Модель месяца из календаря с деталями поста (CalendarModelCoverService). Переключатель — в «Настройках»
+            // (media.cover.calendar_model), здесь значение по умолчанию. Фото месяцев и перечень models.json — на
+            // диске local в calendar_dir.
+            'calendar_model' => (bool) env('MEDIA_COVER_CALENDAR_MODEL', false),
+            'calendar_dir' => env('MEDIA_COVER_CALENDAR_DIR', 'media-covers/calendar'),
         ],
         'tone_audit_verify_model' => env('OPENAI_TONE_AUDIT_VERIFY_MODEL', 'gpt-4o'),
         // Заказчики, переписку с которыми проверка не смотрит (решение 29.09:

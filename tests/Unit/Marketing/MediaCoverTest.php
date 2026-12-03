@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Marketing;
 
+use App\Services\Marketing\CalendarModelCoverService;
 use App\Services\Marketing\MediaCoverService;
 use App\Services\Marketing\MediaDataService;
 use Illuminate\Database\Schema\Blueprint;
@@ -38,13 +39,25 @@ class MediaCoverTest extends TestCase
             $t->string('part_type')->nullable();
             $t->string('photo_url')->nullable();
             $t->boolean('is_active')->default(true);
+            $t->decimal('size_a')->nullable();
+            $t->decimal('size_b')->nullable();
+            $t->decimal('size_c')->nullable();
         });
         DB::table('catalog_items')->insert([
-            ['sku' => 'M34596', 'name' => 'Плата MCTC-MCB-C3', 'part_type' => 'Плата', 'photo_url' => 'https://shop.test/photo.php?id=1'],
-            ['sku' => 'M34584', 'name' => 'IGBT модуль CD100PIX120C6SNA', 'part_type' => null, 'photo_url' => 'https://shop.test/photo.php?id=2'],
-            ['sku' => 'M10001', 'name' => 'Ролик без фото', 'part_type' => null, 'photo_url' => null],
+            ['sku' => 'M34596', 'name' => 'Плата MCTC-MCB-C3', 'part_type' => 'Плата', 'photo_url' => 'https://shop.test/photo.php?id=1', 'size_a' => 240, 'size_b' => 160, 'size_c' => 30],
+            ['sku' => 'M34584', 'name' => 'IGBT модуль CD100PIX120C6SNA', 'part_type' => null, 'photo_url' => 'https://shop.test/photo.php?id=2', 'size_a' => 24, 'size_b' => 7, 'size_c' => 9],
+            ['sku' => 'M10001', 'name' => 'Ролик без фото', 'part_type' => null, 'photo_url' => null, 'size_a' => null, 'size_b' => null, 'size_c' => null],
         ]);
         Storage::fake('public');
+        Storage::fake('local');
+    }
+
+    /** Модель месяца на диске и включённая настройка. */
+    private static function calendarModel(int $people = 1): void
+    {
+        config(['services.openai.media_cover.calendar_model' => true]);
+        Storage::disk('local')->put('media-covers/calendar/models.json', json_encode([now()->format('Y-m') => ['file' => 'month.jpg', 'people' => $people]]));
+        Storage::disk('local')->put('media-covers/calendar/month.jpg', self::jpeg(400, 600));
     }
 
     /** Однотонный фон и, по желанию, тёмный прямоугольник-«деталь» в верхней части. */
@@ -145,7 +158,7 @@ class MediaCoverTest extends TestCase
         $this->assertTrue($res['ok'], $res['message']);
         Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/v1/chat/completions'));
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/images/generations')
-            && str_contains($r['prompt'], 'atrium')
+            && str_contains($r['prompt'], 'Scene: A ')
             && str_contains($r['prompt'], 'only architecture'));
     }
 
@@ -194,7 +207,7 @@ class MediaCoverTest extends TestCase
         $this->assertTrue($res['ok'], $res['message']);
         $this->assertSame(0, self::editsSent());
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/chat/completions')
-            && str_contains(json_encode($r['messages']), 'Use architecture only'));
+            && str_contains(json_encode($r['messages']), 'Use architecture and logistics only'));
     }
 
     public function test_post_without_skus_gets_a_scene_by_its_meaning(): void
@@ -248,6 +261,76 @@ class MediaCoverTest extends TestCase
         $lines = $wrap->invoke(app(MediaCoverService::class), 'Как оформить заявку на ролик', $font, 40.0, $width);
 
         $this->assertSame(['Как оформить заявку', 'на ролик'], $lines);
+    }
+
+    public function test_calendar_model_holds_the_parts_when_switched_on(): void
+    {
+        self::fakeCatalogApi([1, 2]);
+        self::calendarModel();
+
+        $res = app(MediaCoverService::class)->make('Поступления на склад', 'арт. M34596, арт. M34584', 'stock_arrivals');
+
+        $this->assertTrue($res['ok'], $res['message']);
+        // Две детали перерисованы, затем одна сцена — с моделью, без студийной.
+        $this->assertSame(3, self::editsSent());
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/images/edits')
+            && str_contains($r->body(), 'exactly one woman')
+            && str_contains($r->body(), 'fully closed, opaque')
+            && str_contains($r->body(), 'From smallest to largest: reference 3, reference 2'));
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/v1/images/edits')
+            && str_contains($r->body(), 'One studio product photograph'));
+    }
+
+    public function test_calendar_model_failure_falls_back_to_the_studio_scene(): void
+    {
+        self::calendarModel();
+        Http::fake([
+            'https://shop.test/*' => Http::response(self::jpeg(), 200, ['Content-Type' => 'image/jpeg']),
+            'https://ai.test/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => self::verdicts([1, 2])]]]]),
+            'https://ai.test/v1/images/edits' => function (Request $r) {
+                return str_contains($r->body(), 'exactly one woman')
+                    ? Http::response(['error' => ['message' => 'Your request was rejected by the safety system']], 400)
+                    : Http::response(['data' => [['b64_json' => base64_encode(self::jpeg(1536, 1024, true))]]]);
+            },
+        ]);
+
+        $res = app(MediaCoverService::class)->make('Поступления на склад', 'арт. M34596, арт. M34584', 'stock_arrivals');
+
+        $this->assertTrue($res['ok'], $res['message']);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/images/edits')
+            && str_contains($r->body(), 'One studio product photograph'));
+    }
+
+    public function test_calendar_model_is_off_by_default_and_without_a_photo_for_the_month(): void
+    {
+        self::fakeCatalogApi([1, 2]);
+        app(MediaCoverService::class)->make('Новинки', 'арт. M34596, арт. M34584', 'catalog_new');
+        Http::assertNotSent(fn (Request $r) => str_contains($r->body(), 'exactly one woman'));
+
+        config(['services.openai.media_cover.calendar_model' => true]);
+        Storage::disk('local')->put('media-covers/calendar/models.json', json_encode(['2001-01' => ['file' => 'month.jpg', 'people' => 1]]));
+        app(MediaCoverService::class)->make('Новинки', 'арт. M34596, арт. M34584', 'catalog_new');
+        Http::assertNotSent(fn (Request $r) => str_contains($r->body(), 'exactly one woman'));
+    }
+
+    public function test_calendar_scene_depends_on_the_largest_part(): void
+    {
+        $small = array_map(fn (int $d) => CalendarModelCoverService::pick(4.7, $d), range(0, 4));
+        $big = array_unique(array_map(fn (int $d) => CalendarModelCoverService::pick(40.3, $d), range(0, 9)));
+        sort($big);
+
+        $this->assertSame(['shelf', 'packing', 'receiving', 'bins', 'trolley'], $small);
+        $this->assertSame(['packing', 'receiving', 'trolley'], $big);
+    }
+
+    public function test_calendar_prompt_keeps_the_number_of_people(): void
+    {
+        $two = CalendarModelCoverService::prompt('bins', 2, [2 => 4.7, 3 => 0.0]);
+
+        $this->assertStringContainsString('exactly 2 people', $two);
+        $this->assertStringContainsString('One of the women stands beside the rack', $two);
+        $this->assertStringContainsString('the part from reference 3 is about the size of a fist', $two);
+        $this->assertStringNotContainsString('From smallest to largest', $two);
     }
 
     public function test_covers_can_be_switched_off(): void
