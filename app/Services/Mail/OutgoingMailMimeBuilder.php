@@ -61,7 +61,7 @@ class OutgoingMailMimeBuilder
         $author = $draft->draft_author_user_id
             ? User::find($draft->draft_author_user_id)
             : null;
-        $signature = $this->formatSignature($author);
+        $signature = $this->formatSignature($this->signatureAuthor($draft, $author));
 
         $quote = ['html' => '', 'plain' => ''];
         if ($draft->in_reply_to) {
@@ -365,6 +365,25 @@ class OutgoingMailMimeBuilder
     private function formatSignature(?User $author): array
     {
         return $this->signatureService->render($author);
+    }
+
+    /**
+     * Чьё имя в подписи. Письма из ящика маркетинга (пресс-релизы, ответы
+     * редакциям) подписаны пресс-службой с адресом этого ящика, а не тем, кто
+     * нажал «Отправить»: у админа в профиле служебное имя и личная почта.
+     */
+    private function signatureAuthor(EmailMessage $draft, ?User $author): ?User
+    {
+        $mailbox = $draft->mailbox;
+        if ($mailbox === null || ! $mailbox->isMarketingMailbox()) {
+            return $author;
+        }
+
+        return (new User())->forceFill([
+            'name' => (string) config('services.marketing.press.signature_name'),
+            'name_en' => (string) config('services.marketing.press.signature_name_en'),
+            'email' => (string) $mailbox->email,
+        ]);
     }
 
     /**

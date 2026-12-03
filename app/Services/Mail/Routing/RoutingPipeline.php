@@ -15,6 +15,7 @@ use App\Services\Mail\Routing\Handlers\PartialRemainderThreadHandler;
 use App\Services\Mail\Routing\Handlers\PostSaleOrderHandler;
 use App\Services\Mail\Routing\Handlers\PressReplyHandler;
 use App\Services\Mail\Routing\Handlers\LoopForwardHandler;
+use App\Services\Mail\Routing\Handlers\MarketingMailboxHandler;
 use App\Services\Mail\Routing\Handlers\NotInboundHandler;
 use App\Services\Mail\Routing\Handlers\OutboundHandler;
 use App\Services\Mail\Routing\Handlers\ProcurementMailboxHandler;
@@ -52,6 +53,8 @@ final class RoutingPipeline
         SupplierReplyHandler::class,
         // Ответ редакции на наш пресс-релиз — по треду рассылки, не заявка.
         PressReplyHandler::class,
+        // Ящик маркетинга (marketing@): остальная входящая — тоже не заявки.
+        MarketingMailboxHandler::class,
         CategorizeHandler::class,
         LinkToRequestHandler::class,
         // Тред закрытой после оплаты частичного КП заявки: письмо про остаток — в заявку-остаток (дальше как ответ в открытую).

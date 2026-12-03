@@ -64,6 +64,11 @@ class IncomingMailProcessor
             return null;
         }
 
+        // То же для ящика маркетинга: router отбивает раньше (MarketingMailboxHandler).
+        if ($mailbox !== null && $mailbox->isMarketingMailbox()) {
+            return null;
+        }
+
         // Defense-in-depth для стоп-листа: MailRouter уже отбивает blocked
         // ДО категоризации, но cron-команды `mail:create-requests` /
         // `mail:categorize` могут вызвать processIfRequest напрямую,

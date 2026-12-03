@@ -657,11 +657,16 @@ return [
         ],
         // Лента новостей отрасли для еженедельного дайджеста.
         'news_digest_feed' => env('MEDIA_NEWS_DIGEST_FEED', 'https://liftpages.ru/rss.xml'),
+        // Ящики маркетинга: входящая в них — не клиентские заявки (MarketingMailboxHandler).
+        'mailbox_emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('MARKETING_MAILBOX_EMAILS', 'marketing@myzip.ru'))))),
         // Пресс-релизы (медиаплан → «Пресс-релизы»): рассылка по базе СМИ.
         'press' => [
             // Ящик-отправитель по умолчанию (адрес Mailbox.email). Ответы редакций
             // приходят в него же и привязываются к релизу (PressReplyHandler).
-            'mailbox_email' => env('PRESS_MAILBOX_EMAIL', 'info@myzip.ru'),
+            'mailbox_email' => env('PRESS_MAILBOX_EMAIL', 'marketing@myzip.ru'),
+            // Подпись писем из ящиков маркетинга (OutgoingMailMimeBuilder::signatureAuthor).
+            'signature_name' => env('PRESS_SIGNATURE_NAME', 'Пресс-служба „Мой ЗиП“'),
+            'signature_name_en' => env('PRESS_SIGNATURE_NAME_EN', 'MyZip Press Office'),
             // Пауза между письмами рассылки, секунд: по письму в редакцию, а не
             // пачкой — пачка с одного адреса читается почтовиками как спам.
             'send_interval_seconds' => (int) env('PRESS_SEND_INTERVAL_SECONDS', 45),

@@ -68,6 +68,22 @@ class Mailbox extends Model
     }
 
     /**
+     * Ящик маркетинга (services.marketing.mailbox_emails, по умолчанию
+     * marketing@myzip.ru): с него рассылаются пресс-релизы, во входящие падают
+     * ответы редакций и рекламные предложения. Клиентские заявки из него
+     * автоматом НЕ создаются (MarketingMailboxHandler / IncomingMailProcessor).
+     */
+    public function isMarketingMailbox(): bool
+    {
+        $emails = array_map(
+            fn ($e) => mb_strtolower(trim((string) $e)),
+            (array) config('services.marketing.mailbox_emails', []),
+        );
+
+        return in_array(mb_strtolower((string) $this->email), $emails, true);
+    }
+
+    /**
      * Ящик снабжения: личный ящик, владелец которого — Снабжение и НЕ
      * request-handler. Вся входящая такого ящика идёт как переписка с
      * поставщиком (гейт в MailRouter/IncomingMailProcessor), клиентские заявки
