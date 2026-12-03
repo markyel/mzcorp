@@ -44,6 +44,8 @@ class AnalyzeRequestDialogJob implements ShouldQueue, ShouldBeUniqueUntilProcess
 
     public static function dispatchFor(int $requestId): void
     {
+        // Новые письма — и пошаговому разбору в тени (сам проверит, включён ли).
+        AdvanceRequestDialogJob::dispatchFor($requestId);
         if (! config('services.request_picture.dialog_enabled', true)) {
             return;
         }

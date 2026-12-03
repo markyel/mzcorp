@@ -1515,4 +1515,19 @@ return [
         ],
     ],
 
+    /*
+    | Пошаговый разбор переписки заявки (App\Services\Request\Dialog\RequestDialogService): письмо за письмом — суть
+    | письма, решающая модель, правила кода. В тени рядом с картиной: на план не влияет, «чей ход» сверяется командой
+    | requests:dialog-compare. На письмо три вызова модели (суть дважды, решение).
+    */
+    'request_dialog' => [
+        'enabled' => (bool) env('REQUEST_DIALOG_ENABLED', false),
+        'since' => env('REQUEST_DIALOG_SINCE', '2026-11-09'),
+        'model' => env('REQUEST_DIALOG_MODEL', 'gpt-4o-mini'),
+        // Картинок письма, которые смотрит модель «сути» (фото позиций, таблички, скриншоты).
+        'max_images' => (int) env('REQUEST_DIALOG_MAX_IMAGES', 6),
+        // Писем за один запуск задачи (остальные — следующим запуском).
+        'letters_per_run' => (int) env('REQUEST_DIALOG_LETTERS_PER_RUN', 6),
+    ],
+
 ];
