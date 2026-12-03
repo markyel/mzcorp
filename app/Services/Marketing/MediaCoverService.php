@@ -32,6 +32,9 @@ class MediaCoverService
 
     private const DIR = 'media-covers';
 
+    /** Сцена с моделью календаря: доля высоты картинки над плашкой — детали модель ставит на 72–80% высоты. */
+    private const KEEP_ABOVE = 0.85;
+
     public function __construct(
         private readonly OpenAIChatService $openai,
         private readonly OpenAIImageService $images,
@@ -68,7 +71,7 @@ class MediaCoverService
             // День выпуска + заголовок: еженедельная тема меняет сюжет от выпуска к выпуску, два поста одного дня — разные.
             $seed = (int) now()->format('z') + (int) (crc32($title) % 97);
             $jpeg = $scene !== null
-                ? $this->compose($scene['image'], $title, fitObjects: $scene['studio'])
+                ? $this->compose($scene['image'], $title, fitObjects: $scene['studio'], keepAbove: $scene['studio'] ? null : self::KEEP_ABOVE)
                 : $this->compose($this->images->generate($this->scenePrompt($catalog
                     ? self::motif($source, $seed).' '.self::LIGHTING[$seed % count(self::LIGHTING)]
                     : $this->scene($title, $body, $source, self::motif($source, $seed), self::LIGHTING[$seed % count(self::LIGHTING)]))), $title);
@@ -204,8 +207,10 @@ class MediaCoverService
      * $fitObjects — сцена из деталей на однотонном фоне: детали находим по
      * отличию от фона и кадрируем крупно — сверху небольшой отступ, низ чуть
      * заходит под плашку, крайние детали могут быть слегка подрезаны.
+     *
+     * $keepAbove — сцена с моделью календаря: доля высоты картинки, которая должна остаться над плашкой (см. liftScene).
      */
-    public function compose(string $image, string $title, bool $fitObjects = false): string
+    public function compose(string $image, string $title, bool $fitObjects = false, ?float $keepAbove = null): string
     {
         $src = @imagecreatefromstring($image);
         if ($src === false) {
@@ -238,10 +243,14 @@ class MediaCoverService
         $plateTop = $h - $plateH;
 
         $img = imagecreatetruecolor($w, $h);
-        [$sx, $sy, $sw, $sh] = $fitObjects
-            ? $this->objectsFrame($src, $plateTop)
-            : self::coverFrame(imagesx($src), imagesy($src), $w, $h);
-        imagecopyresampled($img, $src, 0, 0, $sx, $sy, $w, $h, $sw, $sh);
+        if ($keepAbove !== null) {
+            self::liftScene($img, $src, $plateTop, $keepAbove);
+        } else {
+            [$sx, $sy, $sw, $sh] = $fitObjects
+                ? $this->objectsFrame($src, $plateTop)
+                : self::coverFrame(imagesx($src), imagesy($src), $w, $h);
+            imagecopyresampled($img, $src, 0, 0, $sx, $sy, $w, $h, $sw, $sh);
+        }
         imagedestroy($src);
 
         // Матовое стекло: размытая подложка + полупрозрачный тёмный слой.
@@ -325,6 +334,36 @@ class MediaCoverService
         $cy = max(0, min($cy, $sh - $ch));
 
         return [$cx, $cy, min($cw, $sw), min($ch, $sh)];
+    }
+
+    /**
+     * Сцена с моделью календаря: детали модель ставит на 72–80% высоты кадра — ровно на плашку (пробы 03.12.2026,
+     * промптом не сдвигается). Картинку уменьшаем и прижимаем к верху так, чтобы над плашкой осталась доля $keep её
+     * высоты; поля по бокам и снизу — та же картинка, сильно размытая и чуть притушенная.
+     */
+    private static function liftScene(\GdImage $img, \GdImage $src, int $plateTop, float $keep): void
+    {
+        [$sx, $sy, $sw, $sh] = self::coverFrame(imagesx($src), imagesy($src), self::W, self::H);
+        $s = min(1.0, $plateTop / ($keep * self::H));
+
+        // Размытие уменьшением: в 8 раз меньше, несколько проходов, обратно через промежуточный размер — без «квадратиков».
+        $small = imagecreatetruecolor(intdiv(self::W, 8), intdiv(self::H, 8));
+        imagecopyresampled($small, $src, 0, 0, $sx, $sy, imagesx($small), imagesy($small), $sw, $sh);
+        for ($i = 0; $i < 6; $i++) {
+            imagefilter($small, IMG_FILTER_GAUSSIAN_BLUR);
+        }
+        $mid = imagescale($small, intdiv(self::W, 2), intdiv(self::H, 2), IMG_BICUBIC);
+        imagedestroy($small);
+        for ($i = 0; $i < 4; $i++) {
+            imagefilter($mid, IMG_FILTER_GAUSSIAN_BLUR);
+        }
+        imagecopyresampled($img, $mid, 0, 0, 0, 0, self::W, self::H, imagesx($mid), imagesy($mid));
+        imagedestroy($mid);
+        imagefilledrectangle($img, 0, 0, self::W, self::H, imagecolorallocatealpha($img, 0, 0, 0, 90));
+
+        $dw = (int) round(self::W * $s);
+        $dh = (int) round(self::H * $s);
+        imagecopyresampled($img, $src, intdiv(self::W - $dw, 2), 0, $sx, $sy, $dw, $dh, $sw, $sh);
     }
 
     /**

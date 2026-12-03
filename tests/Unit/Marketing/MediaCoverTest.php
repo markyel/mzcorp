@@ -251,6 +251,22 @@ class MediaCoverTest extends TestCase
         $this->assertLessThan(150, (imagecolorat($img, 1400, 1000) >> 16) & 255);
     }
 
+    public function test_calendar_scene_is_lifted_above_the_plate(): void
+    {
+        // Детали модель ставит на ~80% высоты — тёмная полоса там.
+        $src = imagecreatetruecolor(1536, 1024);
+        imagefill($src, 0, 0, imagecolorallocate($src, 200, 200, 200));
+        imagefilledrectangle($src, 600, 800, 936, 830, imagecolorallocate($src, 20, 20, 20));
+        ob_start();
+        imagejpeg($src, null, 95);
+        $jpeg = (string) ob_get_clean();
+
+        $img = imagecreatefromstring(app(MediaCoverService::class)->compose($jpeg, 'Поступления на склад', keepAbove: 0.85));
+
+        // Полоса поднялась над плашкой (её верх ~775 при одной строке) и не затемнена.
+        $this->assertLessThan(60, (imagecolorat($img, 768, 725) >> 16) & 255);
+    }
+
     public function test_short_preposition_does_not_hang_at_line_end(): void
     {
         $wrap = new \ReflectionMethod(MediaCoverService::class, 'wrap');
@@ -328,6 +344,7 @@ class MediaCoverTest extends TestCase
         $two = CalendarModelCoverService::prompt('bins', 2, [2 => 4.7, 3 => 0.0]);
 
         $this->assertStringContainsString('exactly 2 people', $two);
+        $this->assertStringContainsString('Exactly one of the parts is in her hand', $two);
         $this->assertStringContainsString('One of the women stands beside the rack', $two);
         $this->assertStringContainsString('the part from reference 3 is about the size of a fist', $two);
         $this->assertStringNotContainsString('From smallest to largest', $two);
