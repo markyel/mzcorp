@@ -50,16 +50,19 @@ class RouterAiGateway
     }
 
     /**
-     * Сбой RouterAI: нет ответа (соединение, таймаут) — пауза сразу; 5xx/429 — со второго подряд.
+     * Сбой RouterAI: нет ответа (соединение, таймаут) или нет денег (402) — пауза сразу; 5xx/429 — со второго подряд.
      * Прочие ошибки (400 «модель не принимает параметр», пустой ответ) — проблема запроса, не канала.
      */
     public static function recordFailure(?Response $response, string $why): void
     {
         try {
-            if ($response !== null && ! ($response->serverError() || $response->status() === 429)) {
+            // 402 — нет денег на счёте: пауза сразу. 03.12.2026 без неё каждый из 643 запросов сначала стучался в
+            // RouterAI, потом шёл в обход; баланс общий с соседним проектом — пополнят, через паузу RouterAI снова в деле.
+            $noMoney = $response?->status() === 402;
+            if ($response !== null && ! $noMoney && ! ($response->serverError() || $response->status() === 429)) {
                 return;
             }
-            if ($response !== null) {
+            if ($response !== null && ! $noMoney) {
                 $failures = (int) Cache::get(self::FAILURES_KEY, 0) + 1;
                 Cache::put(self::FAILURES_KEY, $failures, now()->addMinutes(10));
                 if ($failures < 2) {
@@ -70,7 +73,7 @@ class RouterAiGateway
             Cache::put(self::DOWN_KEY, now()->toIso8601String(), now()->addMinutes($minutes));
             Cache::forget(self::FAILURES_KEY);
             if (Cache::add('routerai:down:noticed', now()->toIso8601String(), now()->addHour())) {
-                Log::error('RouterAI unavailable — requests go straight to OpenAI', ['minutes' => $minutes, 'why' => mb_substr($why, 0, 300)]);
+                Log::error('RouterAI unavailable — requests go the reserve way', ['minutes' => $minutes, 'why' => mb_substr($why, 0, 300)]);
             }
         } catch (Throwable) {
         }

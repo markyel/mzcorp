@@ -172,6 +172,40 @@ class RouterAiGatewayTest extends TestCase
         $this->assertTrue(RouterAiGateway::isDown());
     }
 
+    public function test_no_money_trips_the_breaker_at_once(): void
+    {
+        \Illuminate\Support\Facades\Cache::flush();
+        Http::fake(['router.test/*' => Http::response(['error' => ['message' => 'Недостаточно средств на балансе', 'code' => 402]], 402)]);
+
+        RouterAiGateway::recordFailure(Http::get('https://router.test/x'), '402');
+
+        $this->assertTrue(RouterAiGateway::isDown());
+    }
+
+    public function test_without_direct_routes_a_router_failure_goes_to_the_reserve_not_to_the_proxies(): void
+    {
+        // Решение заказчика 03.12.2026: всё через RouterAI; его отказ — резерв Reg.cloud, в прокси OpenAI не ходим.
+        \Illuminate\Support\Facades\Cache::flush();
+        config([
+            'services.openai.direct' => false,
+            'services.openai.base_url' => 'https://proxy.test', 'services.openai.base_urls' => 'https://proxy.test,https://ai3.test',
+            'services.openai.fallback.api_key' => 'reserve', 'services.openai.fallback.base_url' => 'https://reserve.test',
+            'services.openai.fallback.default_model' => 'deepseek-v4.1-flash',
+        ]);
+        Http::fake([
+            'router.test/*' => Http::response(['error' => ['message' => 'Insufficient balance', 'code' => 402]], 402),
+            'reserve.test/*' => Http::response(['model' => 'deepseek-v4.1-flash', 'choices' => [['message' => ['content' => 'из резерва']]], 'usage' => []]),
+            '*' => Http::response(['choices' => [['message' => ['content' => 'от прокси']]]]),
+        ]);
+
+        $this->assertSame('из резерва', app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => 'да?']], 'gpt-4o')['content']);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'proxy.test') || str_contains($r->url(), 'ai3.test'));
+        $this->assertTrue(RouterAiGateway::isDown());
+
+        $this->artisan('llm:probe-routes')->expectsOutputToContain('выключены')->assertSuccessful();
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'ai3.test'));
+    }
+
     public function test_request_errors_do_not_trip_the_breaker(): void
     {
         \Illuminate\Support\Facades\Cache::flush();

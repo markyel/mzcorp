@@ -172,9 +172,12 @@ class OutboundToneAuditService
         foreach ($letters->chunk(self::BATCH)->values()->chunk(max(1, $concurrency)) as $wave) {
             $wave = $wave->values();
             $router = $this->viaRouterAi();
-            $responses = Http::pool(fn (Pool $pool) => $wave->map(
-                fn (Collection $batch, int $i) => $this->request($pool->as((string) $i), $system, $batch, $model)
-            )->all());
+            // RouterAI на паузе, а прямые маршруты к OpenAI выключены (03.12.2026) — пачки сразу обычным путём (резерв).
+            $responses = $router || \App\Services\AI\OpenAIProxyPool::directEnabled()
+                ? Http::pool(fn (Pool $pool) => $wave->map(
+                    fn (Collection $batch, int $i) => $this->request($pool->as((string) $i), $system, $batch, $model)
+                )->all())
+                : [];
 
             foreach ($wave as $i => $batch) {
                 $res = $responses[(string) $i] ?? null;

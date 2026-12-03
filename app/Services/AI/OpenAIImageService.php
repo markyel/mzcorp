@@ -114,6 +114,10 @@ class OpenAIImageService
             ];
         }
 
+        // Прямые маршруты к OpenAI выключены (03.12.2026) — только RouterAI; у резерва Reg.cloud картинок нет.
+        if (! OpenAIProxyPool::directEnabled()) {
+            return $targets;
+        }
         // Первый маршрут очереди (OpenAIProxyPool): картинку по маршрутам не перебираем — она долгая и платная.
         $route = app(OpenAIProxyPool::class)->current();
         $targets[] = [

@@ -124,6 +124,10 @@ return [
         'base_urls' => env('OPENAI_BASE_URLS', ''),
         'direct_proxies' => env('OPENAI_DIRECT_PROXIES', ''),
         'proxy_key' => env('OPENAI_PROXY_KEY', ''),
+        // Прямые маршруты к OpenAI (прокси выше) — выключены (решение заказчика 03.12.2026): всё через RouterAI, его
+        // отказ — сразу резервный шлюз Reg.cloud. 03.12 у RouterAI кончились деньги, и 643 запроса ушли в прокси ai3
+        // с лимитом 20 запросов — почти все получили отказ. Включить обратно — OPENAI_DIRECT_ENABLED=true.
+        'direct' => (bool) env('OPENAI_DIRECT_ENABLED', false),
         // Цены для учёта расхода (ai:usage), $ за 1 млн токенов: [вход, выход, кэшированный вход].
         // Модели шлюза Beget — его рублёвые цены, переведённые по ~81 ₽/$ (21.10.2026).
         'prices' => [

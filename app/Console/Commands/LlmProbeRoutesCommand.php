@@ -23,6 +23,12 @@ class LlmProbeRoutesCommand extends Command
 
     public function handle(OpenAIProxyPool $pool, OpenAIRouteJournal $journal): int
     {
+        // Прямые маршруты выключены (03.12.2026) — опрашивать нечего: проба сама ходила в прокси каждые 15 минут.
+        if (! OpenAIProxyPool::directEnabled()) {
+            $this->line('Прямые маршруты к OpenAI выключены (OPENAI_DIRECT_ENABLED=false) — всё идёт через RouterAI и резерв.');
+
+            return self::SUCCESS;
+        }
         $routes = $pool->routes();
         if (! $this->option('show')) {
             foreach ($routes as $route) {

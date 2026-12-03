@@ -18,10 +18,19 @@ use Throwable;
  * помечается мёртвым. Ошибка самого OpenAI (нет денег, плохой запрос, перегрузка) не переключает:
  * через другой маршрут ответ был бы тот же. Отказали все — решает вызывающий: резервный шлюз
  * (OpenAIFallbackGateway) или ошибка.
+ *
+ * С 03.12.2026 прямые маршруты выключены (services.openai.direct): запрос сразу «без связи», и вызывающий идёт
+ * в резервный шлюз — всё через RouterAI, а его отказ — Reg.cloud.
  */
 class OpenAIProxyPool
 {
     public function __construct(private readonly OpenAIRouteJournal $journal) {}
+
+    /** Прямые маршруты к OpenAI включены (OPENAI_DIRECT_ENABLED). */
+    public static function directEnabled(): bool
+    {
+        return (bool) config('services.openai.direct', false);
+    }
 
     /**
      * Адреса прокси по приоритету: OPENAI_BASE_URLS, иначе один OPENAI_BASE_URL.
@@ -99,6 +108,9 @@ class OpenAIProxyPool
      */
     public function request(callable $send): array
     {
+        if (! self::directEnabled()) {
+            return [null, new ConnectionException('OpenAI direct routes are off (OPENAI_DIRECT_ENABLED=false)')];
+        }
         $response = null;
         $error = null;
         foreach ($this->candidates() as $route) {
