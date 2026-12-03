@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<!-- myzipcalendar.ru/archive/ — архив фирменных календарей Мой ЗиП: по одной странице за год, 2013–2026.
+     Стиль как у лендинга (../index.html). Страницы отрисованы из PDF-макетов архива и обрезаны по формату A2.
+     Листы под 18+: показываются после подтверждения возраста (флаг в localStorage). Просмотр — встроенный <dialog>. -->
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Календари Мой ЗиП 2013–2026 — архив</title>
+    <meta name="description" content="Архив фирменных календарей Мой ЗиП: по одной странице из каждого выпуска с 2013 года. Пятнадцатый календарь — на 2027 год.">
+    <meta property="og:title" content="Календари Мой ЗиП 2013–2026 — архив">
+    <meta property="og:description" content="Четырнадцать выпусков легендарного календаря поставщика запчастей для лифтов и эскалаторов.">
+    <meta property="og:image" content="https://myzipcalendar.ru/archive/img/2026-sm.jpg">
+    <meta property="og:url" content="https://myzipcalendar.ru/archive/">
+    <link rel="icon" href="../logo.svg" type="image/svg+xml">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap&subset=cyrillic" rel="stylesheet">
+    <style>
+        :root {
+            --red: #e94a4b;
+            --red-dark: #d23b3c;
+            --dark: #373d53;
+            --ink: #050505;
+            --muted: #6b7080;
+            --line: #e6e8ec;
+            --soft: #f6f7f8;
+            --footer: #23272a;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: Roboto, Arial, sans-serif; color: var(--ink); background: #fff; font-size: 16px; line-height: 1.55; }
+        a { color: inherit; }
+        .wrap { max-width: 1110px; margin: 0 auto; padding-inline: 20px; }
+
+        .top { border-bottom: 1px solid var(--line); background: #fff; }
+        .top .wrap { display: flex; align-items: center; gap: 16px; padding-block: 14px; flex-wrap: wrap; }
+        .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+        .brand img { width: 52px; height: auto; display: block; }
+        .brand b { display: block; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: var(--dark); }
+        .brand span { display: block; font-size: 13px; color: var(--muted); }
+        .contacts { margin-left: auto; display: flex; gap: 20px; flex-wrap: wrap; font-size: 15px; font-weight: 500; }
+        .contacts a { text-decoration: none; white-space: nowrap; }
+        .contacts a:hover { color: var(--red); }
+
+        .hero { background: var(--soft); }
+        .hero .wrap { padding-block: 48px 40px; }
+        .eyebrow { display: inline-block; font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--red); margin-bottom: 14px; }
+        h1 { margin: 0 0 14px; font-size: clamp(30px, 4.4vw, 46px); line-height: 1.12; font-weight: 500; color: var(--dark); text-wrap: balance; }
+        h1 em { font-style: normal; color: var(--red); }
+        .lead { margin: 0; font-size: 18px; color: #3d4252; max-width: 44em; }
+        .back { display: inline-block; margin-top: 20px; font-size: 15px; font-weight: 500; color: var(--red); text-decoration: none; }
+        .back:hover { text-decoration: underline; }
+
+        section.block { padding-block: 48px; }
+        .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 28px 20px; }
+        .card button { all: unset; cursor: zoom-in; display: block; width: 100%; border-radius: 6px; overflow: hidden; position: relative;
+                       box-shadow: 0 14px 30px -16px rgba(55, 61, 83, .45), 0 1px 4px rgba(55, 61, 83, .08); background: var(--line); aspect-ratio: 420 / 594; }
+        .card img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .25s, filter .25s; }
+        .card button:hover img { transform: scale(1.03); }
+        .card button:focus-visible { outline: 3px solid rgba(233, 74, 75, .55); outline-offset: 3px; }
+        .card .y { display: flex; align-items: baseline; gap: 10px; margin-top: 12px; }
+        .card .y b { font-size: 22px; font-weight: 700; color: var(--dark); letter-spacing: -0.01em; }
+        .card .y i { width: 22px; height: 3px; background: var(--red); flex: none; transform: translateY(-5px); }
+        .card p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+
+        /* Следующий выпуск — 2027: карточка-приглашение. */
+        .card.next .tease { aspect-ratio: 420 / 594; border-radius: 6px; background: var(--dark); color: #fff; display: flex; flex-direction: column;
+                            justify-content: flex-end; padding: 22px; text-decoration: none; position: relative; overflow: hidden; }
+        .card.next .tease::before { content: ""; position: absolute; top: 12px; left: 22px; right: 22px; height: 10px;
+                                    background: radial-gradient(circle, rgba(255,255,255,.55) 3px, transparent 3.5px) 0 50% / 18px 10px repeat-x; }
+        .card.next .tease strong { font-size: 54px; font-weight: 300; line-height: 1; letter-spacing: -0.03em; }
+        .card.next .tease span { margin-top: 10px; font-size: 15px; color: #d9dbe2; }
+        .card.next .tease em { margin-top: 16px; font-style: normal; font-weight: 500; color: #fff; background: var(--red); border-radius: 5px; padding: 10px 14px; align-self: flex-start; }
+        .card.next .tease:hover em { background: var(--red-dark); }
+
+        /* До подтверждения возраста листы размыты. */
+        body:not(.adult) .card button img { filter: blur(18px) saturate(.7); transform: scale(1.1); }
+        .gate { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 20px 22px; margin-bottom: 28px;
+                display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+        .gate b { font-size: 22px; color: var(--red); }
+        .gate p { margin: 0; flex: 1 1 320px; color: #3d4252; font-size: 15px; }
+        .gate button { font: inherit; font-weight: 500; padding: 12px 22px; border-radius: 5px; border: 2px solid var(--red); background: var(--red); color: #fff; cursor: pointer; }
+        .gate button:hover { background: var(--red-dark); border-color: var(--red-dark); }
+        body.adult .gate { display: none; }
+
+        .press { background: var(--soft); }
+        .press p { margin: 0 0 8px; color: #3d4252; max-width: 46em; }
+        .press a { color: var(--red); }
+
+        dialog { border: 0; padding: 0; background: transparent; max-width: min(94vw, 760px); max-height: 94vh; }
+        dialog::backdrop { background: rgba(20, 22, 30, .86); }
+        dialog img { display: block; max-width: 100%; max-height: 86vh; width: auto; height: auto; border-radius: 4px; margin: 0 auto; }
+        dialog .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; color: #fff; font-size: 15px; }
+        dialog .bar button { font: inherit; color: #fff; background: rgba(255,255,255,.14); border: 0; border-radius: 5px; padding: 8px 14px; cursor: pointer; }
+        dialog .bar button:hover { background: rgba(255,255,255,.26); }
+
+        footer { background: var(--footer); color: #c9ccd3; font-size: 14px; }
+        footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; justify-content: space-between; padding-block: 28px; }
+        footer a { color: #fff; text-decoration: none; }
+        footer a:hover { color: var(--red); }
+        footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
+
+        @media (max-width: 860px) {
+            .contacts { margin-left: 0; flex: 1 1 100%; min-width: 0; gap: 6px 16px; font-size: 14px; }
+            .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }
+        }
+        @media (prefers-reduced-motion: reduce) { .card img { transition: none; } }
+        a:focus-visible, button:focus-visible { outline: 3px solid rgba(233, 74, 75, .45); outline-offset: 2px; }
+    </style>
+</head>
+<body>
+<header class="top">
+    <div class="wrap">
+        <a class="brand" href="https://www.myzip.ru/">
+            <img src="../logo.svg" alt="Мой ЗиП">
+            <span><b>Мой ЗиП</b><span>Запчасти для лифтов и эскалаторов</span></span>
+        </a>
+        <nav class="contacts" aria-label="Контакты">
+            <a href="tel:+74955653772">+7 (495) 565-37-72</a>
+            <a href="tel:88003336472">8 (800) 333-64-72</a>
+            <a href="mailto:info@myzip.ru">info@myzip.ru</a>
+        </nav>
+    </div>
+</header>
+
+<main>
+    <section class="hero">
+        <div class="wrap">
+            <span class="eyebrow">Архив календарей</span>
+            <h1>Календари Мой ЗиП <em>2013–2026</em></h1>
+            <p class="lead">С 2013 года мы каждый год выпускаем фирменный настенный календарь — и ни разу не повторились. Здесь по одной странице из каждого выпуска. Пятнадцатый календарь — на 2027 год — уже готовится.</p>
+            <a class="back" href="../">← Получить календарь 2027</a>
+        </div>
+    </section>
+
+    <section class="block">
+        <div class="wrap">
+            <div class="gate" role="region" aria-label="Возрастное ограничение">
+                <b>18+</b>
+                <p>Часть календарей содержит откровенные фотографии. Подтвердите, что вам исполнилось 18 лет, чтобы посмотреть страницы.</p>
+                <button type="button" id="adult">Мне есть 18</button>
+            </div>
+
+            <ul class="grid">
+                <li class="card"><button type="button" data-full="img/2013.jpg" aria-label="Календарь 2013, май"><img src="img/2013-sm.jpg" alt="Страница календаря Мой ЗиП 2013" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2013</b></div><p>Первый выпуск: боди-арт в фирменных цветах</p></li>
+                <li class="card"><button type="button" data-full="img/2014.jpg" aria-label="Календарь 2014, январь"><img src="img/2014-sm.jpg" alt="Страница календаря Мой ЗиП 2014" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2014</b></div><p>Металлический боди-арт с цепями и деталями</p></li>
+                <li class="card"><button type="button" data-full="img/2015.jpg" aria-label="Календарь 2015, март"><img src="img/2015-sm.jpg" alt="Страница календаря Мой ЗиП 2015" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2015</b></div><p>Домашний уют: запчасти на кухне и в гостиной</p></li>
+                <li class="card"><button type="button" data-full="img/2016.jpg" aria-label="Календарь 2016, апрель"><img src="img/2016-sm.jpg" alt="Страница календаря Мой ЗиП 2016" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2016</b></div><p>Униформа Мой ЗиП: эскалаторы и машинные залы</p></li>
+                <li class="card"><button type="button" data-full="img/2017.jpg" aria-label="Календарь 2017, февраль"><img src="img/2017-sm.jpg" alt="Страница календаря Мой ЗиП 2017" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2017</b></div><p>Мозаика из запчастей</p></li>
+                <li class="card"><button type="button" data-full="img/2018.jpg" aria-label="Календарь 2018, июнь"><img src="img/2018-sm.jpg" alt="Страница календаря Мой ЗиП 2018" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2018</b></div><p>Среди складских стеллажей</p></li>
+                <li class="card"><button type="button" data-full="img/2019.jpg" aria-label="Календарь 2019, июль"><img src="img/2019-sm.jpg" alt="Страница календаря Мой ЗиП 2019" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2019</b></div><p>Графичный боди-арт: узоры из деталей</p></li>
+                <li class="card"><button type="button" data-full="img/2020.jpg" aria-label="Календарь 2020, июль"><img src="img/2020-sm.jpg" alt="Страница календаря Мой ЗиП 2020" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2020</b></div><p>Пин-ап в мастерской</p></li>
+                <li class="card"><button type="button" data-full="img/2021.jpg" aria-label="Календарь 2021, ноябрь"><img src="img/2021-sm.jpg" alt="Страница календаря Мой ЗиП 2021" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2021</b></div><p>Неоновый боди-арт</p></li>
+                <li class="card"><button type="button" data-full="img/2022.jpg" aria-label="Календарь 2022, декабрь"><img src="img/2022-sm.jpg" alt="Страница календаря Мой ЗиП 2022" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2022</b></div><p>Спортзал: запчасти вместо гантелей</p></li>
+                <li class="card"><button type="button" data-full="img/2023.jpg" aria-label="Календарь 2023, декабрь"><img src="img/2023-sm.jpg" alt="Страница календаря Мой ЗиП 2023" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2023</b></div><p>Студийная пластика и лифтовые детали</p></li>
+                <li class="card"><button type="button" data-full="img/2024.jpg" aria-label="Календарь 2024, февраль"><img src="img/2024-sm.jpg" alt="Страница календаря Мой ЗиП 2024" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2024</b></div><p>Русский стиль: народные костюмы</p></li>
+                <li class="card"><button type="button" data-full="img/2025.jpg" aria-label="Календарь 2025, март"><img src="img/2025-sm.jpg" alt="Страница календаря Мой ЗиП 2025" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2025</b></div><p>Цветные драпировки</p></li>
+                <li class="card"><button type="button" data-full="img/2026.jpg" aria-label="Календарь 2026, обложка"><img src="img/2026-sm.jpg" alt="Обложка календаря Мой ЗиП 2026" width="440" height="622" loading="lazy"></button>
+                    <div class="y"><i></i><b>2026</b></div><p>Ретроспектива и первые видео по QR-кодам</p></li>
+                <li class="card next">
+                    <a class="tease" href="../"><strong>2027</strong><span>Пятнадцатый календарь. Тираж ограничен.</span><em>Получить календарь</em></a>
+                    <div class="y"><i></i><b>2027</b></div><p>Новый дизайн, формат A2, видео на каждом листе</p></li>
+            </ul>
+        </div>
+    </section>
+
+    <section class="block press">
+        <div class="wrap">
+            <h2 style="margin:0 0 14px;font-size:clamp(22px,2.6vw,28px);font-weight:500;color:var(--dark)">Для прессы</h2>
+            <p>Изображения со страницы можно использовать в публикациях о календаре Мой ЗиП с указанием источника.</p>
+            <p>Пресс-служба: <a href="mailto:info@myzip.ru">info@myzip.ru</a>, <a href="tel:+74955653772">+7 (495) 565-37-72</a>.</p>
+        </div>
+    </section>
+</main>
+
+<dialog id="view" aria-label="Страница календаря">
+    <img id="view-img" alt="">
+    <div class="bar"><span id="view-cap"></span><span><button type="button" id="prev" aria-label="Предыдущий год">←</button> <button type="button" id="next" aria-label="Следующий год">→</button> <button type="button" id="close">Закрыть</button></span></div>
+</dialog>
+
+<footer>
+    <div class="wrap">
+        <span>© ООО «Мой Лифт» · Мой ЗиП — запчасти для лифтов и эскалаторов</span>
+        <span class="links">
+            <a href="../">Календарь 2027</a>
+            <a href="https://www.myzip.ru/">myzip.ru</a>
+            <a href="https://www.mylift.ru/">mylift.ru</a>
+        </span>
+    </div>
+</footer>
+
+<script>
+(function () {
+    var KEY = 'myzipcal-adult';
+    function isAdult() { try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
+    function setAdult() { try { localStorage.setItem(KEY, '1'); } catch (e) {} document.body.classList.add('adult'); }
+    if (isAdult()) document.body.classList.add('adult');
+    document.getElementById('adult').addEventListener('click', setAdult);
+
+    var cards = Array.prototype.slice.call(document.querySelectorAll('.card button[data-full]'));
+    var dlg = document.getElementById('view'), img = document.getElementById('view-img'), cap = document.getElementById('view-cap');
+    var current = 0;
+    function show(i) {
+        current = (i + cards.length) % cards.length;
+        var b = cards[current];
+        img.src = b.getAttribute('data-full');
+        img.alt = b.getAttribute('aria-label');
+        cap.textContent = b.getAttribute('aria-label');
+    }
+    cards.forEach(function (b, i) {
+        b.addEventListener('click', function () {
+            if (!document.body.classList.contains('adult')) { document.querySelector('.gate').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+            show(i);
+            if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+        });
+    });
+    document.getElementById('prev').addEventListener('click', function () { show(current - 1); });
+    document.getElementById('next').addEventListener('click', function () { show(current + 1); });
+    document.getElementById('close').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft') show(current - 1);
+        if (e.key === 'ArrowRight') show(current + 1);
+    });
+})();
+</script>
+</body>
+</html>
