@@ -42,9 +42,10 @@ class AdoptQuotePartsRfqsCommand extends Command
                 continue;
             }
             $sentAt = isset($snapshot['sent_at']) ? Carbon::parse($snapshot['sent_at']) : null;
-            $twin = $this->twin($remoteId, $sentAt);
             $ref = trim((string) ($snapshot['external_ref'] ?? ''));
-            $requestId = ($ref !== '' ? RequestModel::query()->where('internal_code', $ref)->value('id') : null) ?? $twin?->request_id;
+            $byRef = $ref !== '' ? RequestModel::query()->where('internal_code', $ref)->value('id') : null;
+            $twin = $this->twin($remoteId, $sentAt, $byRef);
+            $requestId = $byRef ?? $twin?->request_id;
             $line = sprintf('#%d %s %s → заявка %s, автор %s, двойник %s', $remoteId, $snapshot['tag'] ?? '', $ref ?: '—',
                 $requestId ?? 'не найдена', $twin?->created_by_user_id ?? '—', $twin?->tag ?? 'нет');
             if ($requestId === null) {
@@ -79,11 +80,17 @@ class AdoptQuotePartsRfqsCommand extends Command
         return self::SUCCESS;
     }
 
-    /** Запрос, созданный повтором: следующий номер в QuoteParts, отправлен в пределах 2 минут. */
-    private function twin(int $remoteId, ?Carbon $sentAt): ?QuotePartsRfq
+    /**
+     * Запрос, созданный повтором: той же заявки и отправлен в пределах 2 минут; заявка неизвестна — следующие номера
+     * в QuoteParts (соседний номер мог быть запросом другой заявки той же минуты).
+     */
+    private function twin(int $remoteId, ?Carbon $sentAt, ?int $requestId): ?QuotePartsRfq
     {
-        return QuotePartsRfq::query()->whereBetween('remote_id', [$remoteId + 1, $remoteId + 5])->orderBy('remote_id')->get()
-            ->first(fn (QuotePartsRfq $r) => $sentAt === null || ! isset($r->snapshot['sent_at'])
-                || abs(Carbon::parse($r->snapshot['sent_at'])->diffInSeconds($sentAt)) <= 120);
+        $near = fn (QuotePartsRfq $r) => $sentAt === null || ! isset($r->snapshot['sent_at'])
+            || abs(Carbon::parse($r->snapshot['sent_at'])->diffInSeconds($sentAt)) <= 120;
+
+        return $requestId !== null
+            ? QuotePartsRfq::query()->where('request_id', $requestId)->where('remote_id', '>', $remoteId)->orderBy('remote_id')->get()->first($near)
+            : QuotePartsRfq::query()->whereBetween('remote_id', [$remoteId + 1, $remoteId + 5])->orderBy('remote_id')->get()->first($near);
     }
 }
