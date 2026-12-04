@@ -87,24 +87,9 @@ class SystemNotificationMailer
         }
     }
 
+    /** Настроенный общий ящик, а если он отключён (на проде mail@) — первый живой общий, кроме маркетинга (info@). */
     private function sharedMailbox(): ?Mailbox
     {
-        $sharedEmail = (string) config('services.mail_outbound.shared_email', 'mail@myzip.ru');
-
-        $mailbox = Mailbox::query()
-            ->whereRaw('LOWER(email) = ?', [mb_strtolower($sharedEmail)])
-            ->where('is_active', true)
-            ->first();
-        if ($mailbox !== null && $mailbox->canSendOutbound()) {
-            return $mailbox;
-        }
-
-        // Настроенный общий ящик отключён (на проде mail@ выключен, живой —
-        // info@): берём любой активный shared-ящик, способный отправлять.
-        return Mailbox::query()
-            ->where('type', \App\Enums\MailboxType::Shared->value)
-            ->where('is_active', true)
-            ->get()
-            ->first(fn (Mailbox $m) => $m->canSendOutbound());
+        return Mailbox::systemSender();
     }
 }

@@ -84,6 +84,24 @@ class Mailbox extends Model
     }
 
     /**
+     * С какого ящика уходят служебные письма (коды бота, уведомления, отчёты): services.mail_outbound.shared_email,
+     * а если он выключен (на проде mail@ выключен) — первый по номеру активный общий ящик, кроме маркетинга.
+     * 03.12.2026 появился общий marketing@, без порядка база стала отдавать его первым — коды подтверждения бота
+     * и ответы на них пошли через ящик пресс-службы.
+     */
+    public static function systemSender(): ?self
+    {
+        $sharedEmail = (string) config('services.mail_outbound.shared_email', 'mail@myzip.ru');
+        $mailbox = self::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($sharedEmail)])->where('is_active', true)->first();
+        if ($mailbox !== null && $mailbox->canSendOutbound()) {
+            return $mailbox;
+        }
+
+        return self::query()->where('type', MailboxType::Shared->value)->where('is_active', true)->orderBy('id')->get()
+            ->first(fn (self $m) => ! $m->isMarketingMailbox() && $m->canSendOutbound());
+    }
+
+    /**
      * Ящик снабжения: личный ящик, владелец которого — Снабжение и НЕ
      * request-handler. Вся входящая такого ящика идёт как переписка с
      * поставщиком (гейт в MailRouter/IncomingMailProcessor), клиентские заявки

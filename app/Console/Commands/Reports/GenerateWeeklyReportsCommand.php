@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands\Reports;
 
-use App\Enums\MailboxType;
 use App\Models\Mailbox;
 use App\Models\WeeklyReport;
 use App\Services\Mail\OutgoingMailSender;
@@ -111,14 +110,7 @@ class GenerateWeeklyReportsCommand extends Command
 
     private function sharedMailbox(): ?Mailbox
     {
-        $sharedEmail = (string) config('services.mail_outbound.shared_email', 'mail@myzip.ru');
-        $mailbox = Mailbox::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($sharedEmail)])
-            ->where('is_active', true)->first();
-        if ($mailbox !== null && $mailbox->canSendOutbound()) {
-            return $mailbox;
-        }
-
-        return Mailbox::query()->where('type', MailboxType::Shared->value)->where('is_active', true)
-            ->get()->first(fn (Mailbox $m) => $m->canSendOutbound());
+        // Тот же ящик, что у служебных писем: не маркетинг (Mailbox::systemSender).
+        return Mailbox::systemSender();
     }
 }
