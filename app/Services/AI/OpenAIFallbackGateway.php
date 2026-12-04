@@ -17,7 +17,7 @@ use Throwable;
  * Включается ключом OPENAI_FALLBACK_API_KEY; названия моделей у шлюза — через
  * OPENAI_FALLBACK_MODEL_PREFIX / OPENAI_FALLBACK_MODELS (JSON «наша → у шлюза»).
  *
- * С 04.12.2026 резервов два, по порядку CHAIN: ИИ-шлюз Beget (BEGET_AI_*), затем Reg.cloud (OPENAI_FALLBACK_*).
+ * С 04.12.2026 резервы по порядку CHAIN: polza.ai (POLZA_AI_*), ИИ-шлюз Beget (BEGET_AI_*), затем Reg.cloud (OPENAI_FALLBACK_*).
  * Шлюз не ответил или ответил ошибкой доступности — тот же запрос в следующий. Шлюз без ключа пропускается.
  */
 class OpenAIFallbackGateway
@@ -30,8 +30,8 @@ class OpenAIFallbackGateway
 
     private const MIN_MAX_TOKENS = 1000;
 
-    /** Резервные шлюзы по порядку (ключи настроек): Beget, затем Reg.cloud. */
-    public const CHAIN = ['services.openai.beget', 'services.openai.fallback'];
+    /** Резервные шлюзы по порядку (ключи настроек): polza.ai, Beget, затем Reg.cloud. */
+    public const CHAIN = ['services.openai.polza', 'services.openai.beget', 'services.openai.fallback'];
 
     /** Есть хоть один резерв; для эмбеддингов — с включёнными эмбеддингами той же модели. */
     public function enabled(?string $path = null): bool

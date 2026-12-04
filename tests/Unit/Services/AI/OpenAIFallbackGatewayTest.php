@@ -18,7 +18,7 @@ class OpenAIFallbackGatewayTest extends TestCase
             'services.openai.api_key' => 'primary', 'services.openai.base_url' => 'https://primary.test', 'services.openai.proxy_key' => '',
             'services.openai.fallback.api_key' => 'reserve', 'services.openai.fallback.base_url' => 'https://reserve.test',
             'services.openai.fallback.model_prefix' => 'openai/', 'services.openai.fallback.models' => '{"gpt-4.1":"openai/gpt-4.1-2025"}',
-            'services.openai.beget.api_key' => '',
+            'services.openai.beget.api_key' => '', 'services.openai.polza.api_key' => '',
         ]);
     }
 
@@ -44,6 +44,24 @@ class OpenAIFallbackGatewayTest extends TestCase
         Http::assertSent(fn (Request $r) => str_starts_with($r->url(), 'https://beget.test/v1/chat/completions')
             && $r->hasHeader('Authorization', 'Bearer beget') && $r['model'] === 'beget-fast');
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'reserve.test'));
+    }
+
+    public function test_polza_goes_before_beget_and_its_model_names_are_its_own(): void
+    {
+        // 04.12.2026: polza.ai — первый резерв (у Beget пока нет ключа); адрес без /v1 — путь дописывает шлюз.
+        $this->withBeget();
+        config(['services.openai.polza.api_key' => 'polza', 'services.openai.polza.base_url' => 'https://polza.test/api',
+            'services.openai.polza.default_model' => 'qwen/qwen3.6-27b', 'services.openai.polza.model_prefix' => '', 'services.openai.polza.models' => '{}']);
+        Http::fake([
+            'primary.test/*' => Http::response(['error' => ['code' => 'insufficient_quota']], 429),
+            'polza.test/*' => Http::response(['choices' => [['message' => ['content' => 'Polza']]], 'usage' => []]),
+            'beget.test/*' => Http::response(['choices' => [['message' => ['content' => 'Beget']]], 'usage' => []]),
+        ]);
+
+        $this->assertSame('Polza', app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => 'hi']], 'gpt-4o-mini')['content']);
+        Http::assertSent(fn (Request $r) => $r->url() === 'https://polza.test/api/v1/chat/completions' && $r['model'] === 'qwen/qwen3.6-27b'
+            && $r->hasHeader('Authorization', 'Bearer polza'));
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'beget.test'));
     }
 
     public function test_beget_down_or_over_its_limit_goes_on_to_reg_cloud(): void
