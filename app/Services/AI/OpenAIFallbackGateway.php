@@ -16,6 +16,9 @@ use Throwable;
  *
  * Включается ключом OPENAI_FALLBACK_API_KEY; названия моделей у шлюза — через
  * OPENAI_FALLBACK_MODEL_PREFIX / OPENAI_FALLBACK_MODELS (JSON «наша → у шлюза»).
+ *
+ * С 04.12.2026 резервов два, по порядку CHAIN: ИИ-шлюз Beget (BEGET_AI_*), затем Reg.cloud (OPENAI_FALLBACK_*).
+ * Шлюз не ответил или ответил ошибкой доступности — тот же запрос в следующий. Шлюз без ключа пропускается.
  */
 class OpenAIFallbackGateway
 {
@@ -27,9 +30,24 @@ class OpenAIFallbackGateway
 
     private const MIN_MAX_TOKENS = 1000;
 
-    public function enabled(): bool
+    /** Резервные шлюзы по порядку (ключи настроек): Beget, затем Reg.cloud. */
+    public const CHAIN = ['services.openai.beget', 'services.openai.fallback'];
+
+    /** Есть хоть один резерв; для эмбеддингов — с включёнными эмбеддингами той же модели. */
+    public function enabled(?string $path = null): bool
     {
-        return trim((string) config('services.openai.fallback.api_key')) !== '';
+        return self::gateways($path) !== [];
+    }
+
+    /**
+     * Включённые шлюзы по порядку: с ключом; для эмбеддингов — только с embeddings (векторы другой модели несовместимы).
+     *
+     * @return list<string>
+     */
+    public static function gateways(?string $path = null): array
+    {
+        return array_values(array_filter(self::CHAIN, fn (string $key) => trim((string) config($key.'.api_key')) !== ''
+            && ($path !== '/v1/embeddings' || (bool) config($key.'.embeddings'))));
     }
 
     /** Идти ли в резерв: основной канал не ответил или ответил ошибкой доступности. */
@@ -43,26 +61,26 @@ class OpenAIFallbackGateway
     }
 
     /** Название модели у шлюза: явная замена, иначе префикс провайдера. */
-    public static function modelFor(string $model): string
+    public static function modelFor(string $model, string $gateway = 'services.openai.fallback'): string
     {
-        $map = config('services.openai.fallback.models');
+        $map = config($gateway.'.models');
         $map = is_array($map) ? $map : (json_decode((string) $map, true) ?: []);
         if (isset($map[$model])) {
             return (string) $map[$model];
         }
 
-        return self::byDefault($model);
+        return self::byDefault($model, $gateway);
     }
 
     /** Без явной замены: префикс провайдера, иначе модель по умолчанию (шлюз не знает наших старых названий). */
-    private static function byDefault(string $model): string
+    private static function byDefault(string $model, string $gateway): string
     {
-        $prefix = (string) config('services.openai.fallback.model_prefix', '');
+        $prefix = (string) config($gateway.'.model_prefix', '');
         if ($prefix !== '') {
             return $prefix.$model;
         }
 
-        return (string) (config('services.openai.fallback.default_model') ?: $model);
+        return (string) (config($gateway.'.default_model') ?: $model);
     }
 
     /**
@@ -83,10 +101,11 @@ class OpenAIFallbackGateway
             $payload['max_completion_tokens'] = 8000;
         }
 
+        $gateway = self::gateways()[0] ?? 'services.openai.fallback';
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer '.config('services.openai.fallback.api_key'),
+            'Authorization' => 'Bearer '.config($gateway.'.api_key'),
             'Content-Type' => 'application/json',
-        ])->timeout($timeout)->post(rtrim((string) config('services.openai.fallback.base_url'), '/').'/v1/chat/completions', $payload);
+        ])->timeout($timeout)->post(rtrim((string) config($gateway.'.base_url'), '/').'/v1/chat/completions', $payload);
         if ($response->failed()) {
             throw new \RuntimeException('AI gateway: HTTP '.$response->status().' '.mb_substr($response->body(), 0, 300));
         }
@@ -103,45 +122,72 @@ class OpenAIFallbackGateway
      */
     public function post(string $path, array $payload, string $why, int $timeout = 120): Response
     {
+        $response = null;
+        $error = null;
+        foreach ($gateways = self::gateways($path) as $i => $gateway) {
+            try {
+                $response = $this->postTo($gateway, $path, $payload, $why, $timeout);
+                $error = null;
+            } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                $response = null;
+                $error = $e;
+            }
+            if (! self::shouldFallback($response, $error)) {
+                return $response;
+            }
+            if (isset($gateways[$i + 1])) {
+                Log::warning('OpenAI fallback: reserve gateway failed, trying the next', ['gateway' => $gateway, 'status' => $response?->status(), 'error' => mb_substr((string) ($error?->getMessage() ?? $response?->body()), 0, 200)]);
+            }
+        }
+        if ($response === null) {
+            throw $error ?? new \RuntimeException('OpenAI fallback: no reserve gateway');
+        }
+
+        return $response;
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function postTo(string $gateway, string $path, array $payload, string $why, int $timeout): Response
+    {
         // Чатовые модели — по замене / модели по умолчанию; эмбеддинги — под своим названием
         // (у шлюза та же text-embedding-3-small; чатовая модель вместо неё — 400).
         $payload['model'] = $path === '/v1/chat/completions'
-            ? self::modelFor((string) ($payload['model'] ?? ''))
+            ? self::modelFor((string) ($payload['model'] ?? ''), $gateway)
             : (string) ($payload['model'] ?? '');
         // Лимит ответа — не меньше MIN_MAX_TOKENS: дешёвые модели шлюза (gpt-6-luna) сначала рассуждают
         // и при лимите в 20 токенов возвращали пустой ответ; платим только за потраченное.
         if ($path === '/v1/chat/completions' && ! isset($payload['max_completion_tokens'])) {
             // Минимум — из настроек: рассуждающим моделям Reg.cloud (deepseek-v4.1-flash) нужно не меньше 1500.
-            $min = max(self::MIN_MAX_TOKENS, (int) config('services.openai.fallback.min_max_tokens', self::MIN_MAX_TOKENS));
+            $min = max(self::MIN_MAX_TOKENS, (int) config($gateway.'.min_max_tokens', self::MIN_MAX_TOKENS));
             $payload['max_tokens'] = isset($payload['max_tokens']) ? max((int) $payload['max_tokens'], $min) : max(self::DEFAULT_MAX_TOKENS, $min);
         }
 
         // Раз в час — в лог как ошибка: основной канал лежит, работаем на резерве (за деньги Beget).
         if (Cache::add('openai:fallback:noticed', now()->toIso8601String(), now()->addHour())) {
-            Log::error('OpenAI primary unavailable — requests go through the fallback gateway', ['why' => mb_substr($why, 0, 300)]);
+            Log::error('OpenAI primary unavailable — requests go through the fallback gateway', ['gateway' => $gateway, 'why' => mb_substr($why, 0, 300)]);
         }
 
         // Резерв принимает не больше N картинок в запросе (Reg.cloud — одну: «Too many images: at most
         // 1 image(s) per request», скан PDF на 10 позиций не разбирался вовсе). Шлём по картинке с тем же
         // текстом и складываем ответы (mergeJsonAnswers).
-        $maxImages = max(1, (int) config('services.openai.fallback.max_images', 1));
+        $maxImages = max(1, (int) config($gateway.'.max_images', 1));
         if ($path === '/v1/chat/completions' && self::imageCount($payload) > $maxImages) {
-            return $this->postImagesOneByOne($payload, $timeout);
+            return $this->postImagesOneByOne($gateway, $payload, $timeout);
         }
 
-        return $this->send($path, $payload, $timeout);
+        return $this->send($gateway, $path, $payload, $timeout);
     }
 
     /** @param  array<string, mixed>  $payload */
-    private function send(string $path, array $payload, int $timeout): Response
+    private function send(string $gateway, string $path, array $payload, int $timeout): Response
     {
         return Http::withHeaders([
-            'Authorization' => 'Bearer '.config('services.openai.fallback.api_key'),
+            'Authorization' => 'Bearer '.config($gateway.'.api_key'),
             'Content-Type' => 'application/json',
         ])->timeout($timeout)
             ->retry(2, fn (int $attempt) => 2000 * $attempt, fn ($e) => $e instanceof \Illuminate\Http\Client\RequestException
                 && in_array($e->response?->status(), [429, 500, 502, 503], true), throw: false)
-            ->post(rtrim((string) config('services.openai.fallback.base_url'), '/').$path, $payload);
+            ->post(rtrim((string) config($gateway.'.base_url'), '/').$path, $payload);
     }
 
     /** Больше картинок за один разбор не шлём: лимит площадки — 20 запросов в минуту на аккаунт. */
@@ -166,7 +212,7 @@ class OpenAIFallbackGateway
      *
      * @param  array<string, mixed>  $payload
      */
-    private function postImagesOneByOne(array $payload, int $timeout): Response
+    private function postImagesOneByOne(string $gateway, array $payload, int $timeout): Response
     {
         $total = self::imageCount($payload);
         $answers = [];
@@ -187,7 +233,7 @@ class OpenAIFallbackGateway
                     return $seen++ === $keep;
                 }));
             }
-            $response = $this->send('/v1/chat/completions', $one, $timeout);
+            $response = $this->send($gateway, '/v1/chat/completions', $one, $timeout);
             if (! $response->successful()) {
                 Log::warning('OpenAI fallback: image request failed', ['image' => $keep + 1, 'of' => $total, 'status' => $response->status()]);
 
@@ -204,7 +250,7 @@ class OpenAIFallbackGateway
             Log::warning('OpenAI fallback: too many images, the rest skipped', ['images' => $total, 'sent' => self::MAX_IMAGE_REQUESTS]);
         }
         if ($first === null) {
-            return $this->send('/v1/chat/completions', $payload, $timeout); // ни одной удачной — вернём честную ошибку площадки
+            return $this->send($gateway, '/v1/chat/completions', $payload, $timeout); // ни одной удачной — вернём честную ошибку площадки
         }
         data_set($first, 'choices.0.message.content', self::mergeJsonAnswers($answers));
         $first['usage'] = $usage;

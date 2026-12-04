@@ -173,6 +173,19 @@ return [
             // Сколько картинок резерв принимает в одном запросе (Reg.cloud — 1); больше — шлём по одной.
             'max_images' => (int) env('OPENAI_FALLBACK_MAX_IMAGES', 1),
         ],
+        // Первый резерв — ИИ-шлюз Beget (решение заказчика 04.12.2026), за ним Reg.cloud (fallback выше): у Reg.cloud
+        // лимит 20 запросов в минуту, и при сбое RouterAI 04.12 резерв отвечал 429. Без ключа — резерв только Reg.cloud.
+        // Настройки — как у fallback; модель по умолчанию — из списка моделей шлюза.
+        'beget' => [
+            'api_key' => env('BEGET_AI_API_KEY'),
+            'base_url' => env('BEGET_AI_BASE_URL', 'https://api-llm.beget.com'),
+            'model_prefix' => env('BEGET_AI_MODEL_PREFIX', ''),
+            'default_model' => env('BEGET_AI_DEFAULT_MODEL'),
+            'models' => env('BEGET_AI_MODELS', '{}'),
+            'embeddings' => (bool) env('BEGET_AI_EMBEDDINGS', false),
+            'min_max_tokens' => (int) env('BEGET_AI_MIN_MAX_TOKENS', 1000),
+            'max_images' => (int) env('BEGET_AI_MAX_IMAGES', 1),
+        ],
         'embedding_model' => env('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small'),
         'mail_classifier_model' => env('OPENAI_MAIL_CLASSIFIER_MODEL', 'gpt-4o-mini'),
         // Английские названия позиций для иностранных поставщиков (SupplierItemTranslator):

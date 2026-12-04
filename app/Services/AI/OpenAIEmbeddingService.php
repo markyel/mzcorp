@@ -80,7 +80,7 @@ class OpenAIEmbeddingService
         // Резервный шлюз — только если там та же модель эмбеддингов (векторы другой модели
         // несовместимы с уже сохранёнными в pgvector): включается OPENAI_FALLBACK_EMBEDDINGS.
         $fallback = app(OpenAIFallbackGateway::class);
-        $hasReserve = $fallback->enabled() && config('services.openai.fallback.embeddings');
+        $hasReserve = $fallback->enabled('/v1/embeddings');
 
         // Маршруты по очереди журнала: не ответил сам маршрут — следующий (OpenAIProxyPool).
         [$response, $connectError] = app(OpenAIProxyPool::class)->request(

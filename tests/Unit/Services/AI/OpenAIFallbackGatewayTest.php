@@ -18,7 +18,56 @@ class OpenAIFallbackGatewayTest extends TestCase
             'services.openai.api_key' => 'primary', 'services.openai.base_url' => 'https://primary.test', 'services.openai.proxy_key' => '',
             'services.openai.fallback.api_key' => 'reserve', 'services.openai.fallback.base_url' => 'https://reserve.test',
             'services.openai.fallback.model_prefix' => 'openai/', 'services.openai.fallback.models' => '{"gpt-4.1":"openai/gpt-4.1-2025"}',
+            'services.openai.beget.api_key' => '',
         ]);
+    }
+
+    /** Первый резерв — шлюз Beget (04.12.2026). */
+    private function withBeget(): void
+    {
+        config([
+            'services.openai.beget.api_key' => 'beget', 'services.openai.beget.base_url' => 'https://beget.test',
+            'services.openai.beget.default_model' => 'beget-fast', 'services.openai.beget.model_prefix' => '', 'services.openai.beget.models' => '{}',
+        ]);
+    }
+
+    public function test_beget_is_the_first_reserve_and_reg_cloud_stays_unused(): void
+    {
+        $this->withBeget();
+        Http::fake([
+            'primary.test/*' => Http::response(['error' => ['code' => 'insufficient_quota']], 429),
+            'beget.test/*' => Http::response(['choices' => [['message' => ['content' => 'Beget']]], 'usage' => []]),
+            'reserve.test/*' => Http::response(['choices' => [['message' => ['content' => 'Reg.cloud']]], 'usage' => []]),
+        ]);
+
+        $this->assertSame('Beget', app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => 'hi']], 'gpt-4o-mini')['content']);
+        Http::assertSent(fn (Request $r) => str_starts_with($r->url(), 'https://beget.test/v1/chat/completions')
+            && $r->hasHeader('Authorization', 'Bearer beget') && $r['model'] === 'beget-fast');
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'reserve.test'));
+    }
+
+    public function test_beget_down_or_over_its_limit_goes_on_to_reg_cloud(): void
+    {
+        $this->withBeget();
+        Http::fake([
+            'primary.test/*' => Http::response(['error' => ['code' => 'insufficient_quota']], 429),
+            'beget.test/*' => Http::response(['error' => 'busy'], 503),
+            'reserve.test/*' => Http::response(['choices' => [['message' => ['content' => 'Reg.cloud']]], 'usage' => []]),
+        ]);
+
+        $this->assertSame('Reg.cloud', app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => 'hi']], 'gpt-4o-mini')['content']);
+        Http::assertSent(fn (Request $r) => str_starts_with($r->url(), 'https://reserve.test/v1/chat/completions') && $r['model'] === 'openai/gpt-4o-mini');
+    }
+
+    public function test_embeddings_go_only_to_a_reserve_with_the_same_embedding_model(): void
+    {
+        $this->withBeget();
+        config(['services.openai.fallback.embeddings' => false, 'services.openai.beget.embeddings' => false]);
+        $this->assertFalse(app(OpenAIFallbackGateway::class)->enabled('/v1/embeddings'));
+        $this->assertTrue(app(OpenAIFallbackGateway::class)->enabled());
+
+        config(['services.openai.beget.embeddings' => true]);
+        $this->assertSame(['services.openai.beget'], OpenAIFallbackGateway::gateways('/v1/embeddings'));
     }
 
     public function test_no_money_on_the_primary_goes_through_the_reserve(): void
