@@ -50,7 +50,7 @@ class OpenAIFallbackGatewayTest extends TestCase
     {
         // 04.12.2026: polza.ai — первый резерв (у Beget пока нет ключа); адрес без /v1 — путь дописывает шлюз.
         $this->withBeget();
-        config(['services.openai.polza.api_key' => 'polza', 'services.openai.polza.base_url' => 'https://polza.test/api',
+        config(['services.openai.polza.api_key' => 'polza', 'services.openai.polza.base_url' => 'https://polza.test/api', 'services.openai.polza.reasoning_off' => true,
             'services.openai.polza.default_model' => 'qwen/qwen3.6-27b', 'services.openai.polza.model_prefix' => '', 'services.openai.polza.models' => '{}']);
         Http::fake([
             'primary.test/*' => Http::response(['error' => ['code' => 'insufficient_quota']], 429),
@@ -60,7 +60,7 @@ class OpenAIFallbackGatewayTest extends TestCase
 
         $this->assertSame('Polza', app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => 'hi']], 'gpt-4o-mini')['content']);
         Http::assertSent(fn (Request $r) => $r->url() === 'https://polza.test/api/v1/chat/completions' && $r['model'] === 'qwen/qwen3.6-27b'
-            && $r->hasHeader('Authorization', 'Bearer polza'));
+            && $r->hasHeader('Authorization', 'Bearer polza') && $r['reasoning'] === ['enabled' => false]);
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'beget.test'));
     }
 

@@ -154,6 +154,12 @@ class OpenAIFallbackGateway
         $payload['model'] = $path === '/v1/chat/completions'
             ? self::modelFor((string) ($payload['model'] ?? ''), $gateway)
             : (string) ($payload['model'] ?? '');
+        // Рассуждения выключены (настройка шлюза reasoning_off): Qwen 3.6 на polza.ai без этого думал 5,6 с и 1 124 токена на
+        // простой ответ, с ним — 0,5 с (проба 04.12.2026). GPT (openai/…) параметр не принимает.
+        if ($path === '/v1/chat/completions' && config($gateway.'.reasoning_off') && ! isset($payload['reasoning'])
+            && ! str_starts_with((string) $payload['model'], 'openai/')) {
+            $payload['reasoning'] = ['enabled' => false];
+        }
         // Лимит ответа — не меньше MIN_MAX_TOKENS: дешёвые модели шлюза (gpt-6-luna) сначала рассуждают
         // и при лимите в 20 токенов возвращали пустой ответ; платим только за потраченное.
         if ($path === '/v1/chat/completions' && ! isset($payload['max_completion_tokens'])) {

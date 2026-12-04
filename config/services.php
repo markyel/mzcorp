@@ -184,6 +184,8 @@ return [
             'embeddings' => (bool) env('POLZA_AI_EMBEDDINGS', false),
             'min_max_tokens' => (int) env('POLZA_AI_MIN_MAX_TOKENS', 1000),
             'max_images' => (int) env('POLZA_AI_MAX_IMAGES', 4),
+            // Рассуждения выключены: Qwen 3.6 на polza.ai без этого думал 5,6 с на простой ответ, с ним — 0,5 с.
+            'reasoning_off' => (bool) env('POLZA_AI_REASONING_OFF', true),
         ],
         // Затем ИИ-шлюз Beget (решение заказчика 04.12.2026), за ним Reg.cloud (fallback выше): у Reg.cloud
         // лимит 20 запросов в минуту, и при сбое RouterAI 04.12 резерв отвечал 429. Без ключа — резерв только Reg.cloud.
