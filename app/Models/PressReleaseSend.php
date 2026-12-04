@@ -19,12 +19,13 @@ class PressReleaseSend extends Model
 
     protected $fillable = [
         'press_release_id', 'press_outlet_id', 'email', 'status', 'email_message_id',
-        'message_id', 'error', 'sent_at', 'replied_at', 'reply_email_message_id',
+        'message_id', 'error', 'sent_at', 'replied_at', 'reply_email_message_id', 'scheduled_for',
     ];
 
     protected $casts = [
         'sent_at' => 'datetime',
         'replied_at' => 'datetime',
+        'scheduled_for' => 'datetime',
     ];
 
     public function release(): BelongsTo

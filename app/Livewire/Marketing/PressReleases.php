@@ -451,7 +451,9 @@ class PressReleases extends Component
         }
 
         $n = app(PressMailingService::class)->retryFailed($r, $mailbox, auth()->user());
-        $this->flash = $n > 0 ? 'Повторно в очереди: '.$n.'.' : 'Неушедших писем нет.';
+        // Когда уйдут: по расписанию, не больше daily_limit в рабочий день (PressSendSchedule).
+        $slots = $r->sends()->where('status', 'queued')->whereNotNull('scheduled_for')->orderBy('scheduled_for')->get()->pluck('scheduled_for')->all();
+        $this->flash = $n > 0 ? 'Повторно в очереди: '.$n.'. '.PressMailingService::scheduleNote($slots) : 'Неушедших писем нет.';
         unset($this->openRelease, $this->releases);
     }
 

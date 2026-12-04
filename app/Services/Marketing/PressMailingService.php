@@ -20,16 +20,20 @@ use Illuminate\Support\Facades\Log;
  *
  * Каждой редакции — своё письмо из обычного ящика через тот же путь, что и
  * письма менеджеров (черновик → OutgoingMailSender): подпись автора, копия в
- * «Отправленных», автоповтор при сбое SMTP. Письма уходят по одному с паузой
- * (services.marketing.press.send_interval_seconds), а не одной пачкой в
- * скрытой копии — так их не режут спам-фильтры и у каждого свой Message-ID,
- * по которому ответ редакции находит релиз (PressReplyHandler).
+ * «Отправленных», автоповтор при сбое SMTP. Письма уходят по одному, а не одной
+ * пачкой в скрытой копии — у каждого свой Message-ID, по которому ответ редакции
+ * находит релиз (PressReplyHandler).
+ *
+ * С 04.12.2026 — по расписанию PressSendSchedule: не больше daily_limit писем в рабочий день, ровно по окну.
+ * 03.12 78 писем за час с нового ящика — с 22-го Яндекс отклонял их как спам. Отказ «как спам» переносит
+ * оставшиеся письма дня на следующий рабочий.
  */
 class PressMailingService
 {
     public function __construct(
         private readonly EmailDraftService $drafts,
         private readonly OutgoingMailSender $sender,
+        private readonly PressSendSchedule $schedule,
     ) {
     }
 
@@ -84,23 +88,19 @@ class PressMailingService
         }
 
         $already = $release->sends()->pluck('press_outlet_id')->all();
-        $interval = max(0, (int) config('services.marketing.press.send_interval_seconds', 45));
+        $fresh = $outlets->filter(fn (PressOutlet $o) => $o->primaryEmail() !== null && ! in_array($o->id, $already, true))->values();
+        $slots = $this->schedule->slots($fresh->count());
         $queued = 0;
 
-        foreach ($outlets as $outlet) {
-            $email = $outlet->primaryEmail();
-            if ($email === null || in_array($outlet->id, $already, true)) {
-                continue;
-            }
-
+        foreach ($fresh as $i => $outlet) {
             $send = PressReleaseSend::create([
                 'press_release_id' => $release->id,
                 'press_outlet_id' => $outlet->id,
-                'email' => $email,
+                'email' => $outlet->primaryEmail(),
                 'status' => 'queued',
+                'scheduled_for' => $slots[$i] ?? now(),
             ]);
-            SendPressReleaseLetterJob::dispatch($send->id, $mailbox->id, $author->id)
-                ->delay(now()->addSeconds($queued * $interval));
+            SendPressReleaseLetterJob::dispatch($send->id, $mailbox->id, $author->id)->delay($send->scheduled_for);
             $queued++;
         }
 
@@ -114,11 +114,9 @@ class PressMailingService
             'mailbox_id' => $mailbox->id,
         ])->save();
 
-        $minutes = (int) ceil(($queued - 1) * $interval / 60);
-
         return [
             'ok' => true,
-            'message' => 'В очереди писем: '.$queued.'. Уходят по одному'.($minutes > 0 ? ', примерно за '.$minutes.' мин' : '').'.',
+            'message' => 'В очереди писем: '.$queued.'. '.self::scheduleNote($slots),
             'queued' => $queued,
         ];
     }
@@ -170,10 +168,16 @@ class PressMailingService
             'error' => $res['error'] ?? null,
             'message' => $res['error_message'] ?? null,
         ]);
+        $error = (string) ($res['error_message'] ?? $res['error'] ?? 'ошибка отправки');
         $send->forceFill([
             'status' => 'failed',
-            'error' => mb_substr((string) ($res['error_message'] ?? $res['error'] ?? 'ошибка отправки'), 0, 1000),
+            'error' => mb_substr($error, 0, 1000),
         ])->save();
+        // Яндекс счёл рассылку спамом — на сегодня хватит: остальные письма дня — на следующий рабочий.
+        if (self::isSpamRejection($error)) {
+            $moved = $this->schedule->postponeToday();
+            Log::warning('PressMailingService: Яндекс отклонил письмо как спам, остальные письма дня перенесены', ['press_release_send_id' => $send->id, 'moved' => $moved]);
+        }
 
         // Неотправленный черновик не должен висеть в «Почте» автора.
         try {
@@ -222,19 +226,42 @@ class PressMailingService
         return ['ok' => false, 'message' => 'Не ушло: '.($res['error_message'] ?? $res['error'] ?? 'ошибка отправки')];
     }
 
-    /** Повторить неушедшие письма релиза. */
+    /** Повторить неушедшие письма релиза — по расписанию, не больше daily_limit в рабочий день. */
     public function retryFailed(PressRelease $release, Mailbox $mailbox, User $author): int
     {
-        $interval = max(0, (int) config('services.marketing.press.send_interval_seconds', 45));
-        $n = 0;
-        foreach ($release->sends()->where('status', 'failed')->get() as $send) {
-            $send->forceFill(['status' => 'queued', 'error' => null])->save();
-            SendPressReleaseLetterJob::dispatch($send->id, $mailbox->id, $author->id)
-                ->delay(now()->addSeconds($n * $interval));
-            $n++;
+        $failed = $release->sends()->where('status', 'failed')->orderBy('id')->get();
+        $slots = $this->schedule->slots($failed->count());
+        foreach ($failed->values() as $i => $send) {
+            $send->forceFill(['status' => 'queued', 'error' => null, 'scheduled_for' => $slots[$i] ?? now()])->save();
+            SendPressReleaseLetterJob::dispatch($send->id, $mailbox->id, $author->id)->delay($send->scheduled_for);
         }
 
-        return $n;
+        return $failed->count();
+    }
+
+    /** «Яндекс отклонил как спам»: 554 5.7.1 … suspicion of SPAM. */
+    public static function isSpamRejection(string $error): bool
+    {
+        return preg_match('/suspicion of spam|5\.7\.1.*spam/iu', $error) === 1;
+    }
+
+    /**
+     * Когда уйдут письма: «сегодня до 16:25» / «с 05.12 по 10.12, по 12 в рабочий день».
+     *
+     * @param  list<\Illuminate\Support\Carbon>  $slots
+     */
+    public static function scheduleNote(array $slots): string
+    {
+        if ($slots === []) {
+            return '';
+        }
+        $first = $slots[0];
+        $last = end($slots);
+        $limit = (int) config('services.marketing.press.daily_limit', 12);
+
+        return $first->isSameDay($last)
+            ? 'Уходят по одному, '.($first->isToday() ? 'сегодня' : $first->format('d.m')).' с '.$first->format('H:i').' до '.$last->format('H:i').'.'
+            : 'Уходят по '.$limit.' в рабочий день, с '.$first->format('d.m H:i').' по '.$last->format('d.m H:i').'.';
     }
 
     /** Текст письма: сопроводительный абзац и релиз под ним. */

@@ -50,6 +50,13 @@ class SendPressReleaseLetterJob implements ShouldQueue
                 return;
             }
 
+            // Письмо перенесли на другой день (Яндекс отклонил соседнее как спам) — задача встаёт на новое время.
+            if ($send->status === 'queued' && $send->scheduled_for !== null && $send->scheduled_for->gt(now()->addMinute())) {
+                self::dispatch($this->sendId, $this->mailboxId, $this->authorId)->delay($send->scheduled_for);
+
+                return;
+            }
+
             $mailing->sendOne($send, $mailbox, $author);
         } finally {
             $lock->release();
