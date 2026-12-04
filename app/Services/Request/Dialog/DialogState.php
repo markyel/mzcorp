@@ -636,6 +636,27 @@ final class DialogState
                     $link($gid, 'встречная_цель', 'на просьбу счёта — КП на согласование');
                 }
             }
+            // Наш счёт — ответ и на саму покупку: «сделайте счёт и подскажите сроки» закрывало «оплатить», а «приобрести»
+            // оставалось нашим долгом (MZ2026-04069, сверка 04.12.2026).
+            if ($hasInvoice) {
+                foreach ($goals as $gid => $g) {
+                    if ($g['goal'] === 'приобрести' && $g['sender'] === 'клиент' && $unanswered($g, $gid)) {
+                        $link($gid, 'полностью', 'наш счёт на покупку');
+                    }
+                }
+            }
+            // Просьба счёта исполнена — дальше ждём оплату, даже если счёт ещё не распознан как наш документ и модель
+            // не открыла «получить_оплату» (MZ2026-04177: счёт был только вложенным файлом).
+            $paid = array_filter($goals, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент' && $g['party'] === $party
+                && $g['by'] === $no && $g['how'] === 'полностью');
+            $awaiting = array_filter($goals, fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === $party && self::isOpen($g));
+            if ($paid !== [] && $awaiting === []) {
+                $subjects = array_values(array_unique(array_merge(...array_map(fn ($g) => $g['subjects'], array_values($paid)))));
+                $nid = 'G'.(++$this->gn);
+                $goals[$nid] = ['msg' => $no, 'sender' => 'мы', 'goal' => 'получить_оплату', 'op' => null, 'subjects' => $subjects,
+                    'details' => [], 'how' => '', 'missing' => null, 'by' => null, 'closed' => false, 'party' => $party];
+                $this->log[] = "открыта {$nid}: мы получить_оплату [".implode(', ', $subjects).'] (просьба счёта исполнена — ждём оплату)';
+            }
             foreach ($goals as $gid => $g) {
                 // «КП в силе, вы просите то же самое» без нового документа — встречная к вновь открытой покупке.
                 if ($g['goal'] === 'приобрести' && $g['sender'] === 'клиент' && $unanswered($g, $gid) && ! $docs && $has('продать')) {

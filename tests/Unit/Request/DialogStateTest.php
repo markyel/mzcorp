@@ -202,4 +202,32 @@ class DialogStateTest extends TestCase
         $this->assertSame('220', LetterEssenceService::assemble(['220'], [0]), 'короткий ответ не выбрасывается');
         $this->assertSame([1], LetterEssenceService::dropped(['drop' => [['n' => 3, 'starts' => 'Добрый день,']]], $lines), 'номер со сдвигом — по первым словам');
     }
+    public function test_our_invoice_closes_the_purchase_and_payment_is_awaited(): void
+    {
+        // Сверка 04.12.2026, MZ2026-04069: «сделайте счёт и подскажите сроки» — после нашего счёта «приобрести» висело.
+        $s = new DialogState();
+        $this->step($s, 0, 'client', 'Сделайте счёт и подскажите сроки поставки: датчик M21391', [
+            'events' => [['goal' => 'приобрести', 'subjects' => ['P1']], ['goal' => 'оплатить', 'subjects' => ['P1']]],
+            'positions_ops' => [['op' => 'добавить', 'name' => 'датчик M21391', 'qty' => '1 шт']],
+        ]);
+        $this->step($s, 1, 'we_client', 'Счёт 12769 во вложении, датчик в наличии', [
+            'events' => [['goal' => 'получить_оплату', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'полностью']],
+        ], ['счёт 12769: 1) M21391 Датчик — 1 шт']);
+
+        $owed = $s->owed();
+        $this->assertSame([['клиент', 'получить_оплату']], array_map(fn ($o) => [$o['who'], $o['goal']], $owed), 'наш ход закрыт, ждём оплату');
+    }
+
+    public function test_invoice_as_a_mere_file_still_opens_awaiting_payment(): void
+    {
+        // MZ2026-04177: счёт ещё не распознан как наш документ — модель закрыла просьбу счёта, «ждём оплату» не открыла.
+        $s = new DialogState();
+        $this->buy($s, ['аккумулятор']);
+        $this->step($s, 1, 'we_client', 'КП во вложении', ['events' => [['goal' => 'продать', 'subjects' => ['P1']]], 'answers' => ['G1' => ['how' => 'полностью']],
+            'kp_map' => [['line' => 1, 'to' => 'P1']]], ['КП 375981: 1) M05857 Аккумулятор — 1 шт']);
+        $this->step($s, 2, 'client', 'Прошу выставить счёт', ['events' => [['goal' => 'оплатить', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'полностью']]]);
+        $this->step($s, 3, 'we_client', 'Счёт 12822 во вложении', ['events' => [['goal' => 'раскрыть', 'subjects' => []]], 'answers' => ['G3' => ['how' => 'полностью']]]);
+
+        $this->assertSame([['клиент', 'получить_оплату']], array_map(fn ($o) => [$o['who'], $o['goal']], $s->owed()));
+    }
 }
