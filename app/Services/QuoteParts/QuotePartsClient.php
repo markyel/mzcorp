@@ -322,7 +322,12 @@ class QuotePartsClient
      */
     public function createRfq(array $payload): array
     {
-        $response = $this->http()->post('/api/v1/rfqs', $payload);
+        // Одна попытка и долгое ожидание (services.quoteparts.create_timeout): повтор POST после тайм-аута создавал
+        // второй запрос и второе письмо поставщикам, а MyLift знал только второй (29 двойников, 10.11–03.12.2026).
+        $response = $this->http()
+            ->timeout((int) config('services.quoteparts.create_timeout', 180))
+            ->retry(1, 0, throw: false)
+            ->post('/api/v1/rfqs', $payload);
 
         if ($response->status() === 422) {
             throw new RuntimeException(collect($response->json('errors', []))->flatten()->implode(' ') ?: 'QuoteParts не принял запрос.');
