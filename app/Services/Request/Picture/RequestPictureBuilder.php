@@ -193,6 +193,12 @@ class RequestPictureBuilder
                 ->where('filename', 'not like', 'mylift-%')->get(['filename', 'mime_type', 'size_bytes', 'is_inline', 'content_id'])
                 ->reject(fn ($a) => EmailAttachment::isSignatureImage($a))->pluck('filename')->all();
             $req = in_array((int) $m->related_request_id, $ids, true) || $m->supplier_inquiry_id ? null : ($codeOf[$m->related_request_id] ?? null);
+            // Скрытая копия чужой переписки: входящее, где среди «Кому» и «Копии» нет нашего адреса. Unisystem шлёт наш
+            // запрос своим поставщикам (Fermator, Sicor) с нами в скрытой копии — его «пришлите цену» не вопрос нам
+            // (MZ2026-04054/04061/04130, сверка 04.12.2026).
+            $addressed = collect(array_merge((array) ($m->to_recipients ?? []), (array) ($m->cc_recipients ?? [])))->pluck('email')->filter();
+            $blind = $m->getRawOriginal('direction') !== 'outbound' && $addressed->isNotEmpty()
+                && ! $addressed->contains(fn ($e) => self::isOurs((string) $e));
             // Подтверждение «письмо получено, принято в работу» — автоответ, не ответ менеджера.
             if ($who === 'we_client' && preg_match('/принято в работу|приняли его в работу|Номер вашей заявки/iu', mb_substr($text, 0, 400))) {
                 $who = 'auto';
@@ -214,13 +220,14 @@ class RequestPictureBuilder
                 }
                 $letters[$copyOf]['files'] = array_values(array_unique(array_merge($letters[$copyOf]['files'], $files)));
                 $letters[$copyOf]['copies']++;
+                $letters[$copyOf]['blind'] = ($letters[$copyOf]['blind'] ?? false) && $blind;
                 $letters[$copyOf]['origin'] = $letters[$copyOf]['origin'] || (int) $m->id === (int) $r->email_message_id;
 
                 continue;
             }
             $letters[] = ['id' => (int) $m->id, 'at' => self::at($m->sent_at), 'who' => $who, 'from' => mb_strtolower((string) $m->from_email), 'to' => $external,
                 'subject' => (string) $m->subject, 'snippet' => mb_substr($text, 0, 900), 'files' => $files, 'request' => $req, 'copies' => 1,
-                'origin' => (int) $m->id === (int) $r->email_message_id, 'channel' => 'почта'];
+                'origin' => (int) $m->id === (int) $r->email_message_id, 'channel' => 'почта', 'blind' => $blind];
         }
         // Мессенджер (заявки из ботов Telegram/MAX): сообщения чата по этой заявке, без служебных сообщений бота.
         if ($r->messenger_chat_id) {

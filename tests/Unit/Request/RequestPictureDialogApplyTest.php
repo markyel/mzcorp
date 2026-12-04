@@ -170,4 +170,26 @@ class RequestPictureDialogApplyTest extends TestCase
         $this->assertSame([3], $owed['ai:q:9']['positions']);
         $this->assertSame('client', $owed['ai:q:9']['who']);
     }
+    public function test_a_supplier_letter_we_only_got_a_blind_copy_of_asks_us_nothing(): void
+    {
+        // Сверка 04.12.2026, MZ2026-04054: Unisystem шлёт наш запрос своим поставщикам с нами в скрытой копии —
+        // «Предоставить цену на мотор» стало «ответ поставщику».
+        $letter = fn (int $id, string $who, bool $blind) => ['id' => $id, 'who' => $who, 'at' => '2026-12-03 13:0'.$id, 'copies' => 1, 'request' => null,
+            'from' => 'info@unisystem.si', 'to' => [], 'subject' => '', 'snippet' => 'текст', 'files' => [], 'origin' => false, 'channel' => 'почта', 'blind' => $blind];
+        $picture = [
+            'request' => ['id' => 1, 'code' => 'MZ2026-04054', 'status' => 'in_progress'],
+            'positions' => [['n' => 1, 'active' => true]], 'documents' => [], 'owed' => [], 'discrepancies' => [], 'chronicle' => [],
+            'letters' => [$letter(1, 'supplier', true), $letter(2, 'supplier', false)],
+        ];
+        $dialog = [
+            'fingerprint' => RequestPictureDialog::fingerprint($picture), 'letter_ids' => [1, 2], 'analyzed_until' => '2026-12-03 13:02', 'gists' => [],
+            'questions' => [
+                ['letter_id' => 1, 'at' => '2026-12-03 13:01', 'from' => 'поставщик', 'to' => 'мы', 'q' => 'Предоставить цену на мотор MOT2252', 'answer_letter_id' => null],
+                ['letter_id' => 2, 'at' => '2026-12-03 13:02', 'from' => 'поставщик', 'to' => 'мы', 'q' => 'Какое напряжение?', 'answer_letter_id' => null],
+            ],
+            'claims' => [], 'chains' => [],
+        ];
+
+        $this->assertSame(['ответ поставщику: Какое напряжение?'], array_column(RequestPictureDialog::apply($picture, $dialog)['owed'], 'what'));
+    }
 }

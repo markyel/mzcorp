@@ -325,6 +325,11 @@ class RequestPictureDialog
             if (($letterOf[(string) $q['letter_id']]['request'] ?? null) !== null) {
                 continue;
             }
+            // Поставщик пишет не нам, а мы в скрытой копии (Unisystem — своим поставщикам): его вопрос не к нам
+            // (RequestPictureBuilder::letters, 'blind'; MZ2026-04054, сверка 04.12.2026).
+            if ($q['from'] === 'поставщик' && ($letterOf[(string) $q['letter_id']]['blind'] ?? false)) {
+                continue;
+            }
             $key = 'ai:q:'.$q['letter_id'];
             $asked = $q['from'] === 'мы' && $q['to'] === 'клиент' ? self::askedPositions($q, $picture) : [];
             $waiting = array_merge($waiting, $asked);
