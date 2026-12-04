@@ -33,6 +33,15 @@ class CalendarGiftFlow
         return str_starts_with(mb_strtolower(trim($payload)), 'calendar');
     }
 
+    /**
+     * Про календарь написали текстом, а не пришли по ссылке ?start=calendar (MZ2026-04238, 04.12.2026: «хотелось бы
+     * оставить заявку на календари» ушло заявкой на запчасти).
+     */
+    public static function mentionsCalendar(string $text): bool
+    {
+        return preg_match('/календар/iu', $text) === 1;
+    }
+
     public function campaign(): string
     {
         return (string) config('services.calendar_gift.campaign');

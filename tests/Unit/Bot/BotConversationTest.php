@@ -687,6 +687,34 @@ class BotConversationTest extends TestCase
         $this->assertSame(['new', null, null], [$left->status, $left->cancel_reason, $left->cancelled_at]);
     }
 
+    public function test_calendar_written_as_text_is_offered_the_calendar_not_a_parts_request(): void
+    {
+        // MZ2026-04238 (04.12.2026): «хотелось бы оставить заявку на календари» по обычной ссылке стало заявкой на запчасти.
+        $this->calendarTable();
+        $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
+        $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
+        $this->app->instance(\App\Services\CalendarGift\ChannelSubscriptionChecker::class, $checker);
+
+        // Приветствие по обычной ссылке — с кнопкой календаря.
+        $this->send('/start');
+        $this->assertTrue(collect($this->messenger->sent[0]['buttons'])->flatten(1)->contains(fn ($b) => ($b['data'] ?? null) === 'cal_start'));
+
+        // До подтверждения e-mail текст про календарь — не «не похоже на e-mail», а вопрос.
+        $asked = $this->send('Добрый день. Хотелось бы оставить заявку на календари 2027год');
+        $this->assertStringContainsString('фирменный календарь MyZip 2027', $asked);
+        $this->assertStringNotContainsString('Не похоже на e-mail', $asked);
+        $buttons = collect($this->messenger->lastButtons())->flatten(1);
+        $this->assertTrue($buttons->contains(fn ($b) => ($b['data'] ?? null) === 'cal_start'));
+        $this->assertTrue($buttons->contains(fn ($b) => ($b['data'] ?? null) === 'notcal'));
+        $this->assertStringContainsString('Фирменный календарь', $this->send(callback: 'cal_start'));
+
+        // «Нет, это заявка» — обычным путём (до подтверждения — e-mail), сутки не переспрашиваем.
+        $this->send('календарь');
+        $this->assertStringContainsString('e-mail', $this->send(callback: 'notcal'));
+        $this->assertStringNotContainsString('фирменный календарь', $this->send('ещё про календарь'));
+        $this->assertSame(0, \App\Models\Request::query()->count());
+    }
+
     public function test_calendar_gift_checks_the_subscription_and_takes_the_name_company_and_contact(): void
     {
         // Календарь в подарок подписчикам канала (18.11.2026): ?start=calendar, проверка подписки, анкета, список.

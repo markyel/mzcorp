@@ -168,8 +168,11 @@ class BotConversationService
             }
             $chat->stateForget('awaiting', 'flow');
             $chat->save();
+            // Пока идёт запись на календарь — кнопка к нему: приходят и по обычной ссылке (MZ2026-04238).
+            $calendar = app(\App\Services\CalendarGift\CalendarGiftFlow::class);
             $this->say($chat, 'Здравствуйте! Это бот MyZip — запчасти для лифтов и эскалаторов. '
-                .'Здесь можно узнать цену и наличие по артикулу M… и оформить заявку.');
+                .'Здесь можно узнать цену и наличие по артикулу M… и оформить заявку.',
+                $calendar->isOpen() ? [[['text' => '🎁 Календарь MyZip '.$calendar->campaign().' в подарок', 'data' => 'cal_start']]] : []);
             $chat->isVerified() ? $this->menu($chat) : $this->askEmail($chat);
 
             return;
@@ -245,6 +248,17 @@ class BotConversationService
             return;
         }
 
+        // Про календарь текстом (MZ2026-04238, 04.12.2026: «заявка на календари» стала заявкой на запчасти, до того бот
+        // трижды ответил «не похоже на e-mail») — спрашиваем: календарь или всё же заявка. Не в анкете заявки и не в
+        // разговоре с менеджером; ответил «это заявка» — сутки не переспрашиваем.
+        if (in_array($awaiting, ['', 'email', 'code'], true) && \App\Services\CalendarGift\CalendarGiftFlow::mentionsCalendar($text)
+            && app(\App\Services\CalendarGift\CalendarGiftFlow::class)->isOpen()
+            && (int) $chat->stateGet('cal_declined_at', 0) < now()->subDay()->getTimestamp()) {
+            $this->askCalendarOrRequest($chat, $text);
+
+            return;
+        }
+
         // Ждём e-mail или код, а прислали артикул — запоминаем, цена после подтверждения.
         if (in_array($awaiting, ['email', 'code'], true) && BotPriceService::skusIn($text) !== []) {
             $chat->stateSet('after_verify', BotPriceService::skusIn($text));
@@ -302,6 +316,12 @@ class BotConversationService
         // «Календарь в подарок» — без подтверждения e-mail.
         if (str_starts_with($action, 'cal_')) {
             app(\App\Services\CalendarGift\CalendarGiftFlow::class)->onButton($chat, $action, $this->sayTo($chat));
+
+            return;
+        }
+        // «Нет, это заявка на запчасти» под вопросом про календарь — дальше обычным путём, с тем же текстом.
+        if ($action === 'notcal') {
+            $this->notCalendar($chat);
 
             return;
         }
@@ -1200,6 +1220,33 @@ class BotConversationService
     }
 
     /* ───────────────────────────── Прочее ───────────────────────────── */
+
+    /** Написали про календарь текстом: запись на календарь — отдельный сценарий, не заявка на запчасти. */
+    private function askCalendarOrRequest(MessengerChat $chat, string $text): void
+    {
+        $chat->stateSet('cal_text', mb_substr($text, 0, 2000));
+        $chat->save();
+        $campaign = app(\App\Services\CalendarGift\CalendarGiftFlow::class)->campaign();
+        $this->say($chat, 'Похоже, вы про <b>фирменный календарь MyZip '.e($campaign).'</b> 🎁'."\n\n"
+            .'Календарь — это не заявка на запчасти, а отдельная запись: подписка на наш канал, контакты получателя и способ '
+            .'получения.',
+            [[['text' => '🎁 Записаться на календарь', 'data' => 'cal_start']], [['text' => '📦 Нет, это заявка на запчасти', 'data' => 'notcal']]]);
+    }
+
+    private function notCalendar(MessengerChat $chat): void
+    {
+        $text = (string) $chat->stateGet('cal_text', '');
+        $chat->stateForget('cal_text');
+        $chat->stateSet('cal_declined_at', time());
+        $chat->save();
+        if (! $chat->isVerified()) {
+            $this->say($chat, 'Хорошо. Заявки принимаем после подтверждения e-mail — пришлите текст заявки ещё раз после кода.');
+            $this->askEmail($chat);
+
+            return;
+        }
+        $text !== '' ? $this->offerDraftFromText($chat, $text) : $this->menu($chat);
+    }
 
     private function menu(MessengerChat $chat): void
     {
