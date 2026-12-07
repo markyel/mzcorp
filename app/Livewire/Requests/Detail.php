@@ -24,6 +24,7 @@ use App\Models\Request;
 use App\Models\RequestAssignment;
 use App\Models\RequestItem;
 use App\Models\RequestItemLink;
+use App\Models\RequestItemVariant;
 use App\Models\RequestStateChange;
 use App\Models\RequestUserView;
 use App\Models\SupplierInquiry;
@@ -38,6 +39,7 @@ use App\Services\Quotes\AutoQuoteOfferService;
 use App\Services\Request\AttentionService;
 use App\Services\Request\RequestActivityService;
 use App\Services\Request\RequestInheritanceService;
+use App\Services\Request\RequestItemVariantService;
 use App\Services\Request\RequestPauseService;
 use App\Services\Request\RequestStateService;
 use App\Services\Request\RequestSuccessorService;
@@ -166,6 +168,8 @@ class Detail extends Component
             // (партиал _catalog-item-detail нужен все поля: name_en, price_min,
             // purchase_price, размеры, articles/brands, description и т.д.).
             'items.catalogItem',
+            // Варианты на выбор клиенту — строками под позицией (RequestItemVariantService).
+            'items.variants.catalogItem:id,sku,name,brand,brand_article,price,stock_available,lead_time_days,is_price_actual,last_imported_at',
             // Foundation §6.2 — UI-история вопросов клиенту per item.
             'items.clarificationQuestions' => fn ($q) => $q->orderByDesc('id'),
             'items.clarificationQuestions.batch:id,status,sent_at,answered_at,created_by_user_id',
@@ -667,6 +671,7 @@ class Detail extends Component
                 // (партиал _catalog-item-detail нужен все поля: name_en, price_min,
                 // purchase_price, размеры, articles/brands, description и т.д.).
                 'items.catalogItem',
+                'items.variants.catalogItem:id,sku,name,brand,brand_article,price,stock_available,lead_time_days,is_price_actual,last_imported_at',
                 'items.clarificationQuestions' => fn ($q) => $q->orderByDesc('id'),
                 'items.clarificationQuestions.batch:id,status,sent_at,answered_at,created_by_user_id',
                 'items.clarificationQuestions.batch.createdBy:id,name',
@@ -2260,6 +2265,60 @@ class Detail extends Component
         }
         $this->reloadRequest();
         $this->dispatch('toast', message: "Позиция привязана к {$catalog->sku}.", type: 'success');
+    }
+
+    /**
+     * Вариант на выбор клиенту (RequestItemVariantService): по M-артикулу каталога — название, бренд и цена из
+     * карточки; без него — свободным текстом (название обязательно, цены нет).
+     */
+    public function addItemVariant(int $itemId, string $sku, string $name, RequestItemVariantService $variants): void
+    {
+        $item = $this->loadItemOrFail($itemId);
+        $sku = mb_strtoupper(trim($sku));
+        $catalog = null;
+        if ($sku !== '') {
+            $catalog = CatalogItem::query()->whereRaw('UPPER(sku) = ?', [$sku])->first();
+            if ($catalog === null || ! $catalog->is_active) {
+                $this->dispatch('toast', message: "M-артикул {$sku} не найден в каталоге.", type: 'error');
+
+                return;
+            }
+            if ((int) $item->catalog_item_id === (int) $catalog->id || $item->variants()->where('catalog_item_id', $catalog->id)->exists()) {
+                $this->dispatch('toast', message: "{$catalog->sku} уже среди вариантов позиции.", type: 'info');
+
+                return;
+            }
+        } elseif (mb_strlen(trim($name)) < 2) {
+            $this->dispatch('toast', message: 'Укажите M-артикул или название варианта.', type: 'error');
+
+            return;
+        }
+        $variant = $variants->add($item, auth()->user(), $catalog, $name);
+        $this->reloadRequest();
+        $this->dispatch('toast', message: "Добавлен вариант {$variant->position}.", type: 'success');
+    }
+
+    public function removeItemVariant(int $variantId, RequestItemVariantService $variants): void
+    {
+        $variant = RequestItemVariant::query()->findOrFail($variantId);
+        $this->loadItemOrFail($variant->request_item_id);
+        $variants->remove($variant, auth()->user());
+        $this->reloadRequest();
+    }
+
+    /** «Клиент выбрал»: $variantId null — вариант 1 (сама позиция). */
+    public function chooseItemVariant(int $itemId, ?int $variantId, RequestItemVariantService $variants): void
+    {
+        $item = $this->loadItemOrFail($itemId);
+        $variant = $variantId !== null ? $item->variants()->whereKey($variantId)->firstOrFail() : null;
+        $variants->choose($item, $variant, auth()->user());
+        $this->reloadRequest();
+    }
+
+    public function clearItemVariantChoice(int $itemId, RequestItemVariantService $variants): void
+    {
+        $variants->clearChoice($this->loadItemOrFail($itemId), auth()->user());
+        $this->reloadRequest();
     }
 
     public function refreshItemCatalog(int $itemId, RequestItemEditor $editor): void

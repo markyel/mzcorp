@@ -356,6 +356,13 @@ class ParseOutboundQuoteJob implements ShouldQueue, ShouldBeUnique
 
             $enrichStats = $enricher->enrich($quote);
 
+            // Наш счёт с одним из вариантов позиции — его клиент и выбрал (RequestItemVariantService, 07.12.2026).
+            try {
+                app(\App\Services\Request\RequestItemVariantService::class)->applyInvoice($quote);
+            } catch (\Throwable $e) {
+                Log::warning('ParseOutboundQuoteJob: variant choice from invoice failed (non-fatal)', ['quote_id' => $quote->id, 'error' => $e->getMessage()]);
+            }
+
             // КП разобрано и сопоставлено — покрывает ли оно (со всеми прежними) все позиции: «Частичное КП» или
             // «КП отправлено» (QuoteCoverageService, 18.11.2026). Строки бывают готовы позже перехода в «КП отправлено».
             if ($quote->document_type === 'outbound_quotation_full') {

@@ -71,7 +71,7 @@ class OutboundQuoteItemMatcher
      */
     public function match(OutboundQuote $quote): array
     {
-        $quote->loadMissing(['items', 'request.items']);
+        $quote->loadMissing(['items', 'request.items.variants']);
         $request = $quote->request;
         if (! $request instanceof Request) {
             throw new \RuntimeException("OutboundQuote {$quote->id} has no related request");
@@ -317,6 +317,17 @@ class OutboundQuoteItemMatcher
             ->whereNotNull('catalog_item_id')
             ->keyBy('catalog_item_id');
 
+        // Step 2(c) — варианты на выбор (request_item_variants, 07.12.2026): строка с карточкой варианта — это позиция,
+        // под которую вариант предложен. Карточка самой позиции важнее (она в карте выше).
+        $variantByCatalogId = [];
+        foreach ($request->items->where('is_active', true) as $ri) {
+            foreach ($ri->variants as $v) {
+                if ($v->catalog_item_id !== null && ! isset($variantByCatalogId[$v->catalog_item_id])) {
+                    $variantByCatalogId[$v->catalog_item_id] = [$ri, $v];
+                }
+            }
+        }
+
         foreach ($skuToItem as $sku => $quoteItems) {
             $catalogItem = $catalog->get($sku);
             if ($catalogItem === null) {
@@ -339,6 +350,14 @@ class OutboundQuoteItemMatcher
                     $qi->match_reason = sprintf(
                         'M-SKU %s → catalog#%d → request_item#%d',
                         $sku, $catalogItem->id, $reqItem->id
+                    );
+                } elseif (isset($variantByCatalogId[$catalogItem->id])) {
+                    [$reqItem, $variant] = $variantByCatalogId[$catalogItem->id];
+                    $qi->matched_request_item_id = $reqItem->id;
+                    $qi->match_source = OutboundQuoteItem::MATCH_SOURCE_CATALOG_TO_REQUEST;
+                    $qi->match_reason = sprintf(
+                        'M-SKU %s → catalog#%d → вариант %d позиции request_item#%d',
+                        $sku, $catalogItem->id, $variant->position, $reqItem->id
                     );
                 } elseif (isset($requestSkuMap[$sku])) {
                     // Step 2(b) — клиент написал тот же M-SKU в заявке, RequestItem.catalog_item_id

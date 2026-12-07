@@ -90,6 +90,13 @@ class RequestItem extends Model
         // для исторических данных. Драйвит провенанс при ручном разъединении
         // заявки (RequestSplitService / SplitDialog).
         'source_email_message_id',
+        // Варианты на выбор (request_item_variants): какой выбрал клиент. variant_chosen_at задан, variant_chosen_id
+        // пуст — вариант 1 (сама позиция). Источник: manual / invoice. RequestItemVariantService.
+        'variant_chosen_at',
+        'variant_chosen_id',
+        'variant_chosen_source',
+        'variant_chosen_by_user_id',
+        'variant_chosen_outbound_quote_id',
     ];
 
     protected function casts(): array
@@ -103,6 +110,8 @@ class RequestItem extends Model
             'quote_resolved_at' => 'datetime',
             'quote_price_ready_at' => 'datetime',
             'quote_deferred_at' => 'datetime',
+            'variant_chosen_at' => 'datetime',
+            'variant_chosen_id' => 'integer',
             'quality_assessment_payload' => 'array',
             // Что для опознания детали уже есть (IdentificationCoverageService).
             'identification_coverage' => 'array',
@@ -291,5 +300,29 @@ class RequestItem extends Model
     public function outboundQuoteItems(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(OutboundQuoteItem::class, 'matched_request_item_id');
+    }
+
+    /** Варианты на выбор клиенту (2, 3…; вариант 1 — сама позиция). RequestItemVariantService. */
+    public function variants(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(RequestItemVariant::class)->orderBy('position');
+    }
+
+    /** Клиент выбрал вариант: chosenVariantNumber() — какой (1 — сама позиция). */
+    public function hasVariantChoice(): bool
+    {
+        return $this->variant_chosen_at !== null;
+    }
+
+    public function chosenVariantNumber(): ?int
+    {
+        if (! $this->hasVariantChoice()) {
+            return null;
+        }
+        if ($this->variant_chosen_id === null) {
+            return 1;
+        }
+
+        return $this->variants->firstWhere('id', $this->variant_chosen_id)?->position;
     }
 }

@@ -36,7 +36,7 @@ class OutboundQuoteCatalogEnricher
     {
         $stats = ['enriched' => 0, 'skipped_already_linked' => 0, 'skipped_other' => 0];
 
-        $quote->loadMissing('items.catalogItem', 'items.requestItem');
+        $quote->loadMissing('items.catalogItem', 'items.requestItem.variants');
         // Кандидаты — quote_item'ы с matched_catalog_item_id + matched_request_item_id.
         $candidates = $quote->items->filter(
             fn (OutboundQuoteItem $qi) => $qi->matched_catalog_item_id !== null
@@ -55,6 +55,12 @@ class OutboundQuoteCatalogEnricher
             $ri = $qi->requestItem;
             $catalog = $qi->catalogItem;
             if (! $ri instanceof RequestItem || ! $catalog instanceof CatalogItem) {
+                $stats['skipped_other']++;
+
+                continue;
+            }
+            // Карточка варианта на выбор (request_item_variants) — не карточка позиции: вариант остаётся вариантом.
+            if ($ri->variants->contains('catalog_item_id', $catalog->id)) {
                 $stats['skipped_other']++;
 
                 continue;

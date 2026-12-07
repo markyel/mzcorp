@@ -104,12 +104,22 @@
 
     $isCatalogBound = (bool) $item->catalog_item_id;
 
+    // Варианты на выбор клиенту (2, 3…; вариант 1 — сама позиция). Выбор: по нашему счёту или отметкой менеджера.
+    $variants = $item->relationLoaded('variants') ? $item->variants : collect();
+    $hasVariants = $variants->isNotEmpty();
+    $variantCount = $variants->count() + 1;
+    $chosenNumber = $hasVariants ? $item->chosenVariantNumber() : null;
+    $variantChosenStyle = 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0';
+    $variantChosenTitle = $item->variant_chosen_source === \App\Services\Request\RequestItemVariantService::SOURCE_INVOICE
+        ? 'Вариант оказался в нашем счёте'.($item->variant_chosen_at ? ' · '.$item->variant_chosen_at->format('d.m.Y') : '')
+        : 'Отметил менеджер'.($item->variant_chosen_at ? ' · '.$item->variant_chosen_at->format('d.m.Y') : '');
+
     $itemPreviewUrl = $itemImgIsImage ? route('attachments.preview', $itemImg) : null;
     $itemDownloadUrl = $itemImgIsImage ? route('attachments.download', $itemImg) : null;
 @endphp
 
 <div wire:key="position-card-{{ $item->id }}"
-     x-data="{ catOpen: false }"
+     x-data="{ catOpen: false, varOpen: false }"
      class="border {{ $cardTone }} {{ $cardBg }} rounded-md mb-1.5 {{ $item->is_active ? '' : 'opacity-50' }}">
 
     {{-- HEADER --}}
@@ -212,6 +222,21 @@
                 {{-- Фаза 3.2: по позиции отправлен запрос поставщику — ждём предложение. --}}
                 @if($awaitingSupplier ?? false)
                     <span class="chip chip-sky text-[10.5px]" title="Отправлен запрос расценки поставщику — ждём предложение">📦 ждём поставщика</span>
+                @endif
+
+                {{-- Варианты на выбор клиенту: сама позиция — вариант 1 (RequestItemVariantService). --}}
+                @if($hasVariants)
+                    @if($chosenNumber === 1)
+                        <span class="chip text-[10.5px]" style="{{ $variantChosenStyle }}" title="{{ $variantChosenTitle }}">✓ вариант 1 — выбран клиентом</span>
+                        @if($canEditItems ?? false)
+                            <button type="button" wire:click="clearItemVariantChoice({{ $item->id }})" class="text-fg-4 hover:text-red-600 text-[12px] leading-none" title="Снять выбор">✕</button>
+                        @endif
+                    @else
+                        <span class="chip chip-neutral text-[10.5px]" title="Вариантов на выбор клиенту: {{ $variantCount }}, это первый">вариант 1 из {{ $variantCount }}</span>
+                        @if(($canEditItems ?? false) && $chosenNumber === null)
+                            <button type="button" wire:click="chooseItemVariant({{ $item->id }}, null)" class="text-sky-700 hover:text-sky-900 text-[11px] underline decoration-dotted" title="Отметить, что клиент выбрал этот вариант">клиент выбрал</button>
+                        @endif
+                    @endif
                 @endif
 
             </div>
@@ -545,6 +570,10 @@
                             @click="open = false; $wire.dispatch('open-catalog-link', { itemId: {{ $item->id }} })"
                             class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">🔗 Привязать вручную…</button>
                     <button type="button"
+                            @click="open = false; varOpen = true"
+                            class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1"
+                            title="Предложить клиенту другой бренд или модель на выбор — цена из каталога">➕ Добавить вариант…</button>
+                    <button type="button"
                             @click="open = false; $wire.dispatch('open-photo-rebind', { itemId: {{ $item->id }} })"
                             class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">📷 Сменить фото…</button>
                     @if($qaStatus === 'internal_catalog_pending')
@@ -598,6 +627,117 @@
             @endif
         </button>
     </div>
+
+    {{-- ВАРИАНТЫ НА ВЫБОР (07.12.2026): строки 2, 3… в тех же колонках, что позиция; цена и остаток — из каталога.
+         Поставщикам не уходят, позицией не считаются; клиент берёт один — по счёту или отметкой менеджера. --}}
+    @if($hasVariants || ($canEditItems ?? false))
+        <div x-show="{{ $hasVariants ? 'true' : 'varOpen' }}" x-cloak style="border-top:1px dashed var(--border,#e4e4e7)">
+            @foreach($variants as $variant)
+                @php
+                    $vci = $variant->catalogItem;
+                    $vTotal = $variant->total($item);
+                    $vChosen = $chosenNumber === $variant->position;
+                    $vDimmed = $chosenNumber !== null && ! $vChosen;
+                @endphp
+                <div wire:key="item-variant-{{ $variant->id }}"
+                     class="grid items-center px-[12px] gap-2.5"
+                     style="grid-template-columns: 28px 44px minmax(0,1fr) 118px 130px 80px 90px 80px 90px 28px 24px;min-height:34px;{{ $vDimmed ? 'opacity:.55' : '' }}">
+                    <div class="text-right text-[11px] text-fg-3" title="Вариант {{ $variant->position }}">в.{{ $variant->position }}</div>
+                    <div></div>
+                    <div class="min-w-0 text-[12.5px] leading-tight text-fg-1">
+                        <span>{{ $variant->name }}</span>
+                        @if($variant->brand)
+                            <span class="inline-flex items-center align-middle ml-1.5 px-1.5 rounded-sm bg-neutral-100 text-neutral-700 font-semibold text-[10.5px] uppercase tracking-wider">{{ $variant->brand }}</span>
+                        @endif
+                        @if($variant->article)
+                            <span class="mono text-fg-3 text-[11px] ml-1">арт. {{ $variant->article }}</span>
+                        @endif
+                        @if($variant->note)
+                            <span class="block text-fg-3 text-[11px]">{{ $variant->note }}</span>
+                        @endif
+                    </div>
+                    <div class="min-w-0" style="display:flex;justify-content:flex-end;align-items:center;gap:4px">
+                        @if($vChosen)
+                            <span class="chip text-[10.5px]" style="{{ $variantChosenStyle }}" title="{{ $variantChosenTitle }}">✓ выбран клиентом</span>
+                            @if($canEditItems ?? false)
+                                <button type="button" wire:click="clearItemVariantChoice({{ $item->id }})" class="text-fg-4 hover:text-red-600 text-[12px] leading-none" title="Снять выбор">✕</button>
+                            @endif
+                        @elseif(($canEditItems ?? false) && $chosenNumber === null)
+                            <button type="button" wire:click="chooseItemVariant({{ $item->id }}, {{ $variant->id }})"
+                                    class="text-sky-700 hover:text-sky-900 text-[11px] underline decoration-dotted"
+                                    title="Отметить, что клиент выбрал этот вариант">клиент выбрал</button>
+                        @endif
+                    </div>
+                    <div class="text-[11.5px] min-w-0">
+                        @if($vci)
+                            <a href="https://www.mylift.ru/index.php?code={{ urlencode($vci->sku) }}&fn=view" target="_blank" rel="noopener noreferrer"
+                               class="mono text-sky-700 hover:text-sky-900 hover:underline truncate"
+                               title="Открыть на mylift.ru — каталог MyLift · «{{ $vci->name }}»">{{ $vci->sku }} ↗</a>
+                            <x-copy-button :value="$vci->sku" />
+                        @else
+                            <span class="text-fg-3" title="Вариант без карточки каталога — цены нет">—</span>
+                        @endif
+                    </div>
+                    <div></div>
+                    <div class="text-right mono text-[12px] whitespace-nowrap {{ $vci?->price !== null ? 'text-fg-1' : 'text-fg-3' }}"
+                         title="{{ $vci ? 'из каталога, обновлено '.($vci->last_imported_at?->format('d.m.Y') ?? '—').($vci->is_price_actual === false ? ' · ⚠ цена не актуальна' : '') : '' }}">
+                        {{ $vci?->price !== null ? number_format((float) $vci->price, 2, '.', ' ').' ₽' : '—' }}
+                        @if($vci && $vci->is_price_actual === false)
+                            <span class="text-amber-700 font-bold" title="цена не актуальна">⚠</span>
+                        @endif
+                    </div>
+                    <div class="text-right text-[11.5px] {{ $vci?->stock_available === null ? 'text-fg-3' : ($vci->stock_available > 0 ? 'text-emerald-700' : 'text-amber-700') }}">
+                        @if($vci?->stock_available === null)
+                            —
+                        @elseif($vci->stock_available > 0)
+                            {{ $vci->stock_available }} шт
+                        @else
+                            нет
+                            @if($vci->lead_time_days !== null)
+                                <small class="block text-fg-3 text-[10px] mt-0.5" title="срок поставки под заказ">{{ $vci->lead_time_days }} дн</small>
+                            @endif
+                        @endif
+                    </div>
+                    <div class="text-right mono text-[12.5px] {{ $vTotal !== null ? 'text-fg-1' : 'text-fg-3' }}">
+                        {{ $vTotal !== null ? number_format($vTotal, 2, '.', ' ').' ₽' : '—' }}
+                    </div>
+                    <div class="text-center">
+                        @if($canEditItems ?? false)
+                            <button type="button" wire:click="removeItemVariant({{ $variant->id }})"
+                                    wire:confirm="Удалить вариант {{ $variant->position }} «{{ \Illuminate\Support\Str::limit($variant->name, 40) }}»?"
+                                    class="text-fg-4 hover:text-red-600 leading-none text-[13px]" title="Удалить вариант">✕</button>
+                        @endif
+                    </div>
+                    <div></div>
+                </div>
+            @endforeach
+
+            {{-- Добавить вариант: M-артикул каталога (название, бренд, цена — из карточки) или название свободным текстом. --}}
+            @if($canEditItems ?? false)
+                <div x-data="{ sku: '', name: '' }" class="px-[12px] py-1.5 flex items-center gap-2 flex-wrap text-[11.5px]" style="padding-left:96px">
+                    <template x-if="!varOpen">
+                        <button type="button" @click="varOpen = true" class="text-sky-700 hover:text-sky-900">➕ вариант</button>
+                    </template>
+                    <template x-if="varOpen">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-fg-3">Вариант {{ $variantCount + 1 }}:</span>
+                            <input type="text" x-model.trim="sku" placeholder="M-артикул" style="width:92px"
+                                   @keydown.enter.prevent="$wire.addItemVariant({{ $item->id }}, sku, name).then(() => { sku = ''; name = '' })"
+                                   class="h-[22px] px-1.5 border border-border rounded bg-surface text-[11px] mono outline-none focus:border-sky-500">
+                            <span class="text-fg-3">или</span>
+                            <input type="text" x-model="name" placeholder="название, бренд, артикул" style="width:260px"
+                                   @keydown.enter.prevent="$wire.addItemVariant({{ $item->id }}, sku, name).then(() => { sku = ''; name = '' })"
+                                   class="h-[22px] px-1.5 border border-border rounded bg-surface text-[11px] outline-none focus:border-sky-500">
+                            <button type="button" @click="$wire.addItemVariant({{ $item->id }}, sku, name).then(() => { sku = ''; name = '' })"
+                                    wire:loading.attr="disabled" wire:target="addItemVariant"
+                                    class="px-2 h-[22px] rounded border border-border bg-surface hover:bg-surface-2 text-fg-1">Добавить</button>
+                            <button type="button" @click="varOpen = false; sku = ''; name = ''" class="text-fg-3 hover:text-fg-1">отмена</button>
+                        </div>
+                    </template>
+                </div>
+            @endif
+        </div>
+    @endif
 
     {{-- ====== EXPANDED-ONLY CONTENT ====== --}}
     @if($isExpanded)
