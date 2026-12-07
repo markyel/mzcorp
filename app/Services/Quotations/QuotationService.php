@@ -378,44 +378,59 @@ class QuotationService
     private function autoFillItemsFromRequest(Quotation $quotation, Request $request): void
     {
         $position = 0;
+        // Позиции с карточкой каталога — и позиции, у которых карточка есть хотя бы у одного варианта на выбор.
         $items = $request->items()
             ->where('is_active', true)
-            ->whereNotNull('catalog_item_id')
-            ->with('catalogItem')
+            ->where(fn ($q) => $q->whereNotNull('catalog_item_id')
+                ->orWhereHas('variants', fn ($v) => $v->whereNotNull('catalog_item_id')))
+            ->with(['catalogItem', 'variants.catalogItem'])
             ->orderBy('position')
             ->get();
 
         foreach ($items as $reqItem) {
             /** @var RequestItem $reqItem */
-            $cat = $reqItem->catalogItem;
-            if (! $cat) {
-                continue;
+            // Позиция (вариант 1), за ней её варианты на выбор (RequestItemVariant) — строками с пометкой; итог КП —
+            // сумма всех строк (решение 07.12.2026).
+            $lines = [[$reqItem->catalogItem, $reqItem->variants->isNotEmpty() ? 'Вариант 1 — на выбор' : null]];
+            foreach ($reqItem->variants as $variant) {
+                $lines[] = [$variant->catalogItem, "Вариант {$variant->position} — на выбор"];
             }
-            $position++;
-            // qty остаётся в ШТУКАХ (parsed_qty), а вторую размерность (метраж)
-            // снапшотим отдельно. bill_by_length = как менеджер выставил единицу
-            // цены в карточке позиции (billing_unit): если effectiveUnit совпадает
-            // с parsed_length_unit — цена за метр, сумму умножаем на длину. Так КП
-            // показывает «6 шт × 55 м» и не теряет метраж (см. QuotationItem::billableQty).
-            $isMeasured = $reqItem->isMeasured();
-            $billByLength = $isMeasured
-                && mb_strtolower(trim((string) $reqItem->effectiveUnit()))
-                    === mb_strtolower(trim((string) $reqItem->parsed_length_unit));
-
-            $item = new QuotationItem([
-                'quotation_id' => $quotation->id,
-                'position' => $position,
-                'request_item_id' => $reqItem->id,
-                'catalog_item_id' => $cat->id,
-                'qty' => (float) ($reqItem->parsed_qty ?: 1),
-                'unit' => $reqItem->parsed_unit ?: 'шт',
-                'piece_length' => $isMeasured ? (float) $reqItem->parsed_length : null,
-                'piece_length_unit' => $isMeasured ? $reqItem->parsed_length_unit : null,
-                'bill_by_length' => $billByLength,
-            ]);
-            $this->fillSnapshotFromCatalog($item, $cat);
-            $item->save();
+            foreach ($lines as [$cat, $note]) {
+                if ($cat) {
+                    $this->addRequestItemLine($quotation, $reqItem, $cat, ++$position, $note);
+                }
+            }
         }
+    }
+
+    private function addRequestItemLine(Quotation $quotation, RequestItem $reqItem, CatalogItem $cat, int $position, ?string $note): void
+    {
+        // qty остаётся в ШТУКАХ (parsed_qty), а вторую размерность (метраж)
+        // снапшотим отдельно. bill_by_length = как менеджер выставил единицу
+        // цены в карточке позиции (billing_unit): если effectiveUnit совпадает
+        // с parsed_length_unit — цена за метр, сумму умножаем на длину. Так КП
+        // показывает «6 шт × 55 м» и не теряет метраж (см. QuotationItem::billableQty).
+        $isMeasured = $reqItem->isMeasured();
+        $billByLength = $isMeasured
+            && mb_strtolower(trim((string) $reqItem->effectiveUnit()))
+                === mb_strtolower(trim((string) $reqItem->parsed_length_unit));
+
+        $item = new QuotationItem([
+            'quotation_id' => $quotation->id,
+            'position' => $position,
+            'request_item_id' => $reqItem->id,
+            'catalog_item_id' => $cat->id,
+            'qty' => (float) ($reqItem->parsed_qty ?: 1),
+            'unit' => $reqItem->parsed_unit ?: 'шт',
+            'piece_length' => $isMeasured ? (float) $reqItem->parsed_length : null,
+            'piece_length_unit' => $isMeasured ? $reqItem->parsed_length_unit : null,
+            'bill_by_length' => $billByLength,
+        ]);
+        $this->fillSnapshotFromCatalog($item, $cat);
+        if ($note !== null) {
+            $item->notes = $note;
+        }
+        $item->save();
     }
 
     /**

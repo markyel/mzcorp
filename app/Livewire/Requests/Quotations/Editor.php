@@ -68,7 +68,7 @@ class Editor extends Component
     public function request(): RequestModel
     {
         return RequestModel::query()
-            ->with(['items.catalogItem', 'assignedUser'])
+            ->with(['items.catalogItem', 'items.variants:id,request_item_id,catalog_item_id', 'assignedUser'])
             ->findOrFail($this->requestId);
     }
 
@@ -118,9 +118,11 @@ class Editor extends Component
     #[Computed]
     public function unmatchedItems()
     {
+        // Карточка есть у варианта на выбор — в КП попадёт его строка (QuotationService::autoFillItemsFromRequest).
         return $this->request->items
             ->where('is_active', true)
-            ->whereNull('catalog_item_id');
+            ->whereNull('catalog_item_id')
+            ->reject(fn ($i) => $i->variants->whereNotNull('catalog_item_id')->isNotEmpty());
     }
 
     /**
