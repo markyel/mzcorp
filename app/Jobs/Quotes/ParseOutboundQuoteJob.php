@@ -365,7 +365,8 @@ class ParseOutboundQuoteJob implements ShouldQueue, ShouldBeUnique
 
             // КП разобрано и сопоставлено — покрывает ли оно (со всеми прежними) все позиции: «Частичное КП» или
             // «КП отправлено» (QuoteCoverageService, 18.11.2026). Строки бывают готовы позже перехода в «КП отправлено».
-            if ($quote->document_type === 'outbound_quotation_full') {
+            // document_type — enum (cast): со строкой сравнение всегда ложно, пересчёт не запускался (до 07.12.2026).
+            if ($quote->document_type === DetectorType::OutboundQuotationFull) {
                 try {
                     app(\App\Services\Quotes\QuoteCoverageService::class)->sync($request, 'quote_parsed');
                 } catch (\Throwable $e) {
