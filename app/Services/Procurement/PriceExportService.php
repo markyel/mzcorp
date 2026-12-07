@@ -407,7 +407,7 @@ class PriceExportService
         // Как поставщик называет товар (11.11.2026) — если его ещё нет в описании отклонения (у аналога, копии,
         // замены это название товара поставщика).
         $description = trim((string) $o->description);
-        if ($description !== '' && ! (($o->kind ?? 'original') !== 'original' && str_contains(self::deviationNote($o), $description))) {
+        if (! QuotePartsOffer::isBlank($description) && ! (($o->kind ?? 'original') !== 'original' && str_contains(self::deviationNote($o), $description))) {
             $parts[] = 'наименование поставщика: '.$description;
         }
         $tiers = collect((array) ($o->tiers ?? []))->filter(fn ($t) => isset($t['price']))->sortBy(fn ($t) => (float) ($t['min_qty'] ?? 1))->values();
@@ -423,7 +423,7 @@ class PriceExportService
         }
         // Примечание поставщика — если его ещё нет в описании отклонения.
         $note = trim((string) $o->note);
-        if ($note !== '' && ! (($o->kind ?? 'original') !== 'original' && str_contains(self::deviationNote($o), $note))) {
+        if (! QuotePartsOffer::isBlank($note) && ! (($o->kind ?? 'original') !== 'original' && str_contains(self::deviationNote($o), $note))) {
             $parts[] = $note;
         }
 
@@ -462,14 +462,33 @@ class PriceExportService
         return $o->kind.'|'.mb_strtolower(trim((string) $o->brand)).'|'.preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower((string) $o->part_number));
     }
 
-    /** «Аналог (другой производитель, не оригинал): Fermator FR-60 — комментарий поставщика» — что вместо запрошенного. */
+    /**
+     * «Аналог (другой производитель, не оригинал): бренд Fermator, артикул FR-60, наименование Roller 60 mm —
+     * комментарий поставщика» — что вместо запрошенного, по полям. Заглушки («нет», «无») — «без бренда», «без своего
+     * артикула» у аналога и копии (YuanQi, M18101, 07.12.2026: было «копия (не оригинал): нет нет, нет нет»).
+     */
     public static function deviationNote(QuotePartsOffer $o): string
     {
-        $what = trim(($o->brand ?? '').' '.($o->part_number ?? ''));
+        $foreign = in_array($o->kind, ['analog', 'copy'], true);
+        $what = [];
+        if (! QuotePartsOffer::isBlank($o->brand)) {
+            $what[] = 'бренд '.trim((string) $o->brand);
+        } elseif ($foreign) {
+            $what[] = 'без бренда';
+        }
+        if (! QuotePartsOffer::isBlank($o->part_number)) {
+            $what[] = 'артикул '.trim((string) $o->part_number);
+        } elseif ($foreign) {
+            $what[] = 'без своего артикула';
+        }
+        if (! QuotePartsOffer::isBlank($o->product_name)) {
+            $what[] = 'наименование '.trim((string) $o->product_name);
+        }
         $hint = QuotePartsOffer::kindHint($o->kind);
+        $note = QuotePartsOffer::isBlank($o->note) ? '' : trim((string) $o->note);
 
-        return mb_substr(QuotePartsOffer::kindLabel($o->kind).($hint ? ' ('.$hint.')' : '').($what !== '' ? ': '.$what : '')
-            .($o->product_name ? ', '.$o->product_name : '').($o->note ? ' — '.$o->note : ''), 0, 500);
+        return mb_substr(QuotePartsOffer::kindLabel($o->kind).($hint ? ' ('.$hint.')' : '').($what !== [] ? ': '.implode(', ', $what) : '')
+            .($note !== '' ? ' — '.$note : ''), 0, 500);
     }
 
     /**

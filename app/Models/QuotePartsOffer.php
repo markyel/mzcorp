@@ -120,6 +120,32 @@ class QuotePartsOffer extends Model
         self::REVIEW_REJECTED => 'отклонено',
     ];
 
+    /**
+     * Слова-заглушки в бренде, артикуле, названии: обязательное поле формы заполнили «ничем». YuanQi на копию M18101
+     * (07.12.2026) написал «无» (кит. «нет») — в карточке выходило «копия: нет нет».
+     */
+    private const BLANK_WORDS = ['нет', 'нету', 'без', 'бренда', 'бренд', 'артикула', 'артикул', 'отсутствует', 'неизвестно',
+        'none', 'no', 'n', 'a', 'na', 'null', 'nil', 'unknown', 'brand', '无', '没有', '沒有', '无品牌', '品牌'];
+
+    public static function isBlank(?string $value): bool
+    {
+        $tokens = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower(trim((string) $value)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_diff($tokens, self::BLANK_WORDS) === [];
+    }
+
+    /** Что предложено вместо оригинала, коротко для карточки: «Fermator FR-60», «без бренда и артикула». */
+    public function offeredWhat(): string
+    {
+        $brand = self::isBlank($this->brand) ? null : trim((string) $this->brand);
+        $pn = self::isBlank($this->part_number) ? null : trim((string) $this->part_number);
+        if ($brand === null && $pn === null) {
+            return in_array($this->kind, ['analog', 'copy'], true) ? 'без бренда и артикула' : '';
+        }
+
+        return trim(($brand ?? 'без бренда').' '.($pn ?? ''));
+    }
+
     public static function kindLabel(?string $kind): string
     {
         return self::KINDS[$kind ?? 'original'] ?? (string) $kind;

@@ -121,7 +121,7 @@ class CatalogSupplierHistoryService
                 'key' => $o->supplier_key,
                 'at' => $o->remote_updated_at ?? $o->created_at,
                 'kind' => $o->kind ?? 'original',
-                'product' => trim(($o->brand ?? '').' '.($o->part_number ?? '')),
+                'product' => $o->offeredWhat(),
                 'price' => $o->price !== null ? (float) $o->price : null,
                 'currency' => $o->currency,
                 'tiers' => (array) ($o->tiers ?? []),

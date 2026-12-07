@@ -13,7 +13,23 @@ class PriceExportDeviationNoteTest extends TestCase
     {
         $o = new QuotePartsOffer(['kind' => 'analog', 'brand' => 'Fermator', 'part_number' => 'FR-60', 'note' => 'подходит по размерам']);
 
-        $this->assertSame('аналог (другой производитель, не оригинал): Fermator FR-60 — подходит по размерам', PriceExportService::deviationNote($o));
+        $this->assertSame('аналог (другой производитель, не оригинал): бренд Fermator, артикул FR-60 — подходит по размерам', PriceExportService::deviationNote($o));
+    }
+
+    public function test_a_copy_without_brand_says_so_instead_of_placeholders(): void
+    {
+        // YuanQi, копия M18101 (07.12.2026): в обязательных полях формы «无» (кит. «нет») — было «копия: нет нет».
+        $o = new QuotePartsOffer(['kind' => 'copy', 'brand' => 'нет', 'part_number' => 'нет', 'product_name' => 'нет нет',
+            'tiers' => [['min_qty' => 1, 'price' => 8]], 'lead_time_days' => 3]);
+
+        $this->assertSame('копия (не оригинал): без бренда, без своего артикула; срок поставки 3 дн.', PriceExportService::offerComment($o));
+        $this->assertSame('без бренда и артикула', $o->offeredWhat());
+        $this->assertTrue(QuotePartsOffer::isBlank('无 无'));
+        $this->assertTrue(QuotePartsOffer::isBlank('N/A'));
+        $this->assertFalse(QuotePartsOffer::isBlank('Fermator'));
+
+        $named = new QuotePartsOffer(['kind' => 'copy', 'brand' => '无', 'part_number' => 'WRG150-27']);
+        $this->assertSame('без бренда WRG150-27', $named->offeredWhat());
     }
 
     public function test_a_replacement_is_the_makers_new_part_number_not_a_non_original(): void
@@ -21,7 +37,7 @@ class PriceExportDeviationNoteTest extends TestCase
         // Замена Sicor (UniSystem, M15565): новый артикул производителя — не «не оригинал» и не б/у.
         $o = new QuotePartsOffer(['kind' => 'replacement', 'brand' => 'Sicor', 'part_number' => 'ELT0206 + Support SUP0147']);
 
-        $this->assertSame('замена (новый артикул производителя вместо прежнего): Sicor ELT0206 + Support SUP0147', PriceExportService::deviationNote($o));
+        $this->assertSame('замена (новый артикул производителя вместо прежнего): бренд Sicor, артикул ELT0206 + Support SUP0147', PriceExportService::deviationNote($o));
         $this->assertStringNotContainsString('не оригинал', PriceExportService::deviationNote($o));
         $this->assertSame('на проверке у снабжения', QuotePartsOffer::reviewLabel('pending'));
     }
@@ -31,7 +47,7 @@ class PriceExportDeviationNoteTest extends TestCase
         $o = new QuotePartsOffer(['kind' => 'analog', 'brand' => 'Fermator', 'part_number' => 'FR-60', 'note' => 'подходит по размерам',
             'tiers' => [['min_qty' => 50, 'price' => 48.5], ['min_qty' => 10, 'price' => 52]], 'lead_time_days' => 30, 'valid_until' => '2026-12-31']);
 
-        $this->assertSame('аналог (другой производитель, не оригинал): Fermator FR-60 — подходит по размерам; мин. партия 10; цена по партиям: от 10 — 52; от 50 — 48,5; срок поставки 30 дн.',
+        $this->assertSame('аналог (другой производитель, не оригинал): бренд Fermator, артикул FR-60 — подходит по размерам; мин. партия 10; цена по партиям: от 10 — 52; от 50 — 48,5; срок поставки 30 дн.',
             PriceExportService::offerComment($o));
     }
 

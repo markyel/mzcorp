@@ -858,7 +858,7 @@ class Index extends Component
                 $supplier = (string) ($o->supplier_name ?: $o->supplier_key).' · QuoteParts'.($o->source_type === 'price_list' ? ', прайс' : '');
                 // Не оригинал: вид и предложенный товар — рядом с ценой.
                 $variant = ($o->kind && $o->kind !== 'original')
-                    ? trim(\App\Models\QuotePartsOffer::kindLabel($o->kind).' '.trim(($o->brand ?? '').' '.($o->part_number ?? '')))
+                    ? trim(\App\Models\QuotePartsOffer::kindLabel($o->kind).' '.$o->offeredWhat())
                     : null;
                 $validText = $o->valid_until ? 'до '.$o->valid_until->format('d.m.Y') : null;
                 $entry['offers'][] = [

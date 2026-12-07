@@ -82,7 +82,7 @@ class SupplierOffersFeed extends Component
                     'cid' => $o->catalog_item_id, 'sku' => $o->catalogItem?->sku ?? $o->sku, 'name' => $o->catalogItem?->name,
                     'supplier' => (string) ($o->supplier_name ?: $o->supplier_key), 'key' => $o->supplier_key,
                     'channel' => 'QuoteParts · '.($sources[$o->source_type] ?? $o->source_type),
-                    'kind' => $o->kind ?? 'original', 'product' => trim(($o->brand ?? '').' '.($o->part_number ?? '')),
+                    'kind' => $o->kind ?? 'original', 'product' => $o->offeredWhat(),
                     'review' => $o->review_status, 'note' => $o->note, 'photos' => (int) $o->photos, 'remote_id' => $o->remote_id,
                     'price' => $o->price !== null ? (float) $o->price : null, 'currency' => $o->currency,
                     'lead' => $o->lead_time_days, 'valid' => $o->valid_until?->format('d.m.Y'),

@@ -1847,7 +1847,7 @@ class PriceOffers extends Component
             'clarify_cleared_at' => $o->clarify_cleared_at,
             'source' => $o->source_type,
             'kind' => $o->kind ?? 'original',
-            'product' => trim(($o->brand ?? '').' '.($o->part_number ?? '')),
+            'product' => $o->offeredWhat(),
             'review' => $o->review_status,
             'ignored' => $o->ignored_at !== null,
             // Комментарий в выгрузке 1С: поправленный снабжением или собранный.
