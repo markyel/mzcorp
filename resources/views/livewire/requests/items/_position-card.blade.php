@@ -104,6 +104,10 @@
 
     $isCatalogBound = (bool) $item->catalog_item_id;
 
+    // Сетка строки позиции и строк её вариантов; первая колонка шире, когда в ней чекбокс массовых действий.
+    $selectable = ($canEditItems ?? false) && $item->is_active;
+    $gridCols = ($selectable ? '48px' : '28px').' 44px minmax(0,1fr) 118px 130px 80px 90px 80px 90px 28px 24px';
+
     // Варианты на выбор клиенту (2, 3…; вариант 1 — сама позиция). Выбор: по нашему счёту или отметкой менеджера.
     $variants = $item->relationLoaded('variants') ? $item->variants : collect();
     $hasVariants = $variants->isNotEmpty();
@@ -120,11 +124,12 @@
 
 <div wire:key="position-card-{{ $item->id }}"
      x-data="{ catOpen: false, varOpen: false }"
+     @open-variant-rows.window="if ($event.detail.ids.includes({{ $item->id }})) varOpen = true"
      class="border {{ $cardTone }} {{ $cardBg }} rounded-md mb-1.5 {{ $item->is_active ? '' : 'opacity-50' }}">
 
     {{-- HEADER --}}
     <div class="grid items-center px-[12px] {{ $isExpanded ? 'py-2 border-b border-border-subtle' : 'py-1' }} gap-2.5 min-h-[44px]"
-         style="grid-template-columns: 28px 44px minmax(0,1fr) 118px 130px 80px 90px 80px 90px 28px 24px">
+         style="grid-template-columns: {{ $gridCols }}">
         {{-- Position number + dedup-merged иконка (если есть схлопнутые дубли) --}}
         @php
             $_mergedFrom = is_array($item->parsing_merged_from) ? $item->parsing_merged_from : [];
@@ -150,6 +155,11 @@
             @if($_mergedCount > 0)
                 <span class="inline-flex items-center justify-center w-[14px] h-[14px] rounded-full bg-sky-100 text-sky-700 text-[10px] font-bold leading-none cursor-help shrink-0"
                       title="{{ $_mergedTitle }}">✱</span>
+            @endif
+            {{-- Отметка для массовых действий над позициями (панель над списком: варианты, удаление). --}}
+            @if($selectable)
+                <input type="checkbox" value="{{ $item->id }}" x-model="selected"
+                       class="cursor-pointer" style="width:14px;height:14px" title="Отметить для действий над позициями">
             @endif
             <span>{{ $item->position }}</span>
         </div>
@@ -584,11 +594,18 @@
                                 class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">❌ Нет в каталоге</button>
                     @endif
                     <div class="my-1 border-t border-border-subtle"></div>
+                    @if(! $item->is_active)
+                        <button type="button"
+                                @click="open = false"
+                                wire:click="restoreItem({{ $item->id }})"
+                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">↩ Восстановить позицию</button>
+                    @else
                     <button type="button"
                             @click="open = false"
                             wire:click="softDeleteItem({{ $item->id }})"
                             wire:confirm="Удалить позицию «{{ \Illuminate\Support\Str::limit($item->parsed_name ?: 'позиция #' . $item->position, 40) }}»?"
                             class="block w-full text-left px-3 py-1.5 hover:bg-red-50 text-red-700">🗑 Удалить позицию</button>
+                    @endif
                 </div>
             </div>
         @else
@@ -641,7 +658,7 @@
                 @endphp
                 <div wire:key="item-variant-{{ $variant->id }}"
                      class="grid items-center px-[12px] gap-2.5"
-                     style="grid-template-columns: 28px 44px minmax(0,1fr) 118px 130px 80px 90px 80px 90px 28px 24px;min-height:34px;{{ $vDimmed ? 'opacity:.55' : '' }}">
+                     style="grid-template-columns: {{ $gridCols }};min-height:34px;{{ $vDimmed ? 'opacity:.55' : '' }}">
                     <div class="text-right text-[11px] text-fg-3" title="Вариант {{ $variant->position }}">в.{{ $variant->position }}</div>
                     <div></div>
                     <div class="min-w-0 text-[12.5px] leading-tight text-fg-1">

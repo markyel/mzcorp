@@ -82,6 +82,27 @@ class RequestItemVariantService
         $item->unsetRelation('variants');
     }
 
+    /** «Убрать субварианты»: все варианты позиции и выбор клиента. @return int сколько вариантов удалено */
+    public function removeAll(RequestItem $item, User $author): int
+    {
+        $this->ensureCanEdit($item, $author);
+        $removed = DB::transaction(function () use ($item, $author) {
+            $count = $item->variants()->count();
+            if ($count === 0) {
+                return 0;
+            }
+            $this->forgetChoice($item);
+            $item->variants()->delete();
+            $this->audit($item, ['action' => 'variant_remove_all', 'count' => $count], $author);
+            $item->save();
+
+            return $count;
+        });
+        $item->unsetRelation('variants');
+
+        return $removed;
+    }
+
     /** «Клиент выбрал»: $variant null — вариант 1 (сама позиция). */
     public function choose(RequestItem $item, ?RequestItemVariant $variant, User $author): void
     {

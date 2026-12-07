@@ -2306,6 +2306,41 @@ class Detail extends Component
         $this->reloadRequest();
     }
 
+    /** Массовое «Убрать субварианты» по отмеченным позициям. */
+    public function removeVariantsOfItems(array $itemIds, RequestItemVariantService $variants): void
+    {
+        $removed = 0;
+        foreach ($this->selectedItems($itemIds) as $item) {
+            $removed += $variants->removeAll($item, auth()->user());
+        }
+        $this->reloadRequest();
+        $this->dispatch('toast', message: $removed > 0 ? "Удалено вариантов: {$removed}." : 'У отмеченных позиций вариантов нет.', type: $removed > 0 ? 'success' : 'info');
+    }
+
+    /** Массовое удаление отмеченных позиций (то же, что «Удалить позицию» у каждой; восстановимо). */
+    public function softDeleteItems(array $itemIds, RequestItemEditor $editor): void
+    {
+        $items = $this->selectedItems($itemIds);
+        foreach ($items as $item) {
+            $editor->softDelete($item, auth()->user());
+        }
+        $this->reloadRequest();
+        $this->dispatch('toast', message: 'Удалено позиций: '.$items->count().'.', type: 'success');
+    }
+
+    /** @return Collection<int, RequestItem> активные позиции этой заявки из отмеченных */
+    private function selectedItems(array $itemIds): Collection
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $itemIds))));
+
+        return $ids === [] ? collect() : RequestItem::query()
+            ->with(['request:id,assigned_user_id,internal_code'])
+            ->where('request_id', $this->request->id)
+            ->where('is_active', true)
+            ->whereKey($ids)
+            ->get();
+    }
+
     /** «Клиент выбрал»: $variantId null — вариант 1 (сама позиция). */
     public function chooseItemVariant(int $itemId, ?int $variantId, RequestItemVariantService $variants): void
     {

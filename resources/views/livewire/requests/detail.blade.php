@@ -2367,7 +2367,26 @@
                                     }
                                 }
                             @endphp
-                            <div class="p-[8px] bg-app">
+                            <div class="p-[8px] bg-app" x-data="{ selected: [] }">
+                            {{-- Действия над отмеченными позициями (чекбоксы в карточках, 07.12.2026): варианты на выбор
+                                 клиенту — открыть строку нового варианта у каждой / убрать все; удалить позиции разом. --}}
+                            @if($canEditItems)
+                                <div x-show="selected.length > 0" x-cloak
+                                     class="flex items-center gap-2 flex-wrap px-3 py-2 mb-2 rounded-md border border-sky-300 bg-surface text-[12.5px]"
+                                     style="position:sticky;top:0;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.06)">
+                                    <span class="text-fg-2">Отмечено позиций: <b x-text="selected.length"></b></span>
+                                    <button type="button" class="btn btn-sm"
+                                            @click="$dispatch('open-variant-rows', { ids: selected.map(Number) }); selected = []"
+                                            title="У каждой отмеченной позиции откроется строка для нового варианта на выбор клиенту">➕ Сделать субварианты</button>
+                                    <button type="button" class="btn btn-sm"
+                                            @click="if (confirm('Убрать все варианты у отмеченных позиций (' + selected.length + ')? Сами позиции останутся.')) { $wire.removeVariantsOfItems(selected.map(Number)).then(() => selected = []) }"
+                                            title="Удалить все варианты у отмеченных позиций — позиции остаются">✕ Убрать субварианты</button>
+                                    <button type="button" class="btn btn-sm" style="color:#b91c1c"
+                                            @click="if (confirm('Удалить отмеченные позиции (' + selected.length + ')? Их можно будет восстановить из удалённых.')) { $wire.softDeleteItems(selected.map(Number)).then(() => selected = []) }"
+                                            title="Удалить отмеченные позиции разом">🗑 Удалить позиции</button>
+                                    <button type="button" class="text-fg-3 hover:text-fg-1 ml-auto" @click="selected = []">снять отметку</button>
+                                </div>
+                            @endif
                             @php
                                 // Phase 2.1 — Inheritance link для текущей позиции.
                                 // child  → одна ссылка на parent-item.
