@@ -99,20 +99,24 @@
                         @if($canFlag)
                             <td class="py-1 pl-2 text-right whitespace-nowrap" style="text-decoration: none">
                                 @if(! empty($r['source_id']) && $r['kind'] !== \App\Services\Iqot\IqotMarket::KIND_REQUEST)
+                                    {{-- Один клик — цена отвязывается сразу; на месте ссылки — что происходит (08.12.2026: поле
+                                         комментария после клика терялось в широкой таблице, казалось, что ничего не произошло). --}}
                                     @if($rejected)
-                                        <button type="button" wire:click="undoMark({{ $mon->id }}, '{{ $r['source_id'] }}')" wire:loading.attr="disabled"
-                                                class="text-[11px] text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
-                                                title="Ошиблись — вернуть цену в расчёт (отметка «верно» в IQOT)">Отменить</button>
+                                        @php $settled = $mark !== null && ! in_array($mark->status, [null, 'checking'], true); @endphp
+                                        <span x-data="{ busy: false }" style="display:inline-flex;flex-direction:column;align-items:flex-end;gap:1px">
+                                            <span class="text-[11px] font-semibold" style="color:#b45309" title="{{ $mark ? $mark->statusLabel() : 'Цена не входит в лучшую, медиану и наше место' }}">{{ $settled ? 'Отвязано' : 'Отвязывается…' }}</span>
+                                            <span class="text-[10px] text-fg-4">{{ $settled ? $mark->statusLabel() : 'IQOT перепроверяет' }}</span>
+                                            <button type="button" x-show="!busy" @click="busy = true; $wire.undoMark({{ $mon->id }}, '{{ $r['source_id'] }}').finally(() => busy = false)"
+                                                    class="text-[11px] text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
+                                                    title="Ошиблись — вернуть цену в расчёт (отметка «верно» в IQOT)">Отменить</button>
+                                            <span x-show="busy" x-cloak class="text-[11px] text-fg-3">Возвращаем…</span>
+                                        </span>
                                     @else
-                                        <span x-data="{ ask: false, comment: '' }" style="display:inline-flex;align-items:center;gap:4px">
-                                            <button type="button" x-show="!ask" @click="ask = true" class="text-[11px] text-red-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
+                                        <span x-data="{ busy: false }">
+                                            <button type="button" x-show="!busy" @click="busy = true; $wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}').finally(() => busy = false)"
+                                                    class="text-[11px] text-red-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
                                                     title="Это другой товар: другой вариант, сторона, комплектация, деталь вместо узла. Цена сразу уйдёт из расчёта, IQOT перепроверит страницу.">Не тот товар</button>
-                                            <input x-show="ask" x-cloak type="text" x-model="comment" placeholder="что не так (необязательно)" maxlength="1000"
-                                                   @keydown.enter.prevent="$wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}', comment)"
-                                                   class="h-[22px] px-1.5 border border-border rounded bg-surface text-[11px] outline-none" style="width:200px">
-                                            <button type="button" x-show="ask" x-cloak @click="$wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}', comment)"
-                                                    class="text-[11px] text-red-700 font-semibold" style="background:none;border:0;padding:0 2px;cursor:pointer">Отметить</button>
-                                            <button type="button" x-show="ask" x-cloak @click="ask = false; comment = ''" class="text-[11px] text-fg-3" style="background:none;border:0;padding:0 2px;cursor:pointer">✕</button>
+                                            <span x-show="busy" x-cloak class="text-[11px] font-semibold" style="color:#b45309">Отвязываем…</span>
                                         </span>
                                     @endif
                                 @endif
