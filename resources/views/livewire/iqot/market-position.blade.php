@@ -113,59 +113,54 @@
                             <text x="{{ $rad['cx'] }}" y="{{ $ly }}" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#1b1e23">{{ $txt }}</text>
                         @endforeach
                     </svg>
-                    <div style="flex:1 1 260px;min-width:240px" class="text-[13px] text-fg-2">
-                        <div x-show="view === 'linear'">Лента идёт от самой дешёвой позиции (вверху) к самой дорогой (внизу), слева направо — цена относительно рынка.</div>
-                        <div x-show="view === 'radial'" x-cloak>Лента идёт спиралью от центра (самые дешёвые) наружу (самые дорогие); радиус — цена относительно рынка. Внутрь — в наличии, наружу — под заказ.</div>
-                        <div style="margin-top:8px">Где лента толще — там больше позиций с такой ценой. Цвет — зона: синий дешевле рынка, зелёный в рынке, красный дороже.</div>
-                        <div style="margin-top:8px" class="text-fg-3">За границами рынка шкала сжата: позиции, которые дороже максимума в десятки раз, иначе растянули бы ленту. Доли зон и списки позиций — в таблице ниже.</div>
+                    {{-- Справа от диаграммы, как в макете: доли зон (нажатие — список позиций ниже) и как читать. --}}
+                    <div style="flex:1 1 420px;min-width:320px;display:flex;flex-direction:column;gap:14px">
+                        <table class="w-full text-[12.5px]">
+                            <thead>
+                                <tr class="text-fg-3 text-left">
+                                    <th class="py-1.5 pr-3 font-medium">Доля позиций в зоне</th>
+                                    @foreach(['all' => 'Всего', 'in_stock' => 'В наличии', 'to_order' => 'Под заказ'] as $key => $label)
+                                        <th class="py-1.5 pl-3 font-medium text-right">{{ $label }}</th>
+                                    @endforeach
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($zones as $z => $label)
+                                    <tr class="border-t border-border-subtle">
+                                        <td class="py-1.5 pr-3 text-fg-1" title="{{ $hint[$z] }}">
+                                            <span style="width:10px;height:10px;border-radius:3px;background:{{ $fill[$z] }};display:inline-block;margin-right:6px;vertical-align:-1px"></span>{{ $label }}
+                                        </td>
+                                        @foreach($stocks as $key => $_)
+                                            @php $c = $s['counts'][$key][$z]; $sel = $zone === $z && $stock === $key; @endphp
+                                            <td class="py-1.5 pl-3 text-right mono whitespace-nowrap">
+                                                <button type="button" wire:click="pick('{{ $key }}', '{{ $z }}')" @disabled($c === 0)
+                                                        title="{{ $num($c) }} поз. — нажмите, чтобы открыть список"
+                                                        class="{{ $sel ? 'text-sky-700 font-semibold' : 'text-fg-1' }}" style="background:none;border:0;padding:0;cursor:{{ $c ? 'pointer' : 'default' }}">
+                                                    {{ $pctText($c, $s['totals'][$key]) }} <span class="text-fg-4">· {{ $num($c) }}</span>
+                                                </button>
+                                            </td>
+                                        @endforeach
+                                    </tr>
+                                @endforeach
+                                <tr class="border-t border-border">
+                                    <td class="py-1.5 pr-3 text-fg-2 font-medium">Всего с ценами рынка</td>
+                                    @foreach($stocks as $key => $_)
+                                        <td class="py-1.5 pl-3 text-right mono font-semibold">{{ $num($s['totals'][$key]) }}</td>
+                                    @endforeach
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="text-[13px] text-fg-2">
+                            <div x-show="view === 'linear'">Лента идёт от самой дешёвой позиции (вверху) к самой дорогой (внизу), слева направо — цена относительно рынка.</div>
+                            <div x-show="view === 'radial'" x-cloak>Лента идёт спиралью от центра (самые дешёвые) наружу (самые дорогие); радиус — цена относительно рынка. Внутрь — в наличии, наружу — под заказ.</div>
+                            <div style="margin-top:8px">Где лента толще — там больше позиций с такой ценой. Цвет — зона: синий дешевле рынка, зелёный в рынке, красный дороже.</div>
+                            <div style="margin-top:8px" class="text-fg-3">Нажмите на долю в таблице — ниже откроется список позиций. За границами рынка шкала сжата: позиции, которые дороже максимума в десятки раз, иначе растянули бы ленту.</div>
+                        </div>
                     </div>
                 </div>
             @endif
         </div>
     </div>
-
-    {{-- Таблица: те же числа --}}
-    @if($s['with_market'] > 0)
-        <div class="ds-card">
-            <div class="ds-card-header"><h3>По зонам</h3></div>
-            <div class="px-4 pb-4 overflow-x-auto">
-                <table class="w-full text-[12.5px]">
-                    <thead>
-                        <tr class="text-fg-3 text-left">
-                            <th class="py-1.5 pr-3 font-medium">Зона</th>
-                            @foreach($stocks as $key => $label)
-                                <th class="py-1.5 px-3 font-medium text-right">{{ $label }}</th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($zones as $z => $label)
-                            <tr class="border-t border-border-subtle">
-                                <td class="py-1.5 pr-3 text-fg-1">
-                                    <span style="width:10px;height:10px;border-radius:3px;background:{{ $fill[$z] }};display:inline-block;margin-right:6px;vertical-align:-1px"></span>{{ $label }}
-                                </td>
-                                @foreach($stocks as $key => $_)
-                                    @php $c = $s['counts'][$key][$z]; $sel = $zone === $z && $stock === $key; @endphp
-                                    <td class="py-1.5 px-3 text-right mono">
-                                        <button type="button" wire:click="pick('{{ $key }}', '{{ $z }}')" @disabled($c === 0)
-                                                class="{{ $sel ? 'text-sky-700 font-semibold' : 'text-fg-1' }}" style="background:none;border:0;padding:0;cursor:{{ $c ? 'pointer' : 'default' }}">
-                                            {{ $num($c) }} <span class="text-fg-4">· {{ $pctText($c, $s['totals'][$key]) }}</span>
-                                        </button>
-                                    </td>
-                                @endforeach
-                            </tr>
-                        @endforeach
-                        <tr class="border-t border-border">
-                            <td class="py-1.5 pr-3 text-fg-2 font-medium">Всего с ценами рынка</td>
-                            @foreach($stocks as $key => $_)
-                                <td class="py-1.5 px-3 text-right mono font-semibold">{{ $num($s['totals'][$key]) }}</td>
-                            @endforeach
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    @endif
 
     {{-- Позиции выбранной зоны --}}
     @if($zone !== '')
