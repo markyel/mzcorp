@@ -250,8 +250,9 @@ class BotConversationService
 
         // Про календарь текстом (MZ2026-04238, 04.12.2026: «заявка на календари» стала заявкой на запчасти, до того бот
         // трижды ответил «не похоже на e-mail») — спрашиваем: календарь или всё же заявка. Не в анкете заявки и не в
-        // разговоре с менеджером; ответил «это заявка» — сутки не переспрашиваем.
-        if (in_array($awaiting, ['', 'email', 'code'], true) && \App\Services\CalendarGift\CalendarGiftFlow::mentionsCalendar($text)
+        // разговоре с менеджером; ответил «это заявка» — сутки не переспрашиваем. В черновике заявки — тоже (MZ2026-04390,
+        // MZ2026-04470: «Заявка» → «Календарь 2027» → «Отправить» — заявка на запчасти, а в список получателей не попали).
+        if (in_array($awaiting, ['', 'email', 'code', 'draft'], true) && \App\Services\CalendarGift\CalendarGiftFlow::mentionsCalendar($text)
             && app(\App\Services\CalendarGift\CalendarGiftFlow::class)->isOpen()
             && (int) $chat->stateGet('cal_declined_at', 0) < now()->subDay()->getTimestamp()) {
             $this->askCalendarOrRequest($chat, $text);
@@ -1242,6 +1243,12 @@ class BotConversationService
         if (! $chat->isVerified()) {
             $this->say($chat, 'Хорошо. Заявки принимаем после подтверждения e-mail — пришлите текст заявки ещё раз после кода.');
             $this->askEmail($chat);
+
+            return;
+        }
+        // Спросили из черновика заявки — текст в черновик, как и было бы без вопроса.
+        if ($text !== '' && $chat->stateGet('awaiting') === 'draft') {
+            $this->appendToDraft($chat, $text);
 
             return;
         }

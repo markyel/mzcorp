@@ -65,7 +65,7 @@ class CalendarGiftFlow
         }
         if (($mine = $this->recipient($chat)) !== null) {
             if ($mine->delivery === null) {
-                $say('Вы в списке получателей календаря '.$this->campaign().".\n\n".self::DELIVERY_QUESTION, self::deliveryButtons());
+                $this->askDelivery($chat, $say, 'Вы в списке получателей календаря '.$this->campaign().".\n\n".self::DELIVERY_QUESTION);
 
                 return;
             }
@@ -96,7 +96,7 @@ class CalendarGiftFlow
             'cal_keep' => $this->keep($chat, $say),
             'cal_ok' => $this->save($chat, $say),
             'cal_edit' => $this->edit($chat, $say),
-            'cal_dlv' => $say(self::DELIVERY_QUESTION, self::deliveryButtons()),
+            'cal_dlv' => $this->askDelivery($chat, $say),
             'cal_dlv_pickup' => $this->chooseDelivery($chat, CalendarGiftRecipient::DELIVERY_PICKUP, $say),
             'cal_dlv_order' => $this->chooseDelivery($chat, CalendarGiftRecipient::DELIVERY_WITH_ORDER, $say),
             default => $this->start($chat, $say),
@@ -115,6 +115,11 @@ class CalendarGiftFlow
                 ? 'Напишите телефон (например, +7 900 123-45-67) или e-mail.' : null,
             default => null,
         };
+        if ($step === 'cal_dlv') {
+            $this->onDeliveryText($chat, $text, $say);
+
+            return;
+        }
         if (! isset(self::STEPS[$step])) {
             $this->start($chat, $say);
 
@@ -211,7 +216,7 @@ class CalendarGiftFlow
         $chat->stateForget('awaiting');
         $chat->save();
         if (empty(((array) $chat->stateGet('cal', []))['delivery'])) {
-            $say(self::DELIVERY_QUESTION, self::deliveryButtons());
+            $this->askDelivery($chat, $say);
 
             return;
         }
@@ -219,6 +224,43 @@ class CalendarGiftFlow
     }
 
     private const DELIVERY_QUESTION = 'Как вам удобнее получить календарь?';
+
+    /**
+     * Вопрос о способе получения. Ответ ждём и текстом (awaiting «cal_dlv»): MZ2026-04390, 04.12.2026 — на вопрос
+     * написали «По почте», бот не понял, запись пропала, а «Календарь» потом ушёл заявкой на запчасти.
+     */
+    private function askDelivery(MessengerChat $chat, Closure $say, string $question = self::DELIVERY_QUESTION): void
+    {
+        $chat->stateSet('awaiting', 'cal_dlv');
+        $chat->save();
+        $say($question, self::deliveryButtons());
+    }
+
+    /** Способ получения текстом: «заберу из офиса», «с заказом»; иное (почта, курьер) — только два способа, кнопкой. */
+    private function onDeliveryText(MessengerChat $chat, string $text, Closure $say): void
+    {
+        $delivery = self::deliveryFromText($text);
+        if ($delivery !== null) {
+            $this->chooseDelivery($chat, $delivery, $say);
+
+            return;
+        }
+        $this->askDelivery($chat, $say, 'Отдельно календарь не отправляем — получить его можно двумя способами: '
+            .'<b>самовывоз</b> из нашего офиса или <b>вместе с вашим очередным заказом</b>. Выберите, пожалуйста, кнопкой.');
+    }
+
+    public static function deliveryFromText(string $text): ?string
+    {
+        $t = mb_strtolower($text);
+        $pickup = preg_match('/самовывоз|забер|забрать|офис|заед/u', $t) === 1;
+        $order = preg_match('/заказ/u', $t) === 1;
+
+        return match (true) {
+            $pickup && ! $order => CalendarGiftRecipient::DELIVERY_PICKUP,
+            $order && ! $pickup => CalendarGiftRecipient::DELIVERY_WITH_ORDER,
+            default => null,
+        };
+    }
 
     /** @return list<list<array{text: string, data: string}>> */
     private static function deliveryButtons(): array
@@ -232,6 +274,8 @@ class CalendarGiftFlow
     /** Выбор способа: в анкете — в черновик и к проверке; у записавшегося — сразу в запись. */
     private function chooseDelivery(MessengerChat $chat, string $delivery, Closure $say): void
     {
+        $chat->stateForget('awaiting');
+        $chat->save();
         $draft = (array) $chat->stateGet('cal', []);
         if (! empty($draft['contact_name']) && ! empty($draft['subscribed_at'])) {
             $draft['delivery'] = $delivery;
@@ -275,7 +319,7 @@ class CalendarGiftFlow
             return;
         }
         if (! isset(CalendarGiftRecipient::DELIVERIES[$draft['delivery'] ?? ''])) {
-            $say(self::DELIVERY_QUESTION, self::deliveryButtons());
+            $this->askDelivery($chat, $say);
 
             return;
         }

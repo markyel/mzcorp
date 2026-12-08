@@ -715,6 +715,46 @@ class BotConversationTest extends TestCase
         $this->assertSame(0, \App\Models\Request::query()->count());
     }
 
+    public function test_calendar_in_the_request_draft_and_delivery_written_as_text(): void
+    {
+        // MZ2026-04470 (07.12.2026): «Заявка» → «Календарь 2027» → «Отправить» — заявка на запчасти, в список не попал.
+        // MZ2026-04390 (04.12.2026): на «Как вам удобнее получить» написал «По почте» — бот не понял, запись пропала.
+        $this->calendarTable();
+        $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
+        $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
+        $checker->shouldReceive('isSubscribed')->andReturn(true);
+        $this->app->instance(\App\Services\CalendarGift\ChannelSubscriptionChecker::class, $checker);
+        $requests = Mockery::mock(BotRequestService::class);
+        $requests->shouldReceive('submit')->never();
+        $this->app->instance(BotRequestService::class, $requests);
+        MessengerChat::create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77', 'email' => 'a@b.ru', 'email_verified_at' => now()]);
+
+        $this->send(callback: 'req');
+        $this->assertStringContainsString('фирменный календарь MyZip 2027', $this->send('Календарь 2027'));
+        $this->assertSame([], (array) $this->chat()->stateGet('draft', []));
+        $this->send(callback: 'cal_start');
+        $this->send(callback: 'cal_check');
+        $this->send(callback: 'cal_consent');
+        $this->send('Олег Иванов');
+        $this->send('ООО «Эрфольг Плюс»');
+        $this->assertStringContainsString('Как вам удобнее', $this->send('89283641166'));
+        // Почтой не отправляем — снова два способа кнопками, ответ ждём дальше.
+        $this->assertStringContainsString('Отдельно календарь не отправляем', $this->send('По почте'));
+        $this->assertTrue(collect($this->messenger->lastButtons())->flatten(1)->contains(fn ($b) => ($b['data'] ?? null) === 'cal_dlv_order'));
+        $this->assertStringContainsString('с очередным заказом', $this->send('Положите в заказ'));
+        $this->assertStringContainsString('Готово', $this->send(callback: 'cal_ok'));
+        $this->assertSame(['Олег Иванов', 'with_order'], [\App\Models\CalendarGiftRecipient::query()->sole()->contact_name, \App\Models\CalendarGiftRecipient::query()->sole()->delivery]);
+
+        // «Нет, это заявка на запчасти» из черновика — текст в черновик.
+        $this->send(callback: 'req');
+        $this->send('Ролик для календаря работ');
+        $this->send(callback: 'notcal');
+        $this->assertSame(['Ролик для календаря работ'], array_column((array) $this->chat()->stateGet('draft', []), 'text'));
+
+        $this->assertSame('pickup', \App\Services\CalendarGift\CalendarGiftFlow::deliveryFromText('Заберу из офиса'));
+        $this->assertNull(\App\Services\CalendarGift\CalendarGiftFlow::deliveryFromText('Курьером'));
+    }
+
     public function test_calendar_gift_checks_the_subscription_and_takes_the_name_company_and_contact(): void
     {
         // Календарь в подарок подписчикам канала (18.11.2026): ?start=calendar, проверка подписки, анкета, список.
