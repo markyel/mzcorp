@@ -4,10 +4,10 @@
         $zones = \App\Services\Iqot\IqotMarketPositionService::ZONES;
         $stocks = \App\Services\Iqot\IqotMarketPositionService::STOCKS;
         $band = rtrim(rtrim(number_format($s['band_pct'], 1, ',', ''), '0'), ',');
-        // Расходящаяся шкала: синий — дешевле рынка, серый — в рынке, красный — дороже (проверена на различимость
-        // соседних зон, в т.ч. при дальтонизме). Подписи внутри — тёмным или белым по фону.
-        $fill = ['far_below' => '#184f95', 'below' => '#5598e7', 'market' => '#dcdad3', 'above' => '#ea6f55', 'far_above' => '#a81f1f'];
-        $ink = ['far_below' => '#ffffff', 'below' => '#111827', 'market' => '#111827', 'above' => '#111827', 'far_above' => '#ffffff'];
+        // Цвета зон — схема «в рынке — зелёный» (08.12.2026): синий — дешевле, красный — дороже; насыщенный — в наличии,
+        // светлый — под заказ (MarketRibbonChart::COLORS). Подписи на цвете — тёмным или белым по фону.
+        $fill = array_map(fn ($c) => $c[0], \App\Services\Iqot\MarketRibbonChart::COLORS);
+        $light = array_map(fn ($c) => $c[1], \App\Services\Iqot\MarketRibbonChart::COLORS);
         $hint = [
             'far_below' => 'дешевле самой низкой цены мониторинга',
             'below' => 'ниже медианы больше чем на '.$band.'%, но в границах мониторинга',
@@ -20,19 +20,6 @@
         $pct = fn ($c, $t) => $t > 0 ? $c / $t * 100 : 0;
         $pctText = fn ($c, $t) => $t > 0 ? number_format($c / $t * 100, $c / $t * 100 < 10 ? 1 : 0, ',', '') . '%' : '—';
 
-        // Полосы центрируются по середине зоны «в рынке»: слева то, что дешевле, справа — дороже. Масштаб общий —
-        // длина отрезка сравнима между строками.
-        $rows = [];
-        $maxSide = 1;
-        foreach ($stocks as $key => $label) {
-            $t = $s['totals'][$key];
-            $p = array_map(fn ($c) => $pct($c, $t), $s['counts'][$key]);
-            $left = $p['far_below'] + $p['below'] + $p['market'] / 2;
-            $right = $p['market'] / 2 + $p['above'] + $p['far_above'];
-            $maxSide = max($maxSide, $left, $right);
-            $rows[$key] = ['label' => $label, 'total' => $t, 'p' => $p, 'left' => $left, 'right' => $right];
-        }
-        $scale = 49 / $maxSide;
     @endphp
 
     {{-- Шапка --}}
@@ -51,58 +38,88 @@
         </div>
     </div>
 
-    {{-- График --}}
-    <div class="ds-card">
-        <div class="ds-card-header"><h3>Где наш прайс относительно рынка</h3></div>
+    {{-- Лента (08.12.2026, макеты G4 / F4): от самой дешёвой позиции к самой дорогой; толщина сторон — сколько позиций
+         с такой ценой (в наличии / под заказ), цвет — зона. Переключатель — линейная / круговая (MarketRibbonChart). --}}
+    @php $rb = $this->ribbon; @endphp
+    <div class="ds-card" x-data="{ view: 'linear' }">
+        <div class="ds-card-header">
+            <h3>Где наш прайс относительно рынка</h3>
+            @if(! $rb['empty'])
+                <div class="ml-auto" style="display:inline-flex;border:1px solid var(--border,#e4e4e7);border-radius:6px;overflow:hidden">
+                    <button type="button" @click="view = 'linear'" class="text-[12px]"
+                            :style="'padding:4px 12px;border:0;cursor:pointer;' + (view === 'linear' ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651')">Линейная</button>
+                    <button type="button" @click="view = 'radial'" class="text-[12px]"
+                            :style="'padding:4px 12px;border:0;border-left:1px solid #e4e4e7;cursor:pointer;' + (view === 'radial' ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651')">Круговая</button>
+                </div>
+            @endif
+        </div>
         <div class="px-4 pb-4">
-            @if($s['with_market'] === 0)
+            @if($rb['empty'])
                 <div class="text-fg-3 text-[13px] py-6 text-center">Нет позиций с ценами рынка — мониторинг ещё не собрал цены.</div>
             @else
-                {{-- Легенда: зоны слева направо, с определением --}}
-                <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:14px" class="text-[12px]">
-                    @foreach($zones as $z => $label)
-                        <span style="display:inline-flex;align-items:center;gap:6px" title="{{ $hint[$z] }}">
-                            <span style="width:12px;height:12px;border-radius:3px;background:{{ $fill[$z] }};display:inline-block"></span>
-                            <span class="text-fg-1">{{ $label }}</span>
-                            <span class="text-fg-4">— {{ $hint[$z] }}</span>
-                        </span>
-                    @endforeach
+                @php
+                    $lin = $rb['linear'];
+                    $rad = $rb['radial'];
+                    $nIn = $s['totals']['in_stock'];
+                    $nOrd = $s['totals']['to_order'];
+                @endphp
+                <div style="display:flex;flex-wrap:wrap;gap:6px 20px;margin-bottom:12px" class="text-[12px] text-fg-2">
+                    <span style="display:inline-flex;align-items:center;gap:6px">на примере «в рынке»:</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $fill['market'] }}"></span>в наличии · {{ $num($nIn) }}</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $light['market'] }}"></span>под заказ · {{ $num($nOrd) }}</span>
+                    <span>толщина — сколько позиций с такой ценой</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;border-top:2px solid #1f7a4d"></span>медиана ± {{ $band }}%</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;border-top:2px dashed #3f4651"></span>мин. и макс. цена мониторинга</span>
                 </div>
-
-                {{-- Полосы: строка = весь прайс / в наличии / под заказ --}}
-                <div style="display:grid;grid-template-columns:170px minmax(0,1fr) 70px;gap:12px 14px;align-items:center">
-                    <div></div>
-                    <div class="text-[11px] text-fg-4" style="display:flex;justify-content:space-between">
-                        <span>← дешевле рынка</span><span>в рынке</span><span>дороже рынка →</span>
+                <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:center">
+                    {{-- Линейная: сверху вниз — доля ассортимента, слева направо — цена относительно рынка --}}
+                    <svg x-show="view === 'linear'" width="{{ $lin['width'] }}" height="{{ $lin['height'] }}" viewBox="0 0 {{ $lin['width'] }} {{ $lin['height'] }}"
+                         role="img" aria-label="Лента по всем позициям: доля ассортимента и цена относительно рынка, в наличии и под заказ"
+                         style="max-width:100%;height:auto;flex-shrink:0;font-family:inherit">
+                        @foreach($lin['band'] as $bx)
+                            <line x1="{{ $bx }}" y1="{{ $lin['top'] }}" x2="{{ $bx }}" y2="{{ $lin['bottom'] }}" stroke="#1f7a4d" stroke-width="1.2"></line>
+                        @endforeach
+                        <line x1="{{ $lin['median'] }}" y1="{{ $lin['top'] }}" x2="{{ $lin['median'] }}" y2="{{ $lin['bottom'] }}" stroke="#1f7a4d" stroke-width="1" stroke-dasharray="2 3"></line>
+                        @foreach($lin['bounds'] as $bx)
+                            <line x1="{{ $bx }}" y1="{{ $lin['top'] }}" x2="{{ $bx }}" y2="{{ $lin['bottom'] }}" stroke="#3f4651" stroke-width="1.2" stroke-dasharray="6 4"></line>
+                        @endforeach
+                        @foreach($lin['shapes'] as $sh)
+                            <path d="{{ $sh['d'] }}" fill="{{ $sh['fill'] }}" @if(isset($sh['stroke'])) stroke="{{ $sh['stroke'] }}" stroke-width="1" @else stroke="{{ $sh['fill'] }}" stroke-width="0.5" @endif></path>
+                        @endforeach
+                        @foreach($lin['shares'] as [$yy, $txt])
+                            <text x="{{ $lin['axisX'] - 10 }}" y="{{ $yy }}" text-anchor="end" dominant-baseline="central" font-size="12" fill="#5d6470">{{ $txt }}</text>
+                        @endforeach
+                        <line x1="{{ $lin['axisX'] }}" y1="{{ $lin['bottom'] + 6 }}" x2="{{ $lin['width'] - 20 }}" y2="{{ $lin['bottom'] + 6 }}" stroke="#9aa1ab"></line>
+                        @foreach($lin['ticks'] as [$tx, $txt, $main])
+                            <text x="{{ $tx }}" y="{{ $lin['bottom'] + 24 }}" text-anchor="middle" font-size="12" font-weight="{{ $main ? 600 : 400 }}" fill="{{ $main ? '#1b1e23' : '#5d6470' }}">{{ $txt }}</text>
+                        @endforeach
+                    </svg>
+                    {{-- Круговая: по кругу от верха по часовой — доля ассортимента, радиус — цена --}}
+                    <svg x-show="view === 'radial'" x-cloak width="{{ $rad['size'] }}" height="{{ $rad['size'] }}" viewBox="0 0 {{ $rad['size'] }} {{ $rad['size'] }}"
+                         role="img" aria-label="Круговая лента по всем позициям: доля ассортимента по кругу, цена относительно рынка — радиус"
+                         style="max-width:100%;height:auto;flex-shrink:0;font-family:inherit">
+                        @foreach($rad['band'] as $r)
+                            <circle cx="{{ $rad['cx'] }}" cy="{{ $rad['cy'] }}" r="{{ $r }}" fill="none" stroke="#1f7a4d" stroke-width="1.2"></circle>
+                        @endforeach
+                        <circle cx="{{ $rad['cx'] }}" cy="{{ $rad['cy'] }}" r="{{ $rad['median'] }}" fill="none" stroke="#1f7a4d" stroke-width="1" stroke-dasharray="2 3"></circle>
+                        @foreach($rad['bounds'] as $r)
+                            <circle cx="{{ $rad['cx'] }}" cy="{{ $rad['cy'] }}" r="{{ $r }}" fill="none" stroke="#3f4651" stroke-width="1.2" stroke-dasharray="6 4"></circle>
+                        @endforeach
+                        @foreach($rad['shapes'] as $sh)
+                            <path d="{{ $sh['d'] }}" fill="{{ $sh['fill'] }}" @if(isset($sh['stroke'])) stroke="{{ $sh['stroke'] }}" stroke-width="1" @else stroke="{{ $sh['fill'] }}" stroke-width="0.5" @endif></path>
+                        @endforeach
+                        @foreach($rad['labels'] as [$ly, $txt])
+                            <rect x="{{ $rad['cx'] - 40 }}" y="{{ $ly - 9 }}" width="80" height="18" rx="4" fill="#ffffff" opacity="0.94"></rect>
+                            <text x="{{ $rad['cx'] }}" y="{{ $ly }}" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#1b1e23">{{ $txt }}</text>
+                        @endforeach
+                    </svg>
+                    <div style="flex:1 1 260px;min-width:240px" class="text-[13px] text-fg-2">
+                        <div x-show="view === 'linear'">Лента идёт от самой дешёвой позиции (вверху) к самой дорогой (внизу), слева направо — цена относительно рынка.</div>
+                        <div x-show="view === 'radial'" x-cloak>Лента идёт спиралью от центра (самые дешёвые) наружу (самые дорогие); радиус — цена относительно рынка. Внутрь — в наличии, наружу — под заказ.</div>
+                        <div style="margin-top:8px">Где лента толще — там больше позиций с такой ценой. Цвет — зона: синий дешевле рынка, зелёный в рынке, красный дороже.</div>
+                        <div style="margin-top:8px" class="text-fg-3">За границами рынка шкала сжата: позиции, которые дороже максимума в десятки раз, иначе растянули бы ленту. Доли зон и списки позиций — в таблице ниже.</div>
                     </div>
-                    <div class="text-[11px] text-fg-4 text-right">позиций</div>
-
-                    @foreach($rows as $key => $row)
-                        <div class="text-[13px] text-fg-1 {{ $key === 'all' ? 'font-semibold' : '' }}">{{ $row['label'] }}</div>
-                        <div style="position:relative;height:34px">
-                            {{-- Ось: середина зоны «в рынке» --}}
-                            <div style="position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px dashed #a8a29e"></div>
-                            @if($row['total'] > 0)
-                                <div style="position:absolute;top:0;bottom:0;left:{{ 50 - $row['left'] * $scale }}%;width:{{ ($row['left'] + $row['right']) * $scale }}%;display:flex;gap:2px;border-radius:4px;overflow:hidden">
-                                    @foreach($zones as $z => $label)
-                                        @php $c = $s['counts'][$key][$z]; @endphp
-                                        @if($c > 0)
-                                            <button type="button" wire:click="pick('{{ $key }}', '{{ $z }}')"
-                                                    title="{{ $row['label'] }} · {{ $label }}: {{ $num($c) }} поз. ({{ $pctText($c, $row['total']) }}) — {{ $hint[$z] }}. Нажмите — список позиций"
-                                                    style="flex:{{ $row['p'][$z] }} 1 0;min-width:3px;background:{{ $fill[$z] }};color:{{ $ink[$z] }};border:0;padding:0;cursor:pointer;font-size:11.5px;font-weight:600;overflow:hidden;white-space:nowrap;{{ $zone === $z && $stock === $key ? 'outline:2px solid #111827;outline-offset:-2px' : '' }}">
-                                                @if($row['p'][$z] * $scale >= 5){{ $pctText($c, $row['total']) }}@endif
-                                            </button>
-                                        @endif
-                                    @endforeach
-                                </div>
-                            @else
-                                <div class="text-[12px] text-fg-4" style="position:absolute;left:52%;top:8px">нет данных</div>
-                            @endif
-                        </div>
-                        <div class="text-right mono text-[12.5px] text-fg-2">{{ $num($row['total']) }}</div>
-                    @endforeach
                 </div>
-                <div class="text-[11.5px] text-fg-4 mt-3">Доли — от позиций строки с ценами рынка. Нажмите на отрезок или число в таблице — ниже откроется список позиций.</div>
             @endif
         </div>
     </div>

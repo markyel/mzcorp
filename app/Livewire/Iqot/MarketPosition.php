@@ -3,6 +3,8 @@
 namespace App\Livewire\Iqot;
 
 use App\Services\Iqot\IqotMarketPositionService;
+use App\Services\Iqot\MarketRibbonChart;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -37,6 +39,18 @@ class MarketPosition extends Component
     public function summary(): array
     {
         return app(IqotMarketPositionService::class)->summary();
+    }
+
+    /**
+     * Лента (линейная / круговая, MarketRibbonChart). Считается по всем позициям — кэш до следующей синхронизации цен.
+     */
+    #[Computed]
+    public function ribbon(): array
+    {
+        $s = $this->summary;
+        $key = 'iqot:market-ribbon:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.$s['band_pct']);
+
+        return Cache::remember($key, now()->addHours(2), fn () => app(MarketRibbonChart::class)->build($s['items']));
     }
 
     /** @return list<array<string, mixed>> */
