@@ -34,6 +34,33 @@ class IqotFeedbackTest extends TestCase
         $this->assertSame(2, $sum['sources_priced']);
     }
 
+    private function fb(string $sent, ?string $status, ?array $result = null, ?string $error = null): \App\Models\IqotMonitoringFeedback
+    {
+        return new \App\Models\IqotMonitoringFeedback(['sent_at' => \Illuminate\Support\Carbon::parse($sent), 'status' => $status, 'result' => $result, 'error' => $error]);
+    }
+
+    public function test_doubtful_is_not_resent_in_a_loop(): void
+    {
+        $now = \Illuminate\Support\Carbon::parse('2026-12-30 12:00');
+        $changed = \Illuminate\Support\Carbon::parse('2026-12-20');
+        $send = fn (array $h, $pc = null) => IqotFeedbackService::shouldSendDoubtful($h, $pc, $now, 14, 2);
+
+        $this->assertTrue($send([]));
+        // Ещё проверяется — ждём.
+        $this->assertFalse($send([$this->fb('2026-12-01', 'checking')], $changed));
+        // Ошибка IQOT по позиции — не каждый час, а раз в сутки.
+        $this->assertFalse($send([$this->fb('2026-12-30 08:00', null, null, 'item_not_matched')], $changed));
+        $this->assertTrue($send([$this->fb('2026-12-29 08:00', null, null, 'item_not_matched')], $changed));
+        // Проверено, прошло 14 дней и цены менялись — да; цены не менялись — нет; 14 дней не прошло — нет.
+        $done = fn ($d, $removed = 1) => $this->fb($d, 'done', ['checked' => 5, 'removed' => $removed, 'price_changed' => 0]);
+        $this->assertTrue($send([$done('2026-12-01')], $changed));
+        $this->assertFalse($send([$done('2026-12-01')], \Illuminate\Support\Carbon::parse('2026-11-30')));
+        $this->assertFalse($send([$done('2026-12-20')], \Illuminate\Support\Carbon::parse('2026-12-25')));
+        // Дважды проверили и ничего не сняли — больше не отправляем.
+        $this->assertFalse($send([$done('2026-11-01', 0), $done('2026-12-01', 0)], $changed));
+        $this->assertTrue($send([$done('2026-11-01', 0), $done('2026-12-01', 2)], $changed));
+    }
+
     public function test_extreme_divergence_only(): void
     {
         // Наша 126 587 без НДС против рынка 5 500 (M03712) — в 23 раза дороже максимума.

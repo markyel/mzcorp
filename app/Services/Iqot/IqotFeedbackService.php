@@ -65,8 +65,40 @@ class IqotFeedbackService
     }
 
     /**
-     * Авто-«сомнительно»: экстремальные позиции — на перепроверку пакетом. Повторно — только если цены рынка менялись
-     * после прошлой отметки и прошло не меньше doubtful_repeat_days.
+     * Отправлять ли позицию на авто-перепроверку (без зацикливания, 09.12.2026):
+     *  - ещё не отправляли — да;
+     *  - прошлая отправка с ошибкой IQOT по позиции — не чаще раза в сутки;
+     *  - прошлая ещё проверяется — нет;
+     *  - IQOT уже $maxFruitless раз перепроверил и ничего не снял и не поменял — больше не отправляем: сопоставление,
+     *    похоже, верное, а цена действительно в разы другая — это вопрос к человеку;
+     *  - иначе — прошло $repeatDays и цены рынка с тех пор менялись.
+     *
+     * @param  list<IqotMonitoringFeedback>  $history  авто-отметки позиции по времени
+     */
+    public static function shouldSendDoubtful(array $history, ?Carbon $pricesChangedAt, Carbon $now, int $repeatDays, int $maxFruitless): bool
+    {
+        if ($history === []) {
+            return true;
+        }
+        $last = end($history);
+        $sent = $last->sent_at ?? $now;
+        if ($last->error !== null) {
+            return $sent->lt($now->copy()->subDay());
+        }
+        if (in_array($last->status, [null, 'checking'], true)) {
+            return false;
+        }
+        $fruitless = count(array_filter($history, fn ($f) => $f->error === null && $f->status === 'done'
+            && (int) ($f->result['removed'] ?? 0) === 0 && (int) ($f->result['price_changed'] ?? 0) === 0));
+        if ($fruitless >= $maxFruitless) {
+            return false;
+        }
+
+        return $sent->lt($now->copy()->subDays($repeatDays)) && $pricesChangedAt !== null && $pricesChangedAt->gt($sent);
+    }
+
+    /**
+     * Авто-«сомнительно»: экстремальные позиции — на перепроверку пакетом. Повторы — по shouldSendDoubtful.
      *
      * @return int сколько позиций отправлено
      */
@@ -79,19 +111,20 @@ class IqotFeedbackService
         $ratio = (float) config('services.iqot.monitoring.doubtful_ratio', 3);
         $repeat = (int) config('services.iqot.monitoring.doubtful_repeat_days', 14);
         $vat = 1 + (float) app_setting('tax.vat_percent', config('services.tax.vat_percent', 22)) / 100;
-        $last = IqotMonitoringFeedback::query()->where('verdict', IqotMonitoringFeedback::VERDICT_DOUBTFUL)->whereNull('error')
-            ->selectRaw('client_ref, max(sent_at) as sent_at')->groupBy('client_ref')->pluck('sent_at', 'client_ref');
+        $maxFruitless = (int) config('services.iqot.monitoring.doubtful_max_fruitless', 2);
+        // История авто-отметок по позиции — с ошибочными (иначе ошибка IQOT по позиции повторялась бы каждый час).
+        $history = IqotMonitoringFeedback::query()->where('verdict', IqotMonitoringFeedback::VERDICT_DOUBTFUL)
+            ->orderBy('sent_at')->get(['client_ref', 'sent_at', 'status', 'result', 'error'])->groupBy('client_ref');
 
         $due = IqotMonitoringItem::query()->where('active', true)->where('match_status', 'matched')->where('sources_priced', '>', 0)
             ->with('catalogItem:id,price')->get()
-            ->filter(function (IqotMonitoringItem $m) use ($ratio, $repeat, $vat, $last) {
+            ->filter(function (IqotMonitoringItem $m) use ($ratio, $repeat, $maxFruitless, $vat, $history) {
                 $price = (float) ($m->catalogItem?->price ?? 0);
                 if (! self::isExtreme($price > 0 ? $price / $vat : null, $m->price_min !== null ? (float) $m->price_min : null, $m->price_max !== null ? (float) $m->price_max : null, $ratio)) {
                     return false;
                 }
-                $sent = isset($last[$m->client_ref]) ? Carbon::parse($last[$m->client_ref]) : null;
 
-                return $sent === null || ($sent->lt(now()->subDays($repeat)) && $m->prices_changed_at !== null && $m->prices_changed_at->gt($sent));
+                return self::shouldSendDoubtful(($history[$m->client_ref] ?? collect())->all(), $m->prices_changed_at, now(), $repeat, $maxFruitless);
             })->values();
         if ($due->isEmpty()) {
             return 0;
