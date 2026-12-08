@@ -158,7 +158,7 @@
                                 <table class="w-full text-[12.5px]">
                                     <thead>
                                         <tr class="text-fg-3 text-left">
-                                            <th class="py-1.5 pr-3 font-medium">Цена каталога</th>
+                                            <th class="py-1.5 pr-3 font-medium" title="Образцы: сильно ниже · скорее ниже · в рынке · скорее выше · сильно выше">Цена каталога</th>
                                             <th class="py-1.5 pl-3 font-medium text-right">поз.</th>
                                             <th class="py-1.5 pl-3 font-medium text-right">выше рынка</th>
                                             <th class="py-1.5 pl-3 font-medium text-right" title="Закупочная цена уже дороже медианы рынка">закупка дороже</th>

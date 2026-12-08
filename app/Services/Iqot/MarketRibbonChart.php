@@ -129,11 +129,16 @@ class MarketRibbonChart
             'ranges' => $this->ranges($items)];
     }
 
-    /** Гаммы зон для ленты «по ценам»: светлее — дешевле товар (5 ступеней; проверены на различимость соседних). */
+    /**
+     * Гаммы зон для ленты «по ценам»: у каждой из пяти зон своя (08.12.2026: при трёх «скорее выше» сливалась с
+     * «сильно выше»), светлее — дешевле товар; 5 ступеней, соседние проверены на различимость.
+     */
     public const RANGE_RAMP = [
-        'below' => ['#e2ecfa', '#93b9ec', '#4f8ad8', '#1d559e', '#0c2c58'],
-        'market' => ['#dcf1e6', '#83c9a5', '#3f9a6c', '#185f3d', '#062a19'],
-        'above' => ['#fde4dc', '#f29a86', '#d9563f', '#982520', '#520b0b'],
+        IqotMarketPositionService::ZONE_FAR_BELOW => ['#e2ecfa', '#93b9ec', '#4f8ad8', '#1d559e', '#0c2c58'],
+        IqotMarketPositionService::ZONE_BELOW => ['#e4f6fa', '#86cde0', '#3497b8', '#176580', '#073648'],
+        IqotMarketPositionService::ZONE_MARKET => ['#dcf1e6', '#83c9a5', '#3f9a6c', '#185f3d', '#062a19'],
+        IqotMarketPositionService::ZONE_ABOVE => ['#fdece0', '#f6ab7d', '#d9622a', '#9a4116', '#552406'],
+        IqotMarketPositionService::ZONE_FAR_ABOVE => ['#fde4dc', '#f29a86', '#d9563f', '#982520', '#520b0b'],
     ];
 
     /**
@@ -194,7 +199,7 @@ class MarketRibbonChart
         $maxTot = max(1e-9, max(array_map(fn ($pp) => end($pp['cum']), $path)));
         $kpx = 62 / ($maxTot / 2);
         $shade = fn (int $r) => $R === 1 ? 2 : (int) round($r * 4 / ($R - 1));
-        $family = fn (float $p) => $p > 1 ? 'above' : ($p >= -1 ? 'market' : 'below');
+        $family = fn (float $p) => self::zoneOf($p);   // пять зон, у каждой своя гамма
 
         // Нормаль — по соседям в окне ±8 точек: края ровнее.
         $m = count($xy);
@@ -251,7 +256,7 @@ class MarketRibbonChart
             $rr = array_filter($pts, fn ($x) => $x['r'] === $r);
             $above = array_filter($rr, fn ($x) => $x['p'] > 1);
             $rows[] = [
-                'label' => $labels[$r], 'shades' => [self::RANGE_RAMP['below'][$shade($r)], self::RANGE_RAMP['market'][$shade($r)], self::RANGE_RAMP['above'][$shade($r)]],
+                'label' => $labels[$r], 'shades' => array_map(fn ($ramp) => $ramp[$shade($r)], array_values(self::RANGE_RAMP)),
                 'n' => count($rr), 'above_pct' => count($rr) ? round(count($above) / count($rr) * 100) : 0,
                 'above' => count($above), 'cost' => count(array_filter($above, fn ($x) => $x['cost'])),
                 'mk' => [$med(array_column(array_filter($rr, fn ($x) => $x['p'] < -1), 'mk')),
