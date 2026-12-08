@@ -370,6 +370,64 @@ class Index extends Component
         }
     }
 
+    /**
+     * «Не тот товар» по источнику цены мониторинга (IqotFeedbackService): в IQOT на перепроверку, у нас — сразу
+     * из сводки. «Сомнительно» по позиции ставится автоматом (экстремальное расхождение), кнопки нет.
+     */
+    public function markWrongProduct(int $monId, string $sourceId, string $comment = ''): void
+    {
+        $mon = \App\Models\IqotMonitoringItem::query()->findOrFail($monId);
+        try {
+            $fb = app(\App\Services\Iqot\IqotFeedbackService::class)->markWrongProduct($mon, $sourceId, $comment, auth()->user());
+        } catch (\RuntimeException $e) {
+            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+
+            return;
+        }
+        unset($this->positions, $this->feedbackMap);
+        $this->dispatch('toast', message: $fb->error === null ? 'Отмечено: не тот товар. IQOT перепроверит, у нас цена уже не учитывается.' : 'Не отправлено: '.$fb->error, type: $fb->error === null ? 'success' : 'error');
+    }
+
+    public function undoMark(int $monId, string $sourceId): void
+    {
+        $mon = \App\Models\IqotMonitoringItem::query()->findOrFail($monId);
+        try {
+            $fb = app(\App\Services\Iqot\IqotFeedbackService::class)->undo($mon, $sourceId, auth()->user());
+        } catch (\RuntimeException $e) {
+            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+
+            return;
+        }
+        unset($this->positions, $this->feedbackMap);
+        $this->dispatch('toast', message: $fb->error === null ? 'Отметка отменена — цена снова учитывается.' : 'Не отправлено: '.$fb->error, type: $fb->error === null ? 'success' : 'error');
+    }
+
+    /**
+     * Отметки по позициям страницы: client_ref → ['sources' => source_id → последняя отметка, 'doubtful' => последняя
+     * авто-перепроверка].
+     *
+     * @return array<string, array{sources: array<string, \App\Models\IqotMonitoringFeedback>, doubtful: ?\App\Models\IqotMonitoringFeedback}>
+     */
+    #[Computed]
+    public function feedbackMap(): array
+    {
+        $refs = $this->positions->getCollection()->map(fn ($row) => $row->mon?->client_ref)->filter()->values()->all();
+        if ($refs === []) {
+            return [];
+        }
+        $out = [];
+        foreach (\App\Models\IqotMonitoringFeedback::query()->whereIn('client_ref', $refs)->orderBy('id')->get() as $fb) {
+            $out[$fb->client_ref] ??= ['sources' => [], 'doubtful' => null];
+            if ($fb->source_id !== null) {
+                $out[$fb->client_ref]['sources'][$fb->source_id] = $fb;
+            } elseif ($fb->verdict === \App\Models\IqotMonitoringFeedback::VERDICT_DOUBTFUL) {
+                $out[$fb->client_ref]['doubtful'] = $fb;
+            }
+        }
+
+        return $out;
+    }
+
     /** Развёрнутые карточки товара каталога (id позиций каталога). */
     public array $openCards = [];
 

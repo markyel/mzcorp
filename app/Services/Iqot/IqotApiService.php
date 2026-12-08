@@ -261,6 +261,29 @@ class IqotApiService
     }
 
     /**
+     * Отметки по результатам мониторинга (до 1000 за вызов): [{client_ref, source_id?, verdict, comment?}].
+     * Ответ 200 при валидном теле; ошибки по записям — в results[].error. @return array{results: list<array<string, mixed>>}
+     */
+    public function monitoringFeedback(string $programId, array $items): array
+    {
+        if ($items === [] || count($items) > 1000) {
+            throw new RuntimeException('IQOT monitoring feedback: от 1 до 1000 отметок за вызов.');
+        }
+
+        return $this->unwrap($this->http()->post('/monitoring/programs/'.$programId.'/feedback', ['items' => $items]), 'monitoringFeedback');
+    }
+
+    /**
+     * Отметки и итоги перепроверки (страница). @return array{feedback: list<array<string, mixed>>, next_cursor: mixed, server_time: ?string}
+     */
+    public function monitoringFeedbackList(string $programId, ?string $since = null, mixed $cursor = null, int $limit = 500): array
+    {
+        return $this->unwrap($this->http()->get('/monitoring/programs/'.$programId.'/feedback', array_filter([
+            'since' => $since, 'cursor' => $cursor, 'limit' => $limit,
+        ], fn ($v) => $v !== null)), 'monitoringFeedbackList');
+    }
+
+    /**
      * Успех → array, иначе → IqotApiException с кодом и request_id.
      */
     protected function unwrap(Response $resp, string $operation): array

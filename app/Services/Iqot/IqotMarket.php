@@ -73,7 +73,10 @@ class IqotMarket
                     'net' => (float) $s['net'], 'delivery_days' => null, 'availability' => $s['availability'] ?? null,
                     'confirmed' => ! empty($s['flags']['email_confirmed']), 'mail_kp' => ! $fromKp && ! empty($s['kp']['price']) ? (float) $s['kp']['price'] : null,
                     'pages' => (int) ($s['pages'] ?? 1), 'date' => self::date($s['observed_at'] ?? null),
-                    'web_old' => isset($s['web_old']) ? (float) $s['web_old'] : null, 'doubtful' => ! empty($s['doubtful']),
+                    'web_old' => isset($s['web_old']) ? (float) $s['web_old'] : null,
+                    // Отклонённый нами («не тот товар») — как «сомнительный»: виден, но в лучшую, медиану и место не входит.
+                    'doubtful' => ! empty($s['doubtful']) || ! empty($s['rejected']), 'rejected' => ! empty($s['rejected']),
+                    'rechecking' => ! empty($s['rechecking']), 'source_id' => $s['source_id'] ?? null,
                 ];
             }
         }

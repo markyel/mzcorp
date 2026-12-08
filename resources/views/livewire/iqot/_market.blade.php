@@ -8,6 +8,9 @@
     $avail = ['in_stock' => 'в наличии', 'to_order' => 'под заказ', 'out_of_stock' => 'нет в наличии'];
     $mon = $mon ?? null;
     $pos = $pos ?? null;
+    // Отметки по результатам мониторинга (IqotFeedbackService): кнопки — только на странице IQOT ($canFlag).
+    $canFlag = ($canFlag ?? false) && $mon !== null;
+    $fb = $fb ?? null;
     $ourShown = false;
     $n = 0;
 @endphp
@@ -33,6 +36,12 @@
             @if($mon && ! empty($mon->payload['article'])) · OEM {{ $mon->payload['article'] }}@endif
         </span>
     </div>
+    @if($fb['doubtful'] ?? null)
+        {{-- Авто-«сомнительно»: наша цена в разы расходится с рынком — позиция отправлена в IQOT на перепроверку. --}}
+        <div class="mt-1 text-[11.5px] text-amber-800" title="{{ $fb['doubtful']->comment }}">
+            Отправлена на перепроверку как сомнительная (автоматически, {{ $fb['doubtful']->sent_at?->format('d.m.Y') }}) — {{ $fb['doubtful']->statusLabel() }}@if(is_array($fb['doubtful']->result) && isset($fb['doubtful']->result['checked'])): проверено {{ $fb['doubtful']->result['checked'] }}, снято {{ $fb['doubtful']->result['removed'] ?? 0 }}, цена изменилась {{ $fb['doubtful']->result['price_changed'] ?? 0 }}@endif
+        </div>
+    @endif
     @if($mon && ($mon->match_status === 'ambiguous' || $mon->match_status === 'rejected' || $mon->import_error))
         <div class="mt-1 text-[11.5px] text-amber-800">{{ $mon->import_error ? 'Ошибка загрузки: '.$mon->import_error : '' }}{{ $mon->match_note ? ' '.$mon->match_note : '' }}{{ $mon->match_status === 'ambiguous' ? ' Уточните название или бренд в каталоге.' : '' }}</div>
     @endif
@@ -48,17 +57,22 @@
                     <th class="py-1 pr-2 text-right">Без НДС</th>
                     <th class="py-1 pr-2 text-left">Наличие / срок</th>
                     <th class="py-1 text-right">Дата</th>
+                    @if($canFlag)<th class="py-1 pl-2"></th>@endif
                 </tr>
             </thead>
             <tbody>
                 @foreach($market['rows'] as $r)
-                    @php $doubtful = ! empty($r['doubtful']); @endphp
+                    @php
+                        $doubtful = ! empty($r['doubtful']);
+                        $rejected = ! empty($r['rejected']);
+                        $mark = $r['source_id'] ?? null ? ($fb['sources'][$r['source_id']] ?? null) : null;
+                    @endphp
                     @if(! $doubtful && ! $ourShown && $market['our_net'] !== null && $market['our_net'] <= $r['net'])
                         @php $ourShown = true; $n++; @endphp
                         @include('livewire.iqot._market-our-row', ['n' => $n, 'market' => $market, 'rub' => $rub])
                     @endif
                     @php if (! $doubtful) { $n++; } @endphp
-                    <tr class="border-t border-border-subtle align-top" @if($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @endif>
+                    <tr class="border-t border-border-subtle align-top" @if($rejected) style="opacity: .55; text-decoration: line-through" title="Отмечено «не тот товар»: в лучшую цену, медиану и наше место не входит." @elseif($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @endif>
                         <td class="py-1 pr-2 text-fg-4">{{ $doubtful ? '—' : $n }}</td>
                         <td class="py-1 pr-2">
                             @if($r['url'])<a href="{{ $r['url'] }}" target="_blank" rel="noopener noreferrer" class="text-sky-700 hover:underline" @if($r['kind'] === \App\Services\Iqot\IqotMarket::KIND_REQUEST) title="Сайт поставщика по домену его почты" @endif>{{ $r['supplier'] }}</a>@else<span class="text-fg-1">{{ $r['supplier'] }}</span>@endif
@@ -71,7 +85,9 @@
                             @if($r['confirmed'])<span class="chip chip-sky text-[10px]" title="Поставщик подтвердил цену сайта по почте">подтверждена</span>@endif
                             @if(! empty($r['mail_kp']))<span class="chip chip-ok text-[10px]" title="Поставщик прислал КП по почте">КП {{ $rub($r['mail_kp']) }}</span>@endif
                             @if(! empty($r['web_old']))<span class="chip chip-neutral text-[10px]" title="Цену сайта опровергло присланное КП — она справочная, в расчёт идёт цена КП">сайт <s>{{ $rub($r['web_old']) }}</s></span>@endif
-                            @if(! empty($r['doubtful']))<span class="chip chip-attn text-[10px]">сомнительная цена</span>@endif
+                            @if($rejected)
+                                <span class="chip chip-attn text-[10px]" style="text-decoration: none" title="{{ $mark?->comment }}">не тот товар · {{ $mark ? $mark->statusLabel() : (! empty($r['rechecking']) ? 'перепроверяется' : 'скрыто') }}</span>
+                            @elseif($doubtful)<span class="chip chip-attn text-[10px]">сомнительная цена</span>@endif
                         </td>
                         <td class="py-1 pr-2 whitespace-nowrap mono text-right">
                             {{ number_format((float) $r['raw'], 0, ',', ' ') }} {{ $r['symbol'] }}
@@ -80,6 +96,28 @@
                         <td class="py-1 pr-2 whitespace-nowrap mono text-right font-semibold">{{ $rub($r['net']) }}</td>
                         <td class="py-1 pr-2 text-fg-3 whitespace-nowrap">{{ $avail[$r['availability'] ?? ''] ?? '' }}{{ $r['delivery_days'] !== null ? $r['delivery_days'].' дн.' : '' }}</td>
                         <td class="py-1 text-fg-4 whitespace-nowrap text-right">{{ $r['date']?->format('d.m.Y') }}</td>
+                        @if($canFlag)
+                            <td class="py-1 pl-2 text-right whitespace-nowrap" style="text-decoration: none">
+                                @if(! empty($r['source_id']) && $r['kind'] !== \App\Services\Iqot\IqotMarket::KIND_REQUEST)
+                                    @if($rejected)
+                                        <button type="button" wire:click="undoMark({{ $mon->id }}, '{{ $r['source_id'] }}')" wire:loading.attr="disabled"
+                                                class="text-[11px] text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
+                                                title="Ошиблись — вернуть цену в расчёт (отметка «верно» в IQOT)">Отменить</button>
+                                    @else
+                                        <span x-data="{ ask: false, comment: '' }" style="display:inline-flex;align-items:center;gap:4px">
+                                            <button type="button" x-show="!ask" @click="ask = true" class="text-[11px] text-red-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
+                                                    title="Это другой товар: другой вариант, сторона, комплектация, деталь вместо узла. Цена сразу уйдёт из расчёта, IQOT перепроверит страницу.">Не тот товар</button>
+                                            <input x-show="ask" x-cloak type="text" x-model="comment" placeholder="что не так (необязательно)" maxlength="1000"
+                                                   @keydown.enter.prevent="$wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}', comment)"
+                                                   class="h-[22px] px-1.5 border border-border rounded bg-surface text-[11px] outline-none" style="width:200px">
+                                            <button type="button" x-show="ask" x-cloak @click="$wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}', comment)"
+                                                    class="text-[11px] text-red-700 font-semibold" style="background:none;border:0;padding:0 2px;cursor:pointer">Отметить</button>
+                                            <button type="button" x-show="ask" x-cloak @click="ask = false; comment = ''" class="text-[11px] text-fg-3" style="background:none;border:0;padding:0 2px;cursor:pointer">✕</button>
+                                        </span>
+                                    @endif
+                                @endif
+                            </td>
+                        @endif
                     </tr>
                 @endforeach
                 @if(! $ourShown && $market['our_net'] !== null)

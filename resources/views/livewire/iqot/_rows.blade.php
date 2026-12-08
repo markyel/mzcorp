@@ -97,6 +97,9 @@
                     @if($mk['offers'] > 0)
                         <button type="button" @click="open = !open" class="text-sky-700 hover:underline" title="КП по заявке: {{ $mk['from_requests'] }}, мониторинг: {{ $mk['from_monitoring'] }}">{{ $mk['offers'] }} <span x-text="open ? '▾' : '▸'"></span></button>
                         <div class="text-[10px] text-fg-4">{{ $mk['from_requests'] > 0 ? 'КП '.$mk['from_requests'] : '' }}{{ $mk['from_requests'] > 0 && $mk['from_monitoring'] > 0 ? ' + ' : '' }}{{ $mk['from_monitoring'] > 0 ? 'мон. '.$mk['from_monitoring'] : '' }}</div>
+                    @elseif($mk['rows'] !== [])
+                        {{-- Фактических цен нет (все отклонены или сомнительные) — список всё равно открывается: отметку можно отменить. --}}
+                        <button type="button" @click="open = !open" class="text-fg-3 hover:underline" title="Фактических цен нет — только отклонённые или сомнительные">0 <span x-text="open ? '▾' : '▸'"></span></button>
                     @else
                         —
                     @endif
@@ -139,10 +142,11 @@
                     </td>
                 </tr>
             @endif
-            @if($mk['offers'] > 0)
+            @if($mk['rows'] !== [])
                 <tr x-show="open" x-cloak class="border-b border-border-subtle bg-surface-2">
                     <td colspan="11" class="px-4 py-2.5">
-                        @include('livewire.iqot._market', ['market' => $mk, 'mon' => $mon, 'pos' => $p])
+                        {{-- canFlag — кнопка «Не тот товар» у источников мониторинга (только здесь, на странице IQOT). --}}
+                        @include('livewire.iqot._market', ['market' => $mk, 'mon' => $mon, 'pos' => $p, 'canFlag' => true, 'fb' => $mon ? ($this->feedbackMap[$mon->client_ref] ?? null) : null])
                     </td>
                 </tr>
             @endif

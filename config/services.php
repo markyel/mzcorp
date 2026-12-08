@@ -1395,6 +1395,11 @@ return [
             'prices_min_interval_min' => (int) env('IQOT_MONITORING_PRICES_MIN_INTERVAL_MIN', 50),
             // «Позиция в рынке» (IqotMarketPositionService): «в рынке» — наша цена в пределах медианы ± столько %.
             'market_band_pct' => (float) env('IQOT_MARKET_BAND_PCT', 10),
+            // Авто-«сомнительно» (IqotFeedbackService): наша цена в N раз дороже самой высокой цены рынка или в N раз
+            // дешевле самой низкой — почти всегда сопоставлен не тот товар; позиция уходит в IQOT на перепроверку.
+            // Повторно — только если цены рынка с тех пор менялись и не чаще раза в doubtful_repeat_days.
+            'doubtful_ratio' => (float) env('IQOT_DOUBTFUL_RATIO', 3),
+            'doubtful_repeat_days' => (int) env('IQOT_DOUBTFUL_REPEAT_DAYS', 14),
             // Лента «по ценам»: границы диапазонов цены каталога, ₽ (с НДС) — до 1 000, 1 000–4 000, … от 100 000.
             'price_ranges' => array_map('floatval', explode(',', (string) env('IQOT_MARKET_PRICE_RANGES', '1000,4000,25000,100000'))),
         ],

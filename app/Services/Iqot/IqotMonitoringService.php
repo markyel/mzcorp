@@ -335,13 +335,16 @@ class IqotMonitoringService
             $s['web_old'] = $superseded ? $sitePrice : null;
             // doubtful: сайт поймали на расхождении — показываем с пометкой, в сводку и сравнение не берём.
             $s['doubtful'] = ! empty($flags['doubtful']);
+            // client_rejected: мы отметили «не тот товар» — показываем с пометкой, в сводку не берём; rechecking — IQOT проверяет.
+            $s['rejected'] = ! empty($flags['client_rejected']);
+            $s['rechecking'] = ! empty($flags['rechecking']);
             $domain = mb_strtolower(trim((string) ($s['domain'] ?? ''))) ?: 'url:'.($s['url'] ?? count($byDomain));
             $prev = $byDomain[$domain] ?? null;
             if ($prev !== null) {
                 $flags['kp'] = ! empty($flags['kp']) || ! empty($prev['flags']['kp']);
                 $flags['email_confirmed'] = ! empty($flags['email_confirmed']) || ! empty($prev['flags']['email_confirmed']);
                 $s['kp'] ??= $prev['kp'] ?? null;
-                if ([! empty($prev['doubtful']), $prev['net']] <= [$s['doubtful'], $s['net']]) {
+                if ([! empty($prev['doubtful']) || ! empty($prev['rejected']), $prev['net']] <= [$s['doubtful'] || $s['rejected'], $s['net']]) {
                     $prev['flags'] = $flags;
                     $prev['kp'] ??= $s['kp'];
                     $prev['pages'] = ($prev['pages'] ?? 1) + 1;
@@ -368,13 +371,15 @@ class IqotMonitoringService
      */
     public static function factualSources(array $clean): array
     {
-        return array_values(array_filter($clean, fn ($s) => empty($s['doubtful'])));
+        return array_values(array_filter($clean, fn ($s) => empty($s['doubtful']) && empty($s['rejected'])));
     }
 
     /** @param  array<string, mixed>  $p  позиция из GET …/prices */
     public function applyPrice(array $p): int
     {
         $sources = array_values(array_map(fn ($s) => [
+            // source_id — на него ссылаются отметки «не тот товар» (IqotFeedbackService).
+            'source_id' => $s['source_id'] ?? null,
             'type' => $s['source_type'] ?? null,
             'domain' => $s['supplier_domain'] ?? null,
             'url' => $s['url'] ?? null,
@@ -392,7 +397,22 @@ class IqotMonitoringService
         ], (array) ($p['sources'] ?? [])));
         // Сводку считаем сами — по очищенным источникам (без перепроверки и дублей поставщика).
         $clean = self::cleanSources($sources);
-        // Сводка — без НДС и без «сомнительных» сайтов (в sources они остаются, с пометкой).
+        return IqotMonitoringItem::query()->where('client_ref', (string) ($p['client_ref'] ?? ''))->update([
+            'last_priced_at' => isset($p['last_priced_at']) ? Carbon::parse($p['last_priced_at']) : null,
+            'prices_changed_at' => isset($p['prices_changed_at']) ? Carbon::parse($p['prices_changed_at']) : null,
+            'prices_synced_at' => now(),
+        ] + self::summaryFields($clean));
+    }
+
+    /**
+     * Сводка по очищенным источникам — без НДС, без «сомнительных» сайтов и отклонённых нами (в sources они
+     * остаются, с пометкой). Отдельно — чтобы пересчитать сразу после отметки «не тот товар».
+     *
+     * @param  list<array<string, mixed>>  $clean  результат cleanSources
+     * @return array<string, mixed>
+     */
+    public static function summaryFields(array $clean): array
+    {
         $factual = self::factualSources($clean);
         $values = array_column($factual, 'net');
         $best = $factual[0] ?? null;
@@ -402,9 +422,7 @@ class IqotMonitoringService
             $median = count($values) % 2 ? $values[$mid] : ($values[$mid - 1] + $values[$mid]) / 2;
         }
 
-        return IqotMonitoringItem::query()->where('client_ref', (string) ($p['client_ref'] ?? ''))->update([
-            'last_priced_at' => isset($p['last_priced_at']) ? Carbon::parse($p['last_priced_at']) : null,
-            'prices_changed_at' => isset($p['prices_changed_at']) ? Carbon::parse($p['prices_changed_at']) : null,
+        return [
             'best_price' => $best['net'] ?? null,
             'best_source' => $best === null ? null : ($best['from_kp'] ? 'kp' : 'web'),
             'best_supplier_domain' => $best['domain'] ?? null,
@@ -415,8 +433,7 @@ class IqotMonitoringService
             'sources_priced' => count($factual),
             'has_kp' => collect($factual)->contains(fn ($s) => ! empty($s['flags']['kp'])),
             'sources' => json_encode($clean, JSON_UNESCAPED_UNICODE),
-            'prices_synced_at' => now(),
-        ]);
+        ];
     }
 
     /**
@@ -448,6 +465,17 @@ class IqotMonitoringService
             return $out;
         }
         foreach (['imports' => fn () => $this->syncImports(), 'matches' => fn () => $this->syncMatches(), 'prices' => fn () => $this->syncPrices($fullPrices)] as $step => $fn) {
+            try {
+                $out[$step] = $fn();
+            } catch (Throwable $e) {
+                Log::warning('IQOT monitoring: '.$step.' failed', ['error' => $e->getMessage()]);
+                $out[$step] = 'error: '.mb_substr($e->getMessage(), 0, 200);
+            }
+        }
+        // Обратная связь (08.12.2026): итоги перепроверки по нашим отметкам и авто-«сомнительно» для позиций, где наша
+        // цена в разы расходится с рынком (почти всегда сопоставлен не тот товар). Сервис — лениво: он зависит от этого.
+        $feedback = app(IqotFeedbackService::class);
+        foreach (['feedback_results' => fn () => $feedback->syncResults(), 'doubtful' => fn () => $feedback->autoDoubtful()] as $step => $fn) {
             try {
                 $out[$step] = $fn();
             } catch (Throwable $e) {
