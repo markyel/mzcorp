@@ -52,4 +52,23 @@ class MarketRibbonChartTest extends TestCase
         $this->assertNotEmpty($chart['radial']['shapes']);
         $this->assertTrue(app(MarketRibbonChart::class)->build([])['empty']);
     }
+
+    public function test_price_ranges_view_counts_ranges_and_cost_above_the_market(): void
+    {
+        config(['services.iqot.monitoring.price_ranges' => [1000, 4000, 25000, 100000]]);
+        $items = [];
+        // [цена каталога, закупочная, наша цена к рынку]: рынок в item() — мин. 80, медиана 100, макс. 130 (без НДС),
+        // так что закупка (без НДС) у всех дороже медианы; «закупка дороже» засчитывается только тем, кто выше рынка.
+        foreach ([[500, 200, 90], [2000, 1000, 100], [30000, 18000, 125], [150000, 150000, 140], [150000, 60000, 140]] as [$price, $purchase, $our]) {
+            $items[] = $this->item($our) + ['price' => (float) $price, 'purchase' => (float) $purchase];
+        }
+        $rows = app(MarketRibbonChart::class)->build($items)['ranges']['rows'];
+
+        $this->assertCount(5, $rows);
+        $this->assertSame(['до 1 000 ₽', '1 000 – 4 000 ₽', '4 000 – 25 000 ₽', '25 000 – 100 000 ₽', 'от 100 000 ₽'], array_column($rows, 'label'));
+        $this->assertSame([1, 1, 0, 1, 2], array_column($rows, 'n'));
+        $this->assertSame(2, $rows[4]['above']);
+        $this->assertSame(2, $rows[4]['cost']);
+        $this->assertEqualsWithDelta(2.5, $rows[0]['mk'][1], 1e-9);   // 500 / 200, «в рынке»
+    }
 }

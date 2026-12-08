@@ -74,7 +74,7 @@ class IqotMarketPositionService
      *   band_pct: float, price_list: int, monitored: int, with_market: int, synced_at: ?string,
      *   counts: array<string, array<string, int>>, totals: array<string, int>,
      *   items: list<array{zone: string, in_stock: bool, catalog_item_id: int, sku: ?string, name: ?string, our_net: float,
-     *     median: float, min: float, max: float, offers: int, delta_pct: float}>
+     *     median: float, min: float, max: float, offers: int, delta_pct: float, price: float, purchase: ?float}>
      * }
      */
     public function summary(): array
@@ -82,7 +82,7 @@ class IqotMarketPositionService
         $band = (float) config('services.iqot.monitoring.market_band_pct', 10);
         $monitoring = IqotMonitoringItem::query()
             ->where('active', true)
-            ->with('catalogItem:id,sku,name,price,stock_available,is_active')
+            ->with('catalogItem:id,sku,name,price,purchase_price,stock_available,is_active')
             ->get();
         $positions = IqotPosition::query()->whereIn('catalog_item_id', $monitoring->pluck('catalog_item_id'))->get()->keyBy('catalog_item_id');
 
@@ -112,6 +112,8 @@ class IqotMarketPositionService
                 'zone' => $zone, 'in_stock' => $inStock, 'catalog_item_id' => (int) $cat->id, 'sku' => $cat->sku, 'name' => $cat->name,
                 'our_net' => (float) $market['our_net'], 'median' => (float) $market['median_net'], 'min' => min($nets), 'max' => max($nets),
                 'offers' => count($nets), 'delta_pct' => round(((float) $market['our_net'] / (float) $market['median_net'] - 1) * 100, 1),
+                // Для ленты по ценовым диапазонам (MarketRibbonChart): цена каталога и закупочная — с НДС, как в каталоге.
+                'price' => (float) $cat->price, 'purchase' => $cat->purchase_price !== null ? (float) $cat->purchase_price : null,
             ];
         }
 

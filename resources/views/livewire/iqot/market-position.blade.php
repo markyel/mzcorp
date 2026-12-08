@@ -50,6 +50,10 @@
                             :style="'padding:4px 12px;border:0;cursor:pointer;' + (view === 'linear' ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651')">Линейная</button>
                     <button type="button" @click="view = 'radial'" class="text-[12px]"
                             :style="'padding:4px 12px;border:0;border-left:1px solid #e4e4e7;cursor:pointer;' + (view === 'radial' ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651')">Круговая</button>
+                    @if(! empty($rb['ranges']))
+                        <button type="button" @click="view = 'ranges'" class="text-[12px]" title="Слои по диапазонам цены каталога и закупка дороже рынка"
+                                :style="'padding:4px 12px;border:0;border-left:1px solid #e4e4e7;cursor:pointer;' + (view === 'ranges' ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651')">По ценам</button>
+                    @endif
                 </div>
             @endif
         </div>
@@ -62,11 +66,13 @@
                     $rad = $rb['radial'];
                     $nIn = $s['totals']['in_stock'];
                     $nOrd = $s['totals']['to_order'];
+                    $rg = $rb['ranges'] ?? [];
                 @endphp
                 <div style="display:flex;flex-wrap:wrap;gap:6px 20px;margin-bottom:12px" class="text-[12px] text-fg-2">
-                    <span style="display:inline-flex;align-items:center;gap:6px">на примере «в рынке»:</span>
-                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $fill['market'] }}"></span>в наличии · {{ $num($nIn) }}</span>
-                    <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $light['market'] }}"></span>под заказ · {{ $num($nOrd) }}</span>
+                    <span x-show="view !== 'ranges'" style="display:inline-flex;align-items:center;gap:6px">на примере «в рынке»:</span>
+                    <span x-show="view !== 'ranges'" style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $fill['market'] }}"></span>в наличии · {{ $num($nIn) }}</span>
+                    <span x-show="view !== 'ranges'" style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;height:10px;border-radius:2px;background:{{ $light['market'] }}"></span>под заказ · {{ $num($nOrd) }}</span>
+                    <span x-show="view === 'ranges'" x-cloak>светлее — дешевле товар, темнее — дороже; штрих — закупка дороже рынка</span>
                     <span>толщина — сколько позиций с такой ценой</span>
                     <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;border-top:2px solid #1f7a4d"></span>медиана ± {{ $band }}%</span>
                     <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:18px;border-top:2px dashed #3f4651"></span>мин. и макс. цена мониторинга</span>
@@ -113,9 +119,79 @@
                             <text x="{{ $rad['cx'] }}" y="{{ $ly }}" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#1b1e23">{{ $txt }}</text>
                         @endforeach
                     </svg>
+                    {{-- По ценам (макет G5): слои по диапазонам цены каталога, снаружи штрихованная кайма — закупка дороже рынка --}}
+                    @if($rg)
+                        <svg x-show="view === 'ranges'" x-cloak width="{{ $rg['width'] }}" height="{{ $rg['height'] }}" viewBox="0 0 {{ $rg['width'] }} {{ $rg['height'] }}"
+                             role="img" aria-label="Лента по всем позициям со слоями по диапазонам цены и долей позиций, у которых закупка дороже рынка"
+                             style="max-width:100%;height:auto;flex-shrink:0;font-family:inherit">
+                            <defs>
+                                <pattern id="mp-hatch-w" patternUnits="userSpaceOnUse" width="4.5" height="4.5" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4.5" stroke="#ffffff" stroke-width="1.6" opacity="0.9"></line></pattern>
+                                <pattern id="mp-hatch-k" patternUnits="userSpaceOnUse" width="4.5" height="4.5" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4.5" stroke="#1b1e23" stroke-width="1.3" opacity="0.7"></line></pattern>
+                            </defs>
+                            @foreach($rg['band'] as $bx)
+                                <line x1="{{ $bx }}" y1="{{ $rg['top'] }}" x2="{{ $bx }}" y2="{{ $rg['bottom'] }}" stroke="#1f7a4d" stroke-width="1.2"></line>
+                            @endforeach
+                            <line x1="{{ $rg['median'] }}" y1="{{ $rg['top'] }}" x2="{{ $rg['median'] }}" y2="{{ $rg['bottom'] }}" stroke="#1f7a4d" stroke-width="1" stroke-dasharray="2 3"></line>
+                            @foreach($rg['bounds'] as $bx)
+                                <line x1="{{ $bx }}" y1="{{ $rg['top'] }}" x2="{{ $bx }}" y2="{{ $rg['bottom'] }}" stroke="#3f4651" stroke-width="1.2" stroke-dasharray="6 4"></line>
+                            @endforeach
+                            @foreach($rg['shapes'] as $sh)
+                                <path d="{{ $sh['d'] }}" fill="{{ $sh['fill'] }}" stroke="{{ $sh['fill'] }}" stroke-width="0.4"></path>
+                                @if($sh['hatch'])
+                                    <path d="{{ $sh['d'] }}" fill="url(#mp-hatch-{{ $sh['hatch'] }})"></path>
+                                @endif
+                            @endforeach
+                            @foreach($rg['shares'] as [$yy, $txt])
+                                <text x="{{ $rg['axisX'] - 10 }}" y="{{ $yy }}" text-anchor="end" dominant-baseline="central" font-size="12" fill="#5d6470">{{ $txt }}</text>
+                            @endforeach
+                            <line x1="{{ $rg['axisX'] }}" y1="{{ $rg['bottom'] + 6 }}" x2="{{ $rg['width'] - 20 }}" y2="{{ $rg['bottom'] + 6 }}" stroke="#9aa1ab"></line>
+                            @foreach($rg['ticks'] as [$tx, $txt, $main])
+                                <text x="{{ $tx }}" y="{{ $rg['bottom'] + 24 }}" text-anchor="middle" font-size="12" font-weight="{{ $main ? 600 : 400 }}" fill="{{ $main ? '#1b1e23' : '#5d6470' }}">{{ $txt }}</text>
+                            @endforeach
+                        </svg>
+                    @endif
                     {{-- Справа от диаграммы, как в макете: доли зон (нажатие — список позиций ниже) и как читать. --}}
                     <div style="flex:1 1 420px;min-width:320px;display:flex;flex-direction:column;gap:14px">
-                        <table class="w-full text-[12.5px]">
+                        @if($rg)
+                            {{-- «По ценам»: легенда диапазонов и таблица по ним --}}
+                            <div x-show="view === 'ranges'" x-cloak style="display:flex;flex-direction:column;gap:12px">
+                                <table class="w-full text-[12.5px]">
+                                    <thead>
+                                        <tr class="text-fg-3 text-left">
+                                            <th class="py-1.5 pr-3 font-medium">Цена каталога</th>
+                                            <th class="py-1.5 pl-3 font-medium text-right">поз.</th>
+                                            <th class="py-1.5 pl-3 font-medium text-right">выше рынка</th>
+                                            <th class="py-1.5 pl-3 font-medium text-right" title="Закупочная цена уже дороже медианы рынка">закупка дороже</th>
+                                            <th class="py-1.5 pl-3 font-medium text-right" title="Медиана наценки (цена каталога ÷ закупочная)">наценка: ниже · рынок · выше</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($rg['rows'] as $row)
+                                            <tr class="border-t border-border-subtle">
+                                                <td class="py-1.5 pr-3 text-fg-1 whitespace-nowrap">
+                                                    <span style="display:inline-flex;gap:2px;margin-right:6px;vertical-align:-1px">
+                                                        @foreach($row['shades'] as $sc)<span style="width:10px;height:10px;border-radius:2px;background:{{ $sc }}"></span>@endforeach
+                                                    </span>{{ $row['label'] }}
+                                                </td>
+                                                <td class="py-1.5 pl-3 text-right mono">{{ $num($row['n']) }}</td>
+                                                <td class="py-1.5 pl-3 text-right mono font-semibold">{{ $row['above_pct'] }}%</td>
+                                                <td class="py-1.5 pl-3 text-right mono whitespace-nowrap">{{ $row['cost'] }} <span class="text-fg-4">из {{ $row['above'] }}</span></td>
+                                                <td class="py-1.5 pl-3 text-right mono whitespace-nowrap">
+                                                    @foreach($row['mk'] as $mi => $mv)
+                                                        @if($mi > 0)<span class="text-fg-4"> · </span>@endif<span class="{{ $mi === 2 ? 'font-semibold' : '' }}">{{ $mv === null ? '—' : '×'.number_format($mv, 2, ',', '') }}</span>
+                                                    @endforeach
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                                <div class="text-[12px] text-fg-2" style="display:flex;align-items:center;gap:8px">
+                                    <span style="width:40px;height:12px;border-radius:2px;background:#982520;background-image:repeating-linear-gradient(45deg, rgba(255,255,255,.9) 0 1.5px, transparent 1.5px 4.5px)"></span>
+                                    закупка уже дороже медианы рынка больше чем на {{ $band }}% — снаружи ленты
+                                </div>
+                            </div>
+                        @endif
+                        <table x-show="view !== 'ranges'" class="w-full text-[12.5px]">
                             <thead>
                                 <tr class="text-fg-3 text-left">
                                     <th class="py-1.5 pr-3 font-medium">Доля позиций в зоне</th>
@@ -153,8 +229,9 @@
                         <div class="text-[13px] text-fg-2">
                             <div x-show="view === 'linear'">Лента идёт от самой дешёвой позиции (вверху) к самой дорогой (внизу), слева направо — цена относительно рынка.</div>
                             <div x-show="view === 'radial'" x-cloak>Лента идёт спиралью от центра (самые дешёвые) наружу (самые дорогие); радиус — цена относительно рынка. Внутрь — в наличии, наружу — под заказ.</div>
+                            <div x-show="view === 'ranges'" x-cloak>Как линейная, но внутри ленты — слои по цене каталога: от центра наружу — от дешёвых товаров к дорогим. Снаружи штрихованная кайма — позиции, которые уже на закупке дороже рынка: их не продать в рынок и без наценки.</div>
                             <div style="margin-top:8px">Где лента толще — там больше позиций с такой ценой. Цвет — зона: синий дешевле рынка, зелёный в рынке, красный дороже.</div>
-                            <div style="margin-top:8px" class="text-fg-3">Нажмите на долю в таблице — ниже откроется список позиций. За границами рынка шкала сжата: позиции, которые дороже максимума в десятки раз, иначе растянули бы ленту.</div>
+                            <div style="margin-top:8px" class="text-fg-3"><span x-show="view !== 'ranges'">Нажмите на долю в таблице — ниже откроется список позиций. </span>За границами рынка шкала сжата: позиции, которые дороже максимума в десятки раз, иначе растянули бы ленту.</div>
                         </div>
                     </div>
                 </div>
