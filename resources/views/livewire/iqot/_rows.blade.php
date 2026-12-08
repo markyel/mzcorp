@@ -33,8 +33,16 @@
                     <input type="checkbox" value="{{ $ci->id }}" wire:model="selected" class="mt-0.5 accent-[var(--accent)]" title="Отметить для «Запросить КП»">
                 </td>
                 <td class="px-2 py-1.5">
-                    <div class="text-fg-1">{{ \Illuminate\Support\Str::limit($ci->name ?? '—', 60) }}</div>
-                    <div class="mono text-[11px] text-fg-3">{{ $ci->sku ?? '—' }}</div>
+                    {{-- Название — карточка товара в нашем каталоге под строкой (как в «Снабжении»). --}}
+                    <button type="button" wire:click="toggleCard({{ $ci->id }})" class="text-left text-fg-1 hover:text-sky-700"
+                            title="{{ $ci->name }} — карточка товара в каталоге" style="background:none;border:0;padding:0;cursor:pointer">
+                        {{ \Illuminate\Support\Str::limit($ci->name ?? '—', 60) }}
+                    </button>
+                    <div class="mono text-[11px] text-fg-3">
+                        {{ $ci->sku ?? '—' }}
+                        <button type="button" wire:click="toggleCard({{ $ci->id }})" class="text-sky-700 hover:text-sky-900"
+                                style="background:none;border:0;padding:0 0 0 6px;cursor:pointer;font-family:inherit">{{ $this->isCardOpen($ci->id) ? '▾ карточка' : '▸ карточка' }}</button>
+                    </div>
                     @if($alert)
                         @php $devStr = $alert['deviation_pct'] !== null ? ' · +' . number_format($alert['deviation_pct'], 0, ',', ' ') . '%' : ''; @endphp
                         @if($alert['level'] === 'critical')
@@ -122,6 +130,15 @@
                     @endif
                 </td>
             </tr>
+            @if($this->isCardOpen($ci->id) && ($card = $this->productCards[$ci->id] ?? null))
+                <tr class="border-b border-border-subtle bg-surface-2">
+                    <td colspan="11" class="px-4 py-2.5">
+                        {{-- Цены рынка — в строке ниже (▾ у «Предложений»), в карточке не повторяем. --}}
+                        @include('livewire.catalog._catalog-item-detail', ['cat' => $card['cat'], 'pc' => $card['pc'], 'iqp' => null, 'canIqot' => false, 'allowIqotAnalyze' => false, 'withSupplyHistory' => false, 'withMarket' => false])
+                        @include('livewire.suppliers._catalog-supplier-history', ['history' => $card['history']])
+                    </td>
+                </tr>
+            @endif
             @if($mk['offers'] > 0)
                 <tr x-show="open" x-cloak class="border-b border-border-subtle bg-surface-2">
                     <td colspan="11" class="px-4 py-2.5">

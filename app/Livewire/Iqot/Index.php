@@ -370,6 +370,51 @@ class Index extends Component
         }
     }
 
+    /** Развёрнутые карточки товара каталога (id позиций каталога). */
+    public array $openCards = [];
+
+    /** Карточка товара в нашем каталоге под строкой — как в «Снабжении» (09.12.2026). */
+    public function toggleCard(int $cid): void
+    {
+        $this->openCards = in_array($cid, $this->openCards, true)
+            ? array_values(array_diff($this->openCards, [$cid]))
+            : [...$this->openCards, $cid];
+        unset($this->productCards);
+    }
+
+    public function isCardOpen(int $cid): bool
+    {
+        return in_array($cid, $this->openCards, true);
+    }
+
+    /**
+     * Данные развёрнутых карточек: товар каталога, последнее изменение цены, история поставщиков. Только для
+     * развёрнутых — карточка на каждую строку утяжелила бы страницу.
+     *
+     * @return array<int, array{cat: \App\Models\CatalogItem, pc: ?\App\Models\CatalogPriceChange, history: ?array}>
+     */
+    #[Computed]
+    public function productCards(): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $this->openCards)));
+        if ($ids === []) {
+            return [];
+        }
+        $cats = \App\Models\CatalogItem::query()->whereIn('id', $ids)->get()->keyBy('id');
+        $pcs = \App\Models\CatalogPriceChange::query()->whereIn('catalog_item_id', $ids)
+            ->orderByDesc('changed_at')->orderByDesc('id')->get()->unique('catalog_item_id')->keyBy('catalog_item_id');
+        $history = app(\App\Services\Supplier\CatalogSupplierHistoryService::class)->forCatalogIds($ids);
+
+        $out = [];
+        foreach ($ids as $id) {
+            if (isset($cats[$id])) {
+                $out[$id] = ['cat' => $cats[$id], 'pc' => $pcs[$id] ?? null, 'history' => $history[$id] ?? null];
+            }
+        }
+
+        return $out;
+    }
+
     public function render()
     {
         return view('livewire.iqot.index');
