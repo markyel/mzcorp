@@ -1393,6 +1393,8 @@ return [
             'site_refresh_days' => (int) env('IQOT_MONITORING_SITE_REFRESH_DAYS', 14),
             // IQOT просит забирать цены не чаще раза в час.
             'prices_min_interval_min' => (int) env('IQOT_MONITORING_PRICES_MIN_INTERVAL_MIN', 50),
+            // «Позиция в рынке» (IqotMarketPositionService): «в рынке» — наша цена в пределах медианы ± столько %.
+            'market_band_pct' => (float) env('IQOT_MARKET_BAND_PCT', 10),
         ],
         // Дневной лимит позиций на анализ (защита баланса). 0 = не отправлять.
         'daily_limit' => (int) env('IQOT_DAILY_LIMIT', 50),

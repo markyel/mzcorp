@@ -54,6 +54,7 @@
             <span class="text-fg-3">В пуле заявок: <span class="text-fg-1 mono font-semibold">{{ $stats['total'] }}</span></span>
             <span class="text-fg-3" title="Мониторинг цен «Гибрид»: цены сайтов поставщиков и КП по почте. Позиции «К актуализации» с OEM, синхронизация раз в час">Мониторинг: <span class="text-fg-1 mono font-semibold">{{ $stats['mon_active'] }}</span>, с ценами <span class="text-emerald-700 mono font-semibold">{{ $stats['mon_priced'] }}</span>@if($stats['mon_kp'] > 0), с КП <span class="mono font-semibold">{{ $stats['mon_kp'] }}</span>@endif @if($stats['mon_synced'])<span class="text-fg-4">· {{ \Illuminate\Support\Carbon::parse($stats['mon_synced'])->format('d.m H:i') }}</span>@endif</span>
             <span class="flex-1"></span>
+            <a href="{{ route('iqot.market') }}" class="btn btn-sm" title="Доли прайса на мониторинге: в рынке, выше, ниже — в наличии и под заказ">📊 Позиция в рынке</a>
             <button type="button" wire:click="refreshPool" class="btn btn-sm" wire:loading.attr="disabled">Обновить пул</button>
             <button type="button" wire:click="runPoll" class="btn btn-sm" wire:loading.attr="disabled">Обновить статусы</button>
             @if(($stats['stuck_analyzing'] ?? 0) > 0)

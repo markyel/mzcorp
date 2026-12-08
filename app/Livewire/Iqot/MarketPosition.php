@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Livewire\Iqot;
+
+use App\Services\Iqot\IqotMarketPositionService;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+
+/**
+ * «Позиция в рынке» (/dashboard/iqot/market): доли прайса на мониторинге IQOT по зонам относительно рынка — в наличии
+ * и под заказ; по клику на зону — её позиции. Расчёт — IqotMarketPositionService. Доступ — как у раздела IQOT.
+ */
+class MarketPosition extends Component
+{
+    /** Позиций выбранной зоны в списке — самые далёкие от медианы первыми. */
+    public const LIST_LIMIT = 300;
+
+    #[Url(as: 'zone', except: '')]
+    public string $zone = '';
+
+    #[Url(as: 'stock', except: IqotMarketPositionService::STOCK_ALL)]
+    public string $stock = IqotMarketPositionService::STOCK_ALL;
+
+    public function mount(): void
+    {
+        abort_unless(auth()->user()?->hasAnyRole(Index::ROLES), 403, 'Раздел «IQOT» доступен РОПу, директорату, снабжению и админам.');
+    }
+
+    public function pick(string $stock, string $zone): void
+    {
+        $this->stock = array_key_exists($stock, IqotMarketPositionService::STOCKS) ? $stock : IqotMarketPositionService::STOCK_ALL;
+        $this->zone = array_key_exists($zone, IqotMarketPositionService::ZONES) && $this->zone !== $zone ? $zone : '';
+    }
+
+    #[Computed]
+    public function summary(): array
+    {
+        return app(IqotMarketPositionService::class)->summary();
+    }
+
+    /** @return list<array<string, mixed>> */
+    #[Computed]
+    public function listed(): array
+    {
+        if ($this->zone === '') {
+            return [];
+        }
+        $items = array_filter($this->summary['items'], fn ($i) => $i['zone'] === $this->zone
+            && match ($this->stock) {
+                IqotMarketPositionService::STOCK_IN => $i['in_stock'],
+                IqotMarketPositionService::STOCK_ORDER => ! $i['in_stock'],
+                default => true,
+            });
+        usort($items, fn ($a, $b) => abs($b['delta_pct']) <=> abs($a['delta_pct']));
+
+        return array_slice($items, 0, self::LIST_LIMIT);
+    }
+
+    public function render()
+    {
+        return view('livewire.iqot.market-position');
+    }
+}
