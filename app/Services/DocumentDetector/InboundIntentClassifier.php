@@ -8,6 +8,7 @@ use App\Models\EmailMessage;
 use App\Models\Request;
 use App\Prompts\Mail\ClassifyClientResponsePrompt;
 use App\Services\AI\OpenAIChatService;
+use App\Services\Request\ClientOtherRequests;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -278,12 +279,27 @@ class InboundIntentClassifier
             $type = DetectorType::InboundUnclear;
         }
 
+        // Клиент пишет про ДРУГУЮ свою открытую заявку: «жду ответ по второму запросу на вкладыш башмака. Хотелось бы
+        // заказы объединить», её номер — не дополнение этой (MZ2026-04290, 07.12.2026: вкладыш дописался сюда, а вёл
+        // его другой менеджер в MZ2026-04674). Подсказка менеджеру, статус не двигаем.
+        $otherRequest = null;
+        if ($type === DetectorType::InboundExtension) {
+            $own = $this->ownText($message);
+            $others = ClientOtherRequests::of($request);
+            if ($others->isNotEmpty() && (ClientOtherRequests::refersToAnother($own) || ClientOtherRequests::referenced($own, $others) !== null)) {
+                $type = DetectorType::InboundUnclear;
+                $otherRequest = ClientOtherRequests::referenced($own, $others)?->internal_code;
+            }
+        }
+
         $payload = [
             'intent' => $intent,
             'reasoning' => $parsed['reasoning'] ?? null,
             'suggested_resume_date' => $parsed['suggested_resume_date'] ?? null,
             'suggested_closed_lost_reason' => $parsed['suggested_closed_lost_reason'] ?? null,
             'cited_phrase' => $parsed['cited_phrase'] ?? null,
+            // Клиент пишет про другую свою заявку — какую (подсказка менеджеру).
+            'other_request' => $otherRequest,
             'usage' => $result['usage'] ?? null,
         ];
 

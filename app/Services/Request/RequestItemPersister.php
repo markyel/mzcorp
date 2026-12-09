@@ -137,6 +137,11 @@ class RequestItemPersister
         $createdItems = [];
         // Позиции ответа, совпавшие артикулом с имеющейся (отсеяны как повтор) — проверка «клиент изменил количество».
         $repeats = $isReplyContext ? array_values(array_filter($items, fn ($i) => ! in_array($i, $filtered['new'], true))) : [];
+        // Другие открытые заявки клиента и «пишу по второму запросу» в ответе (MZ2026-04290: «Вкладыш башмака» вёл
+        // другой менеджер в MZ2026-04674 — дописался сюда, после оплаты стал заявкой-остатком, дублем).
+        $others = $isReplyContext && $filtered['new'] !== [] ? ClientOtherRequests::of($existing) : collect();
+        $ownText = $others->isNotEmpty() ? app(\App\Services\Mail\EmailTextCleanerService::class)->clientOwnText($message) : '';
+        $refersOther = $others->isNotEmpty() && (ClientOtherRequests::refersToAnother($ownText) || ClientOtherRequests::referenced($ownText, $others) !== null);
 
         foreach ($filtered['new'] as $item) {
             $suggestionStatus = null;
@@ -166,6 +171,16 @@ class RequestItemPersister
                 if (trim((string) ($item['article'] ?? '')) === '' && ($like = self::sameKindOf((string) ($item['name'] ?? ''), $existingItems)) !== null) {
                     $finalConfidence = min($finalConfidence, 0.6);
                     $item['suggestion_reason'] ??= 'В заявке уже есть похожая: поз. '.$like->position.' «'.\Illuminate\Support\Str::limit((string) $like->parsed_name, 60, '…', true).'»';
+                }
+                // Позиция уже ведётся в другой открытой заявке клиента или клиент пишет «по второму запросу» — только
+                // предложением менеджеру: скорее всего, это вопрос по той заявке, а не новая позиция этой.
+                if ($others->isNotEmpty() && (($hit = ClientOtherRequests::itemIn($item, $others)) !== null || $refersOther)) {
+                    $finalConfidence = min($finalConfidence, 0.5);
+                    $hit ??= ClientOtherRequests::itemIn($item, $others, byName: true);
+                    $ref = $hit['request'] ?? ClientOtherRequests::referenced($ownText, $others);
+                    $item['suggestion_reason'] = $ref !== null
+                        ? 'Похоже, это позиция из заявки '.$ref->internal_code.($ref->assignedUser ? ' ('.$ref->assignedUser->name.')' : '').' — клиент пишет о ней, а не добавляет сюда'
+                        : 'Клиент пишет про другой свой запрос — проверьте, не оттуда ли позиция';
                 }
 
                 // Низкая уверенность — не выбрасываем молча, а предлагаем менеджеру: 17 ответов с 09.11 теряли так позиции,

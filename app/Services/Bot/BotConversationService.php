@@ -353,6 +353,7 @@ class BotConversationService
             'no_inn' => $this->askCompany($chat),
             'reply' => $this->startReply($chat, (int) $arg),
             'tomgr' => $this->savedTextToManager($chat, (int) $arg),
+            'tomgrf' => $this->savedTextToManager($chat, (int) $arg, force: true),
             'skuprice' => $this->priceFromSavedText($chat),
             'list' => $this->listRequests($chat),
             'kp' => $this->resendDocument($chat, (int) $arg, invoice: false),
@@ -1062,6 +1063,31 @@ class BotConversationService
         ]);
     }
 
+    /**
+     * Артикулы из «Дописать в MZ…», которые уже есть в другой открытой заявке клиента: спросить — написать по той
+     * (кнопка, если она его) или всё равно дописать сюда. Текст остаётся в last_text. False — таких нет.
+     */
+    private function askOtherRequest(MessengerChat $chat, \App\Models\Request $request, string $text): bool
+    {
+        $hits = \App\Services\Request\ClientOtherRequests::skusIn(BotPriceService::skusIn($text), \App\Services\Request\ClientOtherRequests::of($request));
+        if ($hits === []) {
+            return false;
+        }
+        $lines = [];
+        $buttons = [];
+        foreach ($hits as $sku => $other) {
+            $lines[] = '<b>'.e($sku).'</b> — уже в заявке <b>'.e((string) $other->internal_code).'</b>';
+            if (! isset($buttons[$other->id]) && $this->ownRequest($chat, $other->id) !== null) {
+                $buttons[$other->id] = [['text' => '💬 Написать по '.$other->internal_code, 'data' => 'tomgr:'.$other->id]];
+            }
+        }
+        $buttons = array_values($buttons);
+        $buttons[] = [['text' => '➕ Всё равно дописать в '.$request->internal_code, 'data' => 'tomgrf:'.$request->id]];
+        $this->say($chat, implode("\n", $lines)."\n\nНаписать по той заявке или всё равно дописать в <b>".e((string) $request->internal_code).'</b>?', $buttons);
+
+        return true;
+    }
+
     private function priceFromSavedText(MessengerChat $chat): void
     {
         $skus = BotPriceService::skusIn((string) $chat->stateGet('last_text', ''));
@@ -1070,10 +1096,15 @@ class BotConversationService
         $skus !== [] ? $this->showPrices($chat, $skus) : $this->menu($chat);
     }
 
-    private function savedTextToManager(MessengerChat $chat, int $requestId): void
+    private function savedTextToManager(MessengerChat $chat, int $requestId, bool $force = false): void
     {
         $request = $this->ownRequest($chat, $requestId);
         $text = (string) $chat->stateGet('last_text', '');
+        // Артикул уже ведётся в другой открытой заявке клиента — спросить, а не дописывать дубль (MZ2026-04290:
+        // вкладыш из MZ2026-04674 другого менеджера оказался и здесь, после оплаты — заявка-остаток).
+        if (! $force && $request !== null && BotPriceService::onlySkus($text) && $this->askOtherRequest($chat, $request, $text)) {
+            return;
+        }
         $files = (array) $chat->stateGet('pending_files', []);
         $chat->stateForget('last_text', 'pending_files');
         $chat->save();

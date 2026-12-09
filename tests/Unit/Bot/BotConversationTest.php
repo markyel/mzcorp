@@ -396,6 +396,31 @@ class BotConversationTest extends TestCase
         $this->assertSame('bot', $item->data_source);
     }
 
+    public function test_an_article_already_in_another_open_request_asks_where_to_write(): void
+    {
+        // MZ2026-04290 / MZ2026-04674 (07.12.2026): вкладыш M22754 вёл другой менеджер в другой заявке клиента — дописанный
+        // сюда, после оплаты он стал заявкой-остаткой, дублем.
+        [, $rid] = $this->chatInConversation();
+        $this->itemTables();
+        \Illuminate\Support\Facades\DB::table('requests')->where('id', $rid)->update(['client_email' => 'a@b.ru']);
+        $cid = \Illuminate\Support\Facades\DB::table('catalog_items')->insertGetId(['sku' => 'M22754', 'name' => 'Вкладыш башмака', 'is_active' => true]);
+        $other = \Illuminate\Support\Facades\DB::table('requests')->insertGetId(['internal_code' => 'MZ2026-04674', 'client_email' => 'a@b.ru', 'status' => 'assigned', 'created_at' => now()]);
+        \Illuminate\Support\Facades\DB::table('request_items')->insert(['request_id' => $other, 'position' => 1, 'parsed_name' => 'Вкладыш башмака L=110мм', 'parsed_article' => 'M22754', 'catalog_item_id' => $cid, 'is_active' => true]);
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->once()->withArgs(fn ($chat, $request) => $request->id === $rid);
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+
+        $this->send('M22754');
+        $asked = $this->send('', 'tomgr:'.$rid);
+        $this->assertStringContainsString('<b>M22754</b> — уже в заявке <b>MZ2026-04674</b>', $asked);
+        $buttons = collect($this->messenger->lastButtons())->flatten(1)->pluck('data')->all();
+        $this->assertSame(['tomgr:'.$other, 'tomgrf:'.$rid], $buttons);
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('request_items')->where('request_id', $rid)->count());
+
+        // «Всё равно дописать» — дописывается, как раньше.
+        $this->assertStringContainsString('Добавили в заявку <b>M-2026-50003</b>: M22754', $this->send('', 'tomgrf:'.$rid));
+    }
+
     private function itemTables(): void
     {
         \App\Models\RequestItem::flushEventListeners();
