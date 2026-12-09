@@ -3,6 +3,7 @@
 namespace App\Services\Request\Dialog;
 
 use App\Enums\RequestStatus;
+use App\Jobs\Request\AdvanceRequestDialogJob;
 use App\Models\CatalogItemSupplierChoice;
 use App\Models\QuotePartsOffer;
 use App\Models\QuotePartsRfq;
@@ -176,6 +177,8 @@ class RequestSignalRecorder
                 'request_id' => $requestId, 'kind' => $kind, 'at' => $at ?? now(), 'request_item_id' => $itemId,
                 'user_id' => $userId ?? auth()->id(), 'payload' => $payload,
             ]);
+            // Тень разбирает сигнал вместе с письмами (правилами, без модели).
+            AdvanceRequestDialogJob::dispatchFor($requestId);
         } catch (Throwable $e) {
             Log::warning('RequestSignal: record failed', ['request_id' => $requestId, 'kind' => $kind, 'error' => $e->getMessage()]);
         }

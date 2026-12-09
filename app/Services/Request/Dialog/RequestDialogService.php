@@ -89,7 +89,9 @@ class RequestDialogService
         $letters = $this->letters($r);
         $keys = array_column($letters, 'key');
         $done = (array) ($row->letter_keys ?? []);
-        if ($reset || (int) $row->version !== DialogState::VERSION || array_slice($keys, 0, count($done)) !== $done) {
+        // Сигналы (s:…) разбор заново не запускают: сверяем порядок только писем.
+        $lettersDone = array_values(array_filter($done, fn ($k) => ! str_starts_with((string) $k, 's:')));
+        if ($reset || (int) $row->version !== DialogState::VERSION || array_slice($keys, 0, count($lettersDone)) !== $lettersDone) {
             if ($done !== [] && ! $reset) {
                 Log::info('RequestDialog: restart from the first letter', ['request_id' => $r->id, 'version' => $row->version]);
             }
@@ -100,7 +102,25 @@ class RequestDialogService
         $state = DialogState::fromArray($row->state);
         $count = 0;
         $error = null;
-        foreach (array_slice($letters, count($done), $limit, true) as $no => $l) {
+        foreach ($this->pending($r, $letters, $done) as $l) {
+            $no = count($done);
+            // Сигнал системы — правилами, без модели, в лимит писем не входит.
+            if (isset($l['signal'])) {
+                $s = $l['signal'];
+                $res = $state->applySignal($no, (string) $s->kind, (array) $s->payload, $s->request_item_id ? (int) $s->request_item_id : null, $s->user_id !== null);
+                RequestDialogStep::query()->updateOrCreate(['request_id' => $r->id, 'letter_key' => $l['key']], [
+                    'letter_no' => $no, 'who' => 'signal', 'sent_at' => $s->at, 'essence' => null,
+                    'answer' => ['kind' => $s->kind, 'payload' => $s->payload, 'request_item_id' => $s->request_item_id, 'user_id' => $s->user_id],
+                    'events' => $res['events'], 'changes' => $res['log'], 'owed_after' => $state->owed(),
+                ]);
+                $done[] = $l['key'];
+                $row->fill(['state' => $state->toArray(), 'letter_keys' => $done, 'advanced_at' => now()])->save();
+
+                continue;
+            }
+            if ($count >= $limit) {
+                break;
+            }
             try {
                 $step = $this->step($r, $state, $no, $l);
             } catch (\Throwable $e) {
@@ -118,11 +138,40 @@ class RequestDialogService
                 'letter_no' => $no, 'who' => $l['who'], 'sent_at' => $l['at'] ? Carbon::parse($l['at']) : null, 'owed_after' => $state->owed(),
             ]);
             $done[] = $l['key'];
-            $row->fill(['state' => $state->toArray(), 'letter_keys' => $done, 'letters_done' => count($done), 'last_error' => null, 'failed_at' => null, 'advanced_at' => now()])->save();
+            $lettersDone[] = $l['key'];
+            $row->fill(['state' => $state->toArray(), 'letter_keys' => $done, 'letters_done' => count($lettersDone), 'last_error' => null, 'failed_at' => null, 'advanced_at' => now()])->save();
             $count++;
         }
 
-        return ['done' => $count, 'left' => max(0, count($letters) - count($done)), 'error' => $error];
+        return ['done' => $count, 'left' => max(0, count($letters) - count($lettersDone)), 'error' => $error];
+    }
+
+    /**
+     * Ещё не разобранное — письма и сигналы заявки одной лентой по времени (письма — в своём порядке). Сигналы пишутся с
+     * 09.12.2026: всё, что было до, тень видела только по письмам.
+     *
+     * @return list<array>
+     */
+    private function pending(Request $r, array $letters, array $done): array
+    {
+        $seen = array_flip($done);
+        $out = [];
+        foreach ($letters as $i => $l) {
+            if (! isset($seen[$l['key']])) {
+                $out[] = $l + ['sort' => [(string) $l['at'], 0, $i]];
+            }
+        }
+        foreach (\App\Models\RequestSignal::query()->where('request_id', $r->id)->orderBy('at')->orderBy('id')->get() as $s) {
+            $key = 's:'.$s->id;
+            if (! isset($seen[$key])) {
+                // Время писем — до минуты (RequestPictureBuilder::at); в ту же минуту сначала письмо, потом сигналы его разбора.
+                $at = (string) RequestPictureBuilder::at($s->at);
+                $out[] = ['key' => $key, 'at' => $at, 'signal' => $s, 'sort' => [$at, 1, (int) $s->id]];
+            }
+        }
+        usort($out, fn ($a, $b) => $a['sort'] <=> $b['sort']);
+
+        return $out;
     }
 
     /** Одно письмо: суть → решающая модель → правила кода. null — модель не ответила (письмо разберём в следующий раз). */

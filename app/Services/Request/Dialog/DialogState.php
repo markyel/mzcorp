@@ -702,6 +702,323 @@ final class DialogState
         }
     }
 
+    // ── Сигналы системы (RequestSignalRecorder) — правила, без модели ───────────────────────────────────────
+
+    /**
+     * Позиция тени для позиции заявки: уже связана — она; иначе по артикулу / коду каталога в названии, иначе по словам
+     * названия (одна подходящая; две равные — не угадываем). Позиции тени заводит модель по письмам, сигналы приходят
+     * по позициям заявки (09.12.2026).
+     */
+    public function positionFor(int $itemId, string $name, ?string $article = null, ?string $sku = null): ?string
+    {
+        foreach ($this->positions as $pid => $p) {
+            if (in_array($itemId, (array) ($p['items'] ?? []), true)) {
+                return $pid;
+            }
+        }
+        // Артикул, наш код и коды M… в самом названии («Запасная часть (артикул M12001)»).
+        preg_match_all('/(?<![\p{L}\p{N}])[MМ]\d{4,6}(?!\p{N})/u', $name, $m);
+        $codes = array_values(array_unique(array_filter(array_map([self::class, 'norm'], [(string) $article, (string) $sku, ...$m[0]]), fn ($c) => mb_strlen($c) >= 4)));
+        $words = self::stems($name);
+        $best = null;
+        $bestScore = 0;
+        $tie = false;
+        foreach ($this->positions as $pid => $p) {
+            if ($p['gone'] || ($p['items'] ?? []) !== []) {
+                continue;
+            }
+            $hay = self::norm($p['name'].' '.$p['details']);
+            if ($codes !== [] && array_filter($codes, fn ($c) => str_contains($hay, $c))) {
+                $score = 100;
+            } else {
+                // Что за деталь — первое слово: «Отводной блок …, подшипник 6312» — блок, а не подшипник. Дальше — сколько
+                // слов общих (исправленное название бывает короче и длиннее исходного), не меньше двух.
+                $theirs = self::stems($p['name']);
+                $common = count(array_intersect($words, $theirs));
+                $score = $words && $theirs && $words[0] === $theirs[0] && ($common >= 2 || min(count($words), count($theirs)) === 1)
+                    && ! self::opposite($name, $p['name']) ? $common : 0;
+            }
+            if ($score > $bestScore) {
+                [$best, $bestScore, $tie] = [$pid, $score, false];
+            } elseif ($score === $bestScore && $score > 0) {
+                $tie = true;
+            }
+        }
+
+        return $best !== null && ! $tie ? $best : null;
+    }
+
+    /**
+     * Сигнал системы (событие вне переписки) → состояние. Позиции: менеджер добавил / убрал / переименовал позицию,
+     * перематчил её — значит, опознал (владелец продукта, 09.12.2026). Деньги и документы: оплата из 1С, счёт и КП без
+     * письма, просрочка счёта. Заявка: закрыта, отложена, объединена, «ход за клиентом». Поставщики: запрос и цена
+     * QuoteParts. Остальное (номер 1С, выбор поставщика, проверка позиций) — запись в журнал шага.
+     *
+     * @param  array<string, mixed>  $p  payload сигнала
+     * @return array{log: list<string>, events: list<array>}
+     */
+    public function applySignal(int $no, string $kind, array $p, ?int $itemId, bool $byManager): array
+    {
+        $this->log = [];
+        $P = &$this->positions;
+        $goals = &$this->goals;
+        $by = $byManager ? 'менеджер' : 'система';
+        $subjects = [];
+
+        $pid = null;
+        if ($itemId !== null && str_starts_with($kind, 'item_')) {
+            $pid = $this->positionFor($itemId, (string) ($p['name'] ?? ''), $p['article'] ?? null, $p['sku'] ?? null);
+            if ($pid !== null && ! in_array($itemId, (array) ($P[$pid]['items'] ?? []), true)) {
+                $P[$pid]['items'][] = $itemId;
+                $this->log[] = "позиция заявки #{$itemId} — это {$pid}";
+            }
+            if ($pid === null && ! in_array($kind, ['item_added', 'item_restored'], true)) {
+                $this->log[] = "позиция заявки #{$itemId} «".mb_substr((string) ($p['name'] ?? ''), 0, 60).'» не связана с позицией разбора';
+            }
+            $subjects = $pid !== null ? [$pid] : [];
+        }
+
+        switch ($kind) {
+            case 'item_added':
+            case 'item_restored':
+                if ($kind === 'item_added' && (! empty($p['pending']) || array_key_exists('active', $p) && ! $p['active'])) {
+                    $this->log[] = 'позиция предложена разбором — ждёт решения менеджера';
+
+                    break;
+                }
+                if ($pid === null) {
+                    $pid = 'P'.(++$this->pn);
+                    $P[$pid] = ['name' => (string) ($p['name'] ?? ''), 'qty' => (string) ($p['qty'] ?? ''), 'details' => '', 'history' => ["#{$no} добавлена ({$by})"],
+                        'gone' => false, 'items' => [$itemId], 'catalog' => $p['catalog_item_id'] ?? null];
+                    $subjects = [$pid];
+                    $this->log[] = "+ {$pid} {$P[$pid]['name']} ({$by})";
+                    $this->addToPurchase($no, [$pid]);
+                } else {
+                    $P[$pid]['catalog'] ??= $p['catalog_item_id'] ?? null;
+                    if ($P[$pid]['gone']) {
+                        $P[$pid]['gone'] = false;
+                        $P[$pid]['history'][] = "#{$no} возвращена ({$by})";
+                        $this->log[] = "{$pid} возвращена";
+                        $this->addToPurchase($no, [$pid]);
+                    }
+                }
+                break;
+
+            case 'item_matched':
+                if ($pid !== null) {
+                    $P[$pid]['catalog'] = $p['catalog_item_id'] ?? null;
+                    $P[$pid]['history'][] = "#{$no} опознана: ".($p['sku'] ?? 'позиция каталога')." ({$by})";
+                    $this->log[] = "{$pid} опознана: ".($p['sku'] ?? 'позиция каталога');
+                    // Позиция опознана — вопросы «что это за деталь» по ней сняты, с чьей бы стороны ни были.
+                    foreach ($goals as $gid => &$g) {
+                        if (self::isOpen($g) && $g['goal'] === 'опознать' && in_array($pid, $g['subjects'], true)) {
+                            [$g['how'], $g['by'], $g['missing']] = ['полностью', $no, null];
+                            $this->log[] = "{$gid} ← полностью (позиция опознана)";
+                        }
+                    }
+                    unset($g);
+                }
+                break;
+
+            case 'item_unmatched':
+                if ($pid !== null) {
+                    $P[$pid]['catalog'] = null;
+                    $P[$pid]['history'][] = "#{$no} сопоставление с каталогом снято ({$by})";
+                }
+                break;
+
+            case 'item_renamed':
+                if ($pid !== null) {
+                    $P[$pid]['name'] = (string) ($p['name'] ?? $P[$pid]['name']);
+                    $P[$pid]['history'][] = "#{$no} уточнена ({$by})";
+                    $this->log[] = "{$pid} уточнена: {$P[$pid]['name']}";
+                }
+                break;
+
+            case 'item_qty':
+                if ($pid !== null) {
+                    $P[$pid]['qty'] = (string) ($p['qty'] ?? $P[$pid]['qty']);
+                    $this->log[] = "{$pid} количество: {$P[$pid]['qty']}";
+                }
+                break;
+
+            case 'item_removed':
+            case 'item_deleted':
+                if ($pid !== null && ! $P[$pid]['gone']) {
+                    $P[$pid]['gone'] = true;
+                    $P[$pid]['history'][] = "#{$no} убрана ({$by})";
+                    $this->log[] = "{$pid} убрана";
+                    $this->closeGoalsWithoutPositions();
+                }
+                break;
+
+            case 'payment':
+                $partial = ($p['event'] ?? '') === 'invoice_partially_paid';
+                $this->answer($no, fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === 'клиент', $partial ? 'частично' : 'полностью',
+                    'оплата'.(isset($p['invoice']) ? ' счёта №'.$p['invoice'] : ''));
+                $this->answer($no, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент', 'полностью', 'оплачено');
+                if (! $partial && ! $this->hasOpen(fn ($g) => $g['goal'] === 'получить_товар' && $g['sender'] === 'клиент')) {
+                    $this->open($no, 'клиент', 'получить_товар', ['request'], 'клиент', ['оплачено — ждёт отгрузку']);
+                }
+                break;
+
+            case 'invoice':
+                $this->answer($no, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент', 'полностью', 'счёт выставлен');
+                if (! $this->hasOpen(fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === 'клиент')) {
+                    $this->open($no, 'мы', 'получить_оплату', ['request'], 'клиент', array_filter(['счёт'.(isset($p['invoice']) ? ' №'.$p['invoice'] : '')]));
+                }
+                break;
+
+            case 'invoice_expired':
+                foreach ($goals as $gid => &$g) {
+                    if (self::isOpen($g) && $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === 'клиент') {
+                        $g['closed'] = true;
+                        $this->log[] = "{$gid} снята: счёт просрочен";
+                    }
+                }
+                unset($g);
+                break;
+
+            case 'quote':
+                $this->answer($no, fn ($g) => $g['goal'] === 'приобрести' && $g['sender'] === 'клиент', 'полностью', 'КП отправлено');
+                if (! $this->hasOpen(fn ($g) => $g['goal'] === 'продать' && $g['sender'] === 'мы' && $g['party'] === 'клиент')) {
+                    $this->open($no, 'мы', 'продать', ['request'], 'клиент', ['КП (отмечено менеджером)']);
+                }
+                break;
+
+            case 'ball_client':
+                foreach ($goals as $gid => &$g) {
+                    if (self::isOpen($g) && $g['sender'] === 'клиент' && $g['how'] !== 'встречная_цель') {
+                        [$g['how'], $g['by'], $g['missing']] = ['встречная_цель', $no, 'менеджер: ход за клиентом'];
+                        $this->log[] = "{$gid}: ход за клиентом (менеджер)";
+                    }
+                }
+                unset($g);
+                break;
+
+            case 'status':
+                $to = (string) ($p['to'] ?? '');
+                if (in_array($to, ['closed_won', 'closed_lost'], true)) {
+                    $this->closeAll($to === 'closed_won' ? 'заявка выполнена' : 'заявка закрыта');
+                } elseif (in_array($to, ['paused', 'postponed_until'], true)) {
+                    $this->answer($no, fn ($g) => in_array($g['goal'], ['приобрести', 'продать'], true) && $g['party'] === 'клиент', 'отложено', 'заявка отложена');
+                } else {
+                    $this->log[] = 'статус: '.($p['from'] ?? '?').' → '.$to.' ('.($p['event'] ?? '').')';
+                }
+                break;
+
+            case 'structure':
+                if (($p['event'] ?? '') === 'merged_into') {
+                    $this->closeAll('заявка объединена в другую');
+                } else {
+                    $this->log[] = 'структура: '.($p['event'] ?? '').(isset($p['related']) ? ' '.$p['related'] : '');
+                }
+                break;
+
+            case 'qp_rfq':
+                $this->open($no, 'мы', 'приобрести', ['request'], 'поставщик quoteparts', ['запрос QuoteParts '.($p['tag'] ?? '').': '.implode(', ', array_slice((array) ($p['codes'] ?? []), 0, 10))]);
+                break;
+
+            case 'qp_offer':
+                $this->answer($no, fn ($g) => $g['goal'] === 'приобрести' && $g['sender'] === 'мы' && $g['party'] === 'поставщик quoteparts', 'полностью',
+                    'цена QuoteParts'.(isset($p['supplier']) ? ' от '.$p['supplier'] : ''));
+                break;
+
+            default:
+                $this->log[] = $kind.(isset($p['supplier']) ? ': '.$p['supplier'] : '').(isset($p['event']) ? ' ('.$p['event'].')' : '');
+        }
+
+        return ['log' => $this->log, 'events' => [['goal' => 'сигнал', 'op' => $kind, 'subjects' => $subjects, 'fulfills' => []]]];
+    }
+
+    private function hasOpen(\Closure $match): bool
+    {
+        return array_filter($this->goals, fn ($g) => self::isOpen($g) && $match($g)) !== [];
+    }
+
+    /** Открытые цели под условие — ответить ($how) от имени сигнала. */
+    private function answer(int $no, \Closure $match, string $how, string $why): void
+    {
+        foreach ($this->goals as $gid => &$g) {
+            if (self::isOpen($g) && $match($g)) {
+                [$g['how'], $g['by'], $g['missing']] = [$how, $no, null];
+                $this->log[] = "{$gid} ← {$how} ({$why})";
+            }
+        }
+        unset($g);
+    }
+
+    private function open(int $no, string $sender, string $goal, array $subjects, string $party, array $details = []): void
+    {
+        $nid = 'G'.(++$this->gn);
+        $this->goals[$nid] = ['msg' => $no, 'sender' => $sender, 'goal' => $goal, 'op' => null, 'subjects' => $subjects, 'details' => array_values($details),
+            'how' => '', 'missing' => null, 'by' => null, 'closed' => false, 'party' => $party];
+        $this->log[] = "открыта {$nid}: {$sender} {$goal} [".implode(', ', $subjects).']';
+    }
+
+    private function closeAll(string $why): void
+    {
+        foreach ($this->goals as $gid => &$g) {
+            if (self::isOpen($g)) {
+                $g['closed'] = true;
+                $this->log[] = "{$gid} снята: {$why}";
+            }
+        }
+        unset($g);
+    }
+
+    /** Новая позиция — в открытую покупку клиента (выполненная покупка снова открыта: состав изменён); нет — новая покупка. */
+    private function addToPurchase(int $no, array $pids): void
+    {
+        foreach (array_reverse(array_keys($this->goals)) as $gid) {
+            $g = $this->goals[$gid];
+            if ($g['goal'] === 'приобрести' && $g['sender'] === 'клиент' && ! $g['closed'] && ! in_array($g['how'], ['отказ', 'отложено'], true)) {
+                $this->goals[$gid]['subjects'] = array_values(array_unique(array_merge($g['subjects'], $pids)));
+                if ($g['how'] === 'полностью') {
+                    [$this->goals[$gid]['how'], $this->goals[$gid]['missing'], $this->goals[$gid]['by']] = ['вновь открыта', "состав изменён в #{$no}", $no];
+                }
+                $this->log[] = "в {$gid} добавлены ".implode(', ', $pids);
+
+                return;
+            }
+        }
+        $this->open($no, 'клиент', 'приобрести', $pids, 'клиент', ['позиция добавлена в заявку']);
+    }
+
+    /** Цель, все позиции которой ушли, закрыта сама. */
+    private function closeGoalsWithoutPositions(): void
+    {
+        foreach ($this->goals as $gid => &$g) {
+            $ps = self::pOf($g['subjects']);
+            if ($ps && self::isOpen($g) && ! array_filter($ps, fn ($s) => isset($this->positions[$s]) && ! $this->positions[$s]['gone'])) {
+                $g['closed'] = true;
+                $this->log[] = "{$gid} снята: все её позиции ушли";
+            }
+        }
+        unset($g);
+    }
+
+    /** Противоположные признаки — разные детали: «Сегмент радиусный левый» ≠ «Сегмент прямой» (сверка 09.12.2026). */
+    private static function opposite(string $a, string $b): bool
+    {
+        foreach ([['лев', 'прав'], ['прям', 'радиус'], ['верх', 'ниж'], ['вверх', 'вниз'], ['вход', 'выход']] as [$x, $y]) {
+            $has = fn (string $s, string $w) => preg_match('/(?<!\p{L})'.$w.'/iu', $s) === 1;
+            if (($has($a, $x) && ! $has($a, $y) && $has($b, $y) && ! $has($b, $x)) || ($has($a, $y) && ! $has($a, $x) && $has($b, $x) && ! $has($b, $y))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Основы слов названия (первые 5 букв, от 3 знаков) — для связи позиции заявки с позицией разбора. @return list<string> */
+    private static function stems(string $name): array
+    {
+        $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_values(array_unique(array_map(fn ($w) => mb_substr($w, 0, 5), array_filter($words, fn ($w) => mb_strlen($w) >= 3))));
+    }
+
     // ── Итог ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     /**
@@ -732,7 +1049,8 @@ final class DialogState
 
     private static function norm(string $name): string
     {
-        return mb_strtolower((string) preg_replace('/[^\p{L}\p{N}\-]+/u', '', $name));
+        // Кириллическая «М» нашего кода — та же, что латинская: «М12001» = «M12001».
+        return mb_strtolower((string) preg_replace(['/[^\p{L}\p{N}\-]+/u', '/[мМ](?=\d)/u'], ['', 'm'], $name));
     }
 
     /** Строка из того, что модель вернула строкой или списком. */
