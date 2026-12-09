@@ -381,6 +381,27 @@ class QuotePartsClient
     }
 
     /**
+     * Снять позиции с запроса: клиент отказался, предложения больше не нужны. Строки, по которым поставщик ещё не
+     * ответил, останавливаются, такие поставщики получают одно письмо «предложение можно не готовить» (QuoteParts
+     * RfqWithdrawService). Только кнопкой менеджера.
+     *
+     * @param  list<string>  $codes  коды позиций (черновые T-…)
+     * @return array<string, mixed> снимок запроса + withdrawn, letters, closed
+     */
+    public function withdrawItems(int $remoteId, array $codes): array
+    {
+        $response = $this->http()->timeout(90)->post('/api/v1/rfqs/'.$remoteId.'/withdraw', ['codes' => array_values($codes)]);
+        if ($response->status() === 422) {
+            throw new RuntimeException((string) collect($response->json('errors', []))->flatten()->implode(' ') ?: 'QuoteParts не снял позиции.');
+        }
+        if (! $response->successful()) {
+            throw new RuntimeException('QuoteParts withdraw: HTTP '.$response->status().' '.mb_substr($response->body(), 0, 300));
+        }
+
+        return $response->json();
+    }
+
+    /**
      * Решение по цене «на проверке» (разбор не уверен): accept — учесть (можно с валютой, «это наша позиция»,
      * артикулом аналога), reject — не учитывать.
      *

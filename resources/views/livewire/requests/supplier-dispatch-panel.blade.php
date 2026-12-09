@@ -37,6 +37,37 @@
         </div>
     @endif
 
+    {{-- Заявка закрыта, а поставщики ещё готовят цены по новой номенклатуре (OpenPriceCollection, MZ2026-03813). --}}
+    @if($open = $this->openPriceCollection)
+        <div class="ds-card" style="border-color:#f59e0b">
+            <div class="ds-card-body text-[13px] space-y-2">
+                <div><b>Заявка закрыта, а сбор цен ещё идёт.</b> Поставщики готовят предложения по новым позициям и получают напоминания:</div>
+                <ul class="list-disc" style="padding-left:20px">
+                    @foreach($open['quoteparts'] as $x)
+                        @foreach($x['items'] as $name)
+                            <li><b>{{ $name }}</b> — {{ implode(', ', $x['suppliers']) ?: 'поставщики' }} <span class="text-fg-4">(QuoteParts {{ $x['rfq']->tag }})</span></li>
+                        @endforeach
+                    @endforeach
+                    @foreach($open['email'] as $x)
+                        @foreach($x['items'] as $name)
+                            <li><b>{{ $name }}</b> — {{ $x['inquiry']->supplier_name ?: $x['inquiry']->supplier_email }} <span class="text-fg-4">(письмом)</span></li>
+                        @endforeach
+                    @endforeach
+                </ul>
+                @if($this->canDispatch)
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" class="btn btn-sm" wire:click="stopPriceCollection" wire:loading.attr="disabled"
+                                wire:confirm="Остановить сбор цен? Поставщики, которые ещё не ответили, получат письмо: «Наш клиент отказался от позиции, поэтому снимаем её с запроса расценки — предложение можно не готовить. Спасибо и извините за беспокойство». Напоминания прекратятся.">
+                            <span wire:loading.remove wire:target="stopPriceCollection">Остановить сбор цен</span>
+                            <span wire:loading wire:target="stopPriceCollection">Останавливаем…</span>
+                        </button>
+                        <span class="text-fg-3 text-[12px]">Ответившим поставщикам не пишем. Позиции каталога не трогаем.</span>
+                    </div>
+                @endif
+            </div>
+        </div>
+    @endif
+
     {{-- Сводка, вопросы поставщиков, сравнение цен, поставщики и переписка (письма и QuoteParts вместе). --}}
     @include('livewire.requests._supplier-overview')
 

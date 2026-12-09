@@ -1328,6 +1328,35 @@ class SupplierDispatchPanel extends Component
         return RequestModel::find($this->requestId)?->isAccessibleBy($user) ?? false;
     }
 
+    /**
+     * Заявка закрыта, а сбор цен по новой номенклатуре ещё идёт (OpenPriceCollection) — плашка с кнопкой «Остановить».
+     * У открытой заявки — ничего.
+     *
+     * @return array{quoteparts: list<array>, email: list<array>}|null
+     */
+    #[Computed]
+    public function openPriceCollection(): ?array
+    {
+        $r = RequestModel::find($this->requestId);
+        if ($r === null || ! in_array($r->status->value, ['closed_won', 'closed_lost'], true)) {
+            return null;
+        }
+        $open = app(\App\Services\Supplier\OpenPriceCollection::class)->forRequest($r);
+
+        return \App\Services\Supplier\OpenPriceCollection::isEmpty($open) ? null : $open;
+    }
+
+    /** «Остановить сбор цен»: QuoteParts снимает позиции и пишет не ответившим поставщикам; запросы письмом — письмо и закрытие. */
+    public function stopPriceCollection(): void
+    {
+        abort_unless($this->canDispatch, 403);
+        $r = RequestModel::findOrFail($this->requestId);
+        $res = app(\App\Services\Supplier\OpenPriceCollection::class)->stop($r, auth()->user());
+        unset($this->openPriceCollection);
+        $this->dispatch('toast', message: "Сбор цен остановлен: позиций {$res['items']}, писем поставщикам {$res['letters']}".($res['failed'] ? '. Не удалось: '.implode(', ', $res['failed']) : ''),
+            type: $res['failed'] ? 'error' : 'success');
+    }
+
     public function send(SupplierDispatchService $dispatcher)
     {
         $req = RequestModel::findOrFail($this->requestId);

@@ -125,7 +125,8 @@ class RequestSupplierOverview
         $mailKeys = SupplierChoiceService::keysByEmail($sii->pluck('inquiry.supplier_email'));
         foreach ($sii as $x) {
             $inq = $x->inquiry;
-            if ($inq === null) {
+            // Сбор цен остановлен менеджером (OpenPriceCollection) — не «ждём ответа».
+            if ($inq === null || $x->status === 'cancelled') {
                 continue;
             }
             $o = $x->offers->sortByDesc('id')->first();
@@ -199,6 +200,9 @@ class RequestSupplierOverview
                     } elseif ($status === 'declined') {
                         $rows[$itemId][] = $base + ['id' => 'qr'.$rfq->id.'-'.$key.'-'.$itemId, 'state' => 'refused', 'note' => $line['decline_reason'] ?? null, 'rub' => null,
                             'at' => $replied, 'when' => $replied ? 'ответ '.$replied->timezone(config('app.timezone'))->format('d.m H:i') : ''];
+                    } elseif ($status === 'withdrawn') {
+                        // Сбор цен остановлен менеджером (OpenPriceCollection) — не «ждём ответа».
+                        continue;
                     } else {
                         $sent = ! empty($s['sent_at']) ? Carbon::parse($s['sent_at']) : $rfq->created_at;
                         $rows[$itemId][] = $base + ['id' => 'qw'.$rfq->id.'-'.$key.'-'.$itemId, 'state' => 'waiting', 'question' => $status === 'question', 'rub' => null,

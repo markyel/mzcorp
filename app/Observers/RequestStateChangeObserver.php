@@ -21,6 +21,12 @@ class RequestStateChangeObserver
         if ($to === null || $change->from_status === $change->to_status) {
             return;
         }
+        // Заявку закрыли, а поставщики ещё готовят цены по новой номенклатуре — письмо менеджеру (OpenPriceCollection).
+        // Объединена в другую или закрыта как дубль — работа продолжается там.
+        if (in_array($to, [RequestStatus::ClosedWon, RequestStatus::ClosedLost], true)
+            && $change->event !== 'merged_into' && ($change->payload['closed_lost_reason'] ?? null) !== 'duplicate') {
+            \App\Jobs\Request\NotifyOpenPriceCollectionJob::dispatch((int) $change->request_id)->afterCommit()->delay(now()->addMinutes(2));
+        }
         $request = Request::query()->select(['id', 'internal_code', 'client_email', 'messenger_chat_id'])->find($change->request_id);
         if ($request?->messenger_chat_id === null || BotRequestNotifier::text($request, $to) === null) {
             return;

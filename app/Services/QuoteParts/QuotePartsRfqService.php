@@ -656,6 +656,23 @@ class QuotePartsRfqService
     }
 
     /**
+     * Снять позиции с запроса (клиент отказался, MZ2026-03813): QuoteParts останавливает сбор по ним и пишет каждому
+     * ещё не ответившему поставщику «предложение можно не готовить». Решает менеджер (OpenPriceCollection).
+     *
+     * @param  list<string>  $codes
+     * @return array{withdrawn: int, letters: int, closed: bool}
+     */
+    public function withdraw(QuotePartsRfq $rfq, array $codes, User $by): array
+    {
+        $res = $this->client->withdrawItems($rfq->remote_id, $codes);
+        $snapshot = $this->russified(array_diff_key($res, array_flip(['withdrawn', 'letters', 'closed'])));
+        $rfq->forceFill(['snapshot' => $snapshot, 'status' => $snapshot['status'] ?? $rfq->status, 'synced_at' => now()])->save();
+        \Illuminate\Support\Facades\Log::info('QuoteParts: items withdrawn', ['rfq' => $rfq->remote_id, 'codes' => $codes, 'by' => $by->id, 'withdrawn' => $res['withdrawn'] ?? null, 'letters' => $res['letters'] ?? null]);
+
+        return ['withdrawn' => (int) ($res['withdrawn'] ?? 0), 'letters' => (int) ($res['letters'] ?? 0), 'closed' => (bool) ($res['closed'] ?? false)];
+    }
+
+    /**
      * Цена «на проверке» в QuoteParts (разбор не уверен: аналог без артикула, валюта не названа…) — решение
      * менеджера. Раньше такие ждали в кабинете QuoteParts, куда никто не заходил (22 шт. с 10.11.2026).
      *
