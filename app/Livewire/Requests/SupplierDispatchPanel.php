@@ -197,6 +197,9 @@ class SupplierDispatchPanel extends Component
         $data = (array) $draft->payload;
         $itemIds = array_flip(array_map('intval', array_column($this->items(), 'id')));
         $perItem = ['selectedItems', 'attachPhoto', 'editedNames', 'editedNamesEn', 'editedOem', 'editedQty', 'editedQtyEn'];
+        // Название позиции поменяли в карточке после черновика — названия из черновика (и их перевод) устарели:
+        // MZ2026-04803 (09.12.2026) — менеджер исправил «Отводной блок…», а письмо уходило со старым английским.
+        $renamed = self::renamedSinceDraft($data, array_column($this->items(), 'name', 'id'));
         foreach (self::DRAFT_FIELDS as $field) {
             if (! array_key_exists($field, $data)) {
                 continue;
@@ -204,6 +207,9 @@ class SupplierDispatchPanel extends Component
             $value = $data[$field];
             if (in_array($field, $perItem, true)) {
                 $value = array_intersect_key((array) $value, $itemIds);
+                if (in_array($field, ['editedNames', 'editedNamesEn'], true)) {
+                    $value = array_diff_key($value, array_flip($renamed));
+                }
                 $this->{$field} = array_replace($this->{$field}, $value);
                 if ($field === 'selectedItems') {
                     // Снятые в черновике галочки — тоже выбор менеджера.
@@ -217,6 +223,27 @@ class SupplierDispatchPanel extends Component
         $this->draftSavedAt = $draft->updated_at?->timezone('Europe/Moscow')->format('d.m H:i');
     }
 
+    /**
+     * Позиции, чьё название в карточке изменилось после черновика: черновик помнит название, от которого сделан
+     * (baseNames). Черновик старше этой отметки — по его русскому названию: не совпадает с карточкой — устарело.
+     *
+     * @param  array<string, mixed>  $draft
+     * @param  array<int|string, string>  $current  item_id => название позиции сейчас
+     * @return list<int>
+     */
+    public static function renamedSinceDraft(array $draft, array $current): array
+    {
+        $base = (array) ($draft['baseNames'] ?? $draft['editedNames'] ?? []);
+        $out = [];
+        foreach ($current as $id => $name) {
+            if (array_key_exists($id, $base) && trim((string) $base[$id]) !== trim((string) $name)) {
+                $out[] = (int) $id;
+            }
+        }
+
+        return $out;
+    }
+
     /** @return array<string, mixed> */
     private function draftPayload(): array
     {
@@ -224,6 +251,8 @@ class SupplierDispatchPanel extends Component
         foreach (self::DRAFT_FIELDS as $field) {
             $out[$field] = $this->{$field};
         }
+        // От какого названия позиции сделан черновик (renamedSinceDraft).
+        $out['baseNames'] = array_column($this->items(), 'name', 'id');
 
         return $out;
     }
