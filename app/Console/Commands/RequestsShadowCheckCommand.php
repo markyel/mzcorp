@@ -44,12 +44,12 @@ class RequestsShadowCheckCommand extends Command
 
         $days = max(1, (int) $this->option('days'));
         $s = $check->summary($days);
-        $this->line("За {$days} дн.: снимков {$s['checks']}, кто-то сдвинулся — {$s['moved']}, тишина — {$s['silent']}.");
+        $this->line("За {$days} дн.: снимков с итогом {$s['checks']}, кто-то сдвинулся — {$s['moved']}, тишина — {$s['silent']} (тишина — только по закрытому окну).");
         $this->line("«Чей ход» на линии с клиентом: тень {$s['shadow']}% · боевая {$s['live']}% · порог {$s['threshold']}%".
             ($s['moved'] > 0 && $s['shadow'] >= $s['threshold'] && $s['shadow'] >= $s['live'] ? ' — тень проходит' : ''));
         $this->line("Поставщик (ждём ↔ ответил): тень {$s['shadow_supplier']}% · боевая {$s['live_supplier']}%");
 
-        $wrong = RequestShadowCheck::query()->with('request:id,internal_code')->whereNotNull('resolved_at')->where('taken_at', '>=', now()->subDays($days))
+        $wrong = RequestShadowCheck::query()->with('request:id,internal_code')->whereNotNull('real_turn')->where('taken_at', '>=', now()->subDays($days))
             ->where('real_turn', '!=', 'тишина')->whereColumn('shadow_turn', '!=', 'real_turn')->latest('taken_at')->limit((int) $this->option('list'))->get();
         if ($wrong->isNotEmpty()) {
             $this->line("\nТень ошиблась (последние):");

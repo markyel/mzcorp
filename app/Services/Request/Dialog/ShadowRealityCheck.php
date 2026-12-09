@@ -94,21 +94,33 @@ class ShadowRealityCheck
         return $n;
     }
 
-    /** Подвести реальность по снимкам, окно которых закрылось. @return int сколько подведено */
+    /**
+     * Подвести реальность. Первый ход на линии с клиентом засчитывается, как только случился (ждать окно незачем);
+     * «тишина» и ответ поставщика — когда окно закрылось (поздний ответ поставщика не теряется). Подведено целиком —
+     * resolved_at.
+     *
+     * @return int сколько снимков получили итог
+     */
     public function resolve(): int
     {
         $days = max(1, (int) config('services.request_dialog.check_days', 3));
         $n = 0;
-        foreach (RequestShadowCheck::query()->whereNull('resolved_at')->where('taken_at', '<', now()->subDay())->orderBy('id')->get() as $c) {
-            $until = $this->calendar->addBusinessDays($c->taken_at, $days);
-            if ($until->isFuture()) {
-                continue;
-            }
+        foreach (RequestShadowCheck::query()->whereNull('resolved_at')->orderBy('id')->get() as $c) {
+            $until = Carbon::parse($this->calendar->addBusinessDays($c->taken_at, $days));
+            $closed = $until->isPast();
             $r = Request::query()->find($c->request_id);
-            $events = $r ? $this->events($r, $c->taken_at, Carbon::parse($until)) : [];
-            $real = self::realTurn($events);
-            $c->forceFill(['real_turn' => $real['turn'], 'real_supplier' => $real['supplier'], 'real_event' => $real['first'], 'resolved_at' => now()])->save();
-            $n++;
+            $real = self::realTurn($r ? $this->events($r, $c->taken_at, $closed ? $until : now()) : []);
+            $fill = [];
+            if ($c->real_turn === null && ($real['turn'] !== 'тишина' || $closed)) {
+                $fill += ['real_turn' => $real['turn'], 'real_event' => $real['first']];
+            }
+            if ($closed) {
+                $fill += ['real_supplier' => $real['supplier'], 'resolved_at' => now()];
+            }
+            if ($fill !== []) {
+                $c->forceFill($fill)->save();
+                $n++;
+            }
         }
 
         return $n;
@@ -151,16 +163,17 @@ class ShadowRealityCheck
      */
     public function summary(int $days): array
     {
-        $rows = RequestShadowCheck::query()->whereNotNull('resolved_at')->where('taken_at', '>=', now()->subDays($days))->get();
+        $rows = RequestShadowCheck::query()->whereNotNull('real_turn')->where('taken_at', '>=', now()->subDays($days))->get();
         $moved = $rows->where('real_turn', '!=', 'тишина');
+        $sup = RequestShadowCheck::query()->whereNotNull('real_supplier')->where('taken_at', '>=', now()->subDays($days))->get();
         $pct = fn ($hit, $all) => $all > 0 ? round(100 * $hit / $all, 1) : 0.0;
 
         return [
             'checks' => $rows->count(), 'moved' => $moved->count(), 'silent' => $rows->count() - $moved->count(),
             'shadow' => $pct($moved->filter(fn ($c) => $c->shadow_turn === $c->real_turn)->count(), $moved->count()),
             'live' => $pct($moved->filter(fn ($c) => $c->live_turn === $c->real_turn)->count(), $moved->count()),
-            'shadow_supplier' => $pct($rows->filter(fn ($c) => $c->shadow_supplier === $c->real_supplier)->count(), $rows->count()),
-            'live_supplier' => $pct($rows->filter(fn ($c) => $c->live_supplier === $c->real_supplier)->count(), $rows->count()),
+            'shadow_supplier' => $pct($sup->filter(fn ($c) => $c->shadow_supplier === $c->real_supplier)->count(), $sup->count()),
+            'live_supplier' => $pct($sup->filter(fn ($c) => $c->live_supplier === $c->real_supplier)->count(), $sup->count()),
             'threshold' => (float) config('services.request_dialog.switch_threshold', 90),
         ];
     }
