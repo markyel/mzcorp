@@ -48,6 +48,25 @@ class DialogSignalsTest extends TestCase
         $this->assertNull($s->positionFor(3, 'Сегмент радиусный левый нижней направляющей ступеней'));
     }
 
+    public function test_sizes_and_codes_pick_the_right_position_and_the_parser_does_not_duplicate(): void
+    {
+        // MZ2026-04941: «Порог 1390х90» — это «Порог 90/1390», а не «Порог 1830х90».
+        $s = new DialogState();
+        $s->positions = ['P1' => ['name' => 'Порог 1830х90 (Fermator/Kleeman)', 'qty' => '', 'details' => '', 'history' => [], 'gone' => false],
+            'P2' => ['name' => 'Порог 90/1390 (Fermator/Kleeman)', 'qty' => '', 'details' => '', 'history' => [], 'gone' => false]];
+        $this->assertSame('P2', $s->positionFor(40263, 'Порог 1390х90'));
+        $this->assertSame('P1', $s->positionFor(40262, 'Порог 1830х90'));
+        // MZ2026-04921: «Кнопка лифта KONE (артикул 301)» — та, что «… 51399290/301Y».
+        $s->positions = ['P1' => ['name' => 'Кнопка KONE (артикул 51399240V201)', 'qty' => '', 'details' => '', 'history' => [], 'gone' => false],
+            'P2' => ['name' => 'Кнопка KONE (артикул 51399290/301Y)', 'qty' => '', 'details' => '', 'history' => [], 'gone' => false]];
+        $this->assertSame('P2', $s->positionFor(40265, 'Кнопка лифта KONE (артикул 301)'));
+        // Позиция разбора письма, не связанная с позицией тени, — не новая позиция тени; позиция менеджера — новая.
+        $s->applySignal(5, 'item_added', ['name' => 'Ручка сервисная', 'active' => true], 9, false);
+        $this->assertCount(2, $s->positions);
+        $s->applySignal(6, 'item_added', ['name' => 'Ручка сервисная', 'active' => true], 9, true);
+        $this->assertCount(3, $s->positions);
+    }
+
     public function test_a_rematch_by_the_manager_is_identification(): void
     {
         $s = $this->state();

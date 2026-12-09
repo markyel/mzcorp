@@ -786,8 +786,17 @@ final class DialogState
 
                     break;
                 }
+                // Позицию завёл разбор письма, которое тень уже прочла сама: не связалась — значит, тень назвала её иначе;
+                // новую не заводим (дубль: MZ2026-04921 «Кнопка KONE (артикул 301)» = P2 «… 51399290/301Y»). Менеджер — заводим.
+                if ($pid === null && ! $byManager && array_filter($P, fn ($x) => ! $x['gone']) !== []) {
+                    $this->log[] = "позиция заявки #{$itemId} «".mb_substr((string) ($p['name'] ?? ''), 0, 60).'» (разбор письма) не связана с позицией тени';
+
+                    break;
+                }
                 if ($pid === null) {
-                    $pid = 'P'.(++$this->pn);
+                    do {
+                        $pid = 'P'.(++$this->pn);
+                    } while (isset($P[$pid]));
                     $P[$pid] = ['name' => (string) ($p['name'] ?? ''), 'qty' => (string) ($p['qty'] ?? ''), 'details' => '', 'history' => ["#{$no} добавлена ({$by})"],
                         'gone' => false, 'items' => [$itemId], 'catalog' => $p['catalog_item_id'] ?? null];
                     $subjects = [$pid];
@@ -866,6 +875,8 @@ final class DialogState
                 $this->answer($no, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент', 'полностью', 'счёт выставлен');
                 if (! $this->hasOpen(fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === 'клиент')) {
                     $this->open($no, 'мы', 'получить_оплату', ['request'], 'клиент', array_filter(['счёт'.(isset($p['invoice']) ? ' №'.$p['invoice'] : '')]));
+                } else {
+                    $this->log[] = 'счёт'.(isset($p['invoice']) ? ' №'.$p['invoice'] : '').' — оплата уже ожидается (счёт из письма)';
                 }
                 break;
 
@@ -1011,12 +1022,18 @@ final class DialogState
         return false;
     }
 
-    /** Основы слов названия (первые 5 букв, от 3 знаков) — для связи позиции заявки с позицией разбора. @return list<string> */
+    /**
+     * Основы слов названия — для связи позиции заявки с позицией разбора: слова от 3 букв (первые 5 букв) и числа от 3
+     * цифр; буквы и цифры разделяются («1390х90» → 1390, 90: «Порог 1390х90» = «Порог 90/1390», MZ2026-04941).
+     *
+     * @return list<string>
+     */
     private static function stems(string $name): array
     {
-        $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $parts = preg_split('/[^\p{L}\p{N}]+|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $keep = array_filter($parts, fn ($w) => preg_match('/^\p{N}+$/u', $w) ? mb_strlen($w) >= 3 : mb_strlen($w) >= 3);
 
-        return array_values(array_unique(array_map(fn ($w) => mb_substr($w, 0, 5), array_filter($words, fn ($w) => mb_strlen($w) >= 3))));
+        return array_values(array_unique(array_map(fn ($w) => preg_match('/^\p{N}+$/u', $w) ? $w : mb_substr($w, 0, 5), $keep)));
     }
 
     // ── Итог ─────────────────────────────────────────────────────────────────────────────────────────────────
