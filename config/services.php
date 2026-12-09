@@ -1592,6 +1592,10 @@ return [
         'max_images' => (int) env('REQUEST_DIALOG_MAX_IMAGES', 6),
         // Писем за один запуск задачи (остальные — следующим запуском).
         'letters_per_run' => (int) env('REQUEST_DIALOG_LETTERS_PER_RUN', 6),
+        // Сверка с реальностью (ShadowRealityCheck): через сколько рабочих дней смотрим, кто сдвинулся; порог точности
+        // «чей ход» для переключения тени в бой (владелец продукта, 09.12.2026: 90%).
+        'check_days' => (int) env('REQUEST_DIALOG_CHECK_DAYS', 3),
+        'switch_threshold' => (float) env('REQUEST_DIALOG_SWITCH_THRESHOLD', 90),
     ],
 
 ];

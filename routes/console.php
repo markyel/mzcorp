@@ -190,6 +190,21 @@ Schedule::command('requests:picture --stale')
     ->onOneServer()
     ->runInBackground();
 
+// Сверка тени и боевой картины с реальностью: утром — снимок «чей ход», следом — реальность по снимкам с закрытым окном.
+// См. ShadowRealityCheck, итог — requests:shadow-check.
+Schedule::command('requests:shadow-check --snapshot')
+    ->dailyAt('08:30')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+Schedule::command('requests:shadow-check --resolve')
+    ->dailyAt('08:40')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // «Мой план»: шаги по открытым заявкам пересчитываются по событиям (картина), а раз в час — по прошедшим дням
 // («ждать клиента» становится «напомнить»).
 Schedule::command('plan:refresh')
