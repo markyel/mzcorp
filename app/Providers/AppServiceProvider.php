@@ -40,6 +40,11 @@ class AppServiceProvider extends ServiceProvider
         // Переход статуса заявки из бота — уведомление клиенту в мессенджер.
         \App\Models\RequestStateChange::observe(\App\Observers\RequestStateChangeObserver::class);
 
+        // Сигналы заявки для теневого разбора: события в системе, которых нет в переписке (RequestSignalRecorder).
+        foreach ([\App\Models\RequestStateChange::class, RequestItem::class, \App\Models\QuotePartsRfq::class, \App\Models\QuotePartsOffer::class, \App\Models\CatalogItemSupplierChoice::class] as $model) {
+            $model::observe(\App\Observers\RequestSignalObserver::class);
+        }
+
         // Картина заявки: события, которые не поднимают last_activity_at (оплата из 1С, разбор КП, цены поставщиков).
         foreach ([\App\Models\Invoice::class, \App\Models\OutboundQuote::class, \App\Models\QuotePartsOffer::class, \App\Models\SupplierOffer::class] as $model) {
             $model::observe(\App\Observers\RequestPictureObserver::class);
