@@ -23,11 +23,11 @@ class MarketRibbonChart
     ];
 
     /** Видимая шкала (сжатые единицы) и ширина ядра сглаживания. */
-    private const D_MIN = -5.4;
+    public const D_MIN = -5.4;
 
-    private const D_MAX = 7.8;
+    public const D_MAX = 7.8;
 
-    private const BANDWIDTH = 0.28;
+    public const BANDWIDTH = 0.28;
 
     /** Точек пути не больше — при росте мониторинга лента не тяжелеет. */
     private const MAX_POINTS = 420;

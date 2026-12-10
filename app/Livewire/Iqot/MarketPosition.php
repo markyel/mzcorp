@@ -24,6 +24,10 @@ class MarketPosition extends Component
     #[Url(as: 'stock', except: IqotMarketPositionService::STOCK_ALL)]
     public string $stock = IqotMarketPositionService::STOCK_ALL;
 
+    /** Вид «Продажи»: без позиций, отправленных в IQOT на перепроверку (рынок, похоже, не тот). */
+    #[Url(as: 'adjust', except: true)]
+    public bool $adjust = true;
+
     public function mount(): void
     {
         abort_unless(auth()->user()?->hasAnyRole(Index::ROLES), 403, 'Раздел «IQOT» доступен РОПу, директорату, снабжению и админам.');
@@ -51,6 +55,23 @@ class MarketPosition extends Component
         $key = 'iqot:market-ribbon:v3:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.$s['band_pct']);
 
         return Cache::remember($key, now()->addHours(2), fn () => app(MarketRibbonChart::class)->build($s['items']));
+    }
+
+    /**
+     * Вид «Продажи» (MarketSalesChart): лента + КП и продажи по цене КП. Пары КП меняются за день — кэш до синхронизации
+     * цен и не дольше двух часов.
+     */
+    #[Computed]
+    public function sales(): array
+    {
+        $s = $this->summary;
+        $key = 'iqot:market-sales:v1:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.($this->adjust ? 1 : 0));
+
+        return Cache::remember($key, now()->addHours(2), function () use ($s) {
+            $chart = app(MarketSalesChart::class);
+
+            return $chart->build($s['items'], $chart->pairs($s['items']), $this->adjust ? MarketSalesChart::rechecked() : []);
+        });
     }
 
     /** @return list<array<string, mixed>> */
