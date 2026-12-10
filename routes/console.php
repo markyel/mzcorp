@@ -598,6 +598,16 @@ Schedule::command('media:autopilot')
     ->onOneServer()
     ->runInBackground();
 
+// Посты на дату («Согласовано» + дата публикации): выходят в этот день с planned_at, потом каждый час до вечера —
+// на случай сбоя площадки (опубликованный повторно не отправляется). См. MediaPublishPlannedCommand.
+Schedule::command('media:publish-planned')
+    ->hourlyAt(0)
+    ->between((string) config('services.marketing.planned_at', '11:00'), \App\Services\Marketing\MediaAutopilotService::retryUntil())
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Автопубликация, не ушедшая утром из-за связи с площадкой (27.10: Telegram с
 // сервера не отвечал), повторяется каждый час до вечера. Очередь пуста — команда
 // ничего не делает. См. MediaAutopilotService::retryFailed.
