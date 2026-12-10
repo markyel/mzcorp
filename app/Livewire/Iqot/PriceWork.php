@@ -3,9 +3,15 @@
 namespace App\Livewire\Iqot;
 
 use App\Livewire\QuoteParts\PriceRequest;
+use App\Models\CatalogItem;
 use App\Models\CatalogSupplierPrice;
+use App\Models\IqotMonitoringFeedback;
+use App\Models\IqotMonitoringItem;
+use App\Models\IqotPosition;
 use App\Models\SupplyGroup;
 use App\Services\Catalog\SupplyGroupService;
+use App\Services\Iqot\IqotFeedbackService;
+use App\Services\Iqot\IqotMarket;
 use App\Services\Iqot\IqotMarketPositionService;
 use App\Services\Iqot\MarketPriceWork;
 use App\Services\Iqot\MarketSalesChart;
@@ -42,6 +48,9 @@ class PriceWork extends Component
     public string $supplyGroup = '';
 
     public int $shown = self::PAGE;
+
+    /** @var list<int> позиции с раскрытыми ценами рынка */
+    public array $openMarkets = [];
 
     public function mount(): void
     {
@@ -142,6 +151,91 @@ class PriceWork extends Component
         }
 
         return $out;
+    }
+
+    /** Раскрыть / свернуть цены рынка позиции прямо в списке (заказчик, 10.12.2026). */
+    public function toggleMarket(int $cid): void
+    {
+        $this->openMarkets = in_array($cid, $this->openMarkets, true)
+            ? array_values(array_diff($this->openMarkets, [$cid]))
+            : [...$this->openMarkets, $cid];
+    }
+
+    /**
+     * Цены рынка раскрытых позиций — тот же блок, что в карточке товара и на странице IQOT (IqotMarket).
+     *
+     * @return array<int, array{market: array, mon: ?IqotMonitoringItem, pos: ?IqotPosition}>
+     */
+    #[Computed]
+    public function markets(): array
+    {
+        $cids = array_values(array_intersect($this->openMarkets, array_column($this->calc['rows'], 'cid')));
+        if ($cids === []) {
+            return [];
+        }
+        $cats = CatalogItem::query()->whereIn('id', $cids)->get()->keyBy('id');
+        $mons = IqotMonitoringItem::query()->whereIn('catalog_item_id', $cids)->get()->keyBy('catalog_item_id');
+        $poss = IqotPosition::query()->whereIn('catalog_item_id', $cids)->whereNotNull('report')->get()->keyBy('catalog_item_id');
+        $out = [];
+        foreach ($cids as $cid) {
+            if (! ($cat = $cats[$cid] ?? null)) {
+                continue;
+            }
+            $pos = $poss[$cid] ?? null;
+            $pos?->setRelation('catalogItem', $cat);
+            $out[$cid] = ['market' => IqotMarket::for($cat, $pos, $mons[$cid] ?? null), 'mon' => $mons[$cid] ?? null, 'pos' => $pos];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Отметки «Не тот товар» по источникам раскрытых позиций — как на странице IQOT (Index::feedbackMap).
+     *
+     * @return array<string, array{sources: array<string, IqotMonitoringFeedback>, doubtful: ?IqotMonitoringFeedback}>
+     */
+    #[Computed]
+    public function feedbackMap(): array
+    {
+        $refs = collect($this->markets)->map(fn ($m) => $m['mon']?->client_ref)->filter()->values()->all();
+        $out = [];
+        foreach ($refs === [] ? [] : IqotMonitoringFeedback::query()->whereIn('client_ref', $refs)->orderBy('id')->get() as $fb) {
+            $out[$fb->client_ref] ??= ['sources' => [], 'doubtful' => null];
+            if ($fb->source_id !== null) {
+                $out[$fb->client_ref]['sources'][$fb->source_id] = $fb;
+            } elseif ($fb->verdict === IqotMonitoringFeedback::VERDICT_DOUBTFUL) {
+                $out[$fb->client_ref]['doubtful'] = $fb;
+            }
+        }
+
+        return $out;
+    }
+
+    /** «Не тот товар» по источнику цены мониторинга — в IQOT на перепроверку, как на странице IQOT. */
+    public function markWrongProduct(int $monId, string $sourceId, string $comment = ''): void
+    {
+        $this->feedback(fn (IqotFeedbackService $s, IqotMonitoringItem $mon) => $s->markWrongProduct($mon, $sourceId, $comment, auth()->user()), $monId,
+            'Отмечено: не тот товар. IQOT перепроверит, у нас цена уже не учитывается.');
+    }
+
+    public function undoMark(int $monId, string $sourceId): void
+    {
+        $this->feedback(fn (IqotFeedbackService $s, IqotMonitoringItem $mon) => $s->undo($mon, $sourceId, auth()->user()), $monId,
+            'Отметка отменена — цена снова учитывается.');
+    }
+
+    private function feedback(\Closure $action, int $monId, string $done): void
+    {
+        abort_unless(auth()->user()?->hasAnyRole(Index::ROLES), 403);
+        try {
+            $fb = $action(app(IqotFeedbackService::class), IqotMonitoringItem::query()->findOrFail($monId));
+        } catch (\RuntimeException $e) {
+            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+
+            return;
+        }
+        unset($this->markets, $this->feedbackMap);
+        $this->dispatch('toast', message: $fb->error === null ? $done : 'Не отправлено: '.$fb->error, type: $fb->error === null ? 'success' : 'error');
     }
 
     #[Computed]

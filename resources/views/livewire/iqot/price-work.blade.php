@@ -6,6 +6,7 @@
         $ch = $this->chart;
         $asked = $this->asked;
         $cards = $this->cards;
+        $markets = $this->markets;
         $zones = \App\Services\Iqot\IqotMarketPositionService::ZONES;
         [$cIn, $cOrd] = [\App\Services\Iqot\MarketSalesChart::COLOR_IN, \App\Services\Iqot\MarketSalesChart::COLOR_ORD];
         $num = fn ($v) => number_format((float) $v, 0, ',', ' ');
@@ -150,7 +151,7 @@
                         </thead>
                         <tbody>
                             @foreach($shownRows as $r)
-                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; $card = $cards[$r['cid']] ?? ['groups' => [], 'last' => null]; @endphp
+                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; $card = $cards[$r['cid']] ?? ['groups' => [], 'last' => null]; $isOpen = in_array($r['cid'], $openMarkets, true); @endphp
                                 <tr class="border-t border-border-subtle align-top" wire:key="pw-{{ $r['cid'] }}" :style="sel.includes({{ $r['cid'] }}) ? 'background:#fff8e6' : ''">
                                     <td class="py-2 pr-2"><input type="checkbox" value="{{ $r['cid'] }}" x-model.number="sel" aria-label="Выбрать {{ $r['sku'] }}"></td>
                                     <td class="py-2 pr-3" style="min-width:240px;max-width:360px">
@@ -171,7 +172,9 @@
                                     </td>
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['our']) }} ₽<div class="text-fg-4">+{{ number_format($delta * 100, 0, ',', ' ') }}% к медиане</div></td>
                                     <td class="py-2 px-3 whitespace-nowrap"><span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;{{ $r['kp_zone'] === 'far_above' ? 'background:#fbeaea;color:#c62a2a' : 'background:#eef0f4;color:#3f4651' }}">{{ $zones[$r['kp_zone']] }}</span></td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['median']) }} ₽<div class="text-fg-4">{{ $num($r['max']) }} ₽ · {{ $r['offers'] }} цен</div></td>
+                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['median']) }} ₽
+                                        <div><button type="button" wire:click="toggleMarket({{ $r['cid'] }})" class="text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
+                                                     title="Цены конкурентов по позиции — здесь же, под строкой">{{ $isOpen ? '▾' : '▸' }} {{ $num($r['max']) }} ₽ · {{ $r['offers'] }} цен</button></div></td>
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap">
                                         @if($r['purchase'] === null)
                                             <span class="text-fg-4">нет</span>
@@ -193,6 +196,14 @@
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap font-semibold" style="color:#c62a2a">{{ number_format($r['lost'], 1, ',', '') }}</td>
                                     <td class="py-2 pl-3 whitespace-nowrap text-fg-3" title="{{ $a ? 'Последний запрос поставщикам через QuoteParts' : 'За '.\App\Services\Iqot\MarketPriceWork::ASKED_DAYS.' дней не запрашивали' }}">{{ $a ? \Illuminate\Support\Carbon::parse($a)->format('d.m') : '—' }}</td>
                                 </tr>
+                                {{-- Цены конкурентов — тот же блок, что в карточке товара и на странице IQOT, с «Не тот товар». --}}
+                                @if($isOpen && ($mk = $markets[$r['cid']] ?? null))
+                                    <tr wire:key="pw-mk-{{ $r['cid'] }}" class="bg-surface-2">
+                                        <td colspan="13" class="px-2 py-2.5">
+                                            @include('livewire.iqot._market', ['market' => $mk['market'], 'mon' => $mk['mon'], 'pos' => $mk['pos'], 'canFlag' => true, 'fb' => $mk['mon'] ? ($this->feedbackMap[$mk['mon']->client_ref] ?? null) : null])
+                                        </td>
+                                    </tr>
+                                @endif
                             @endforeach
                         </tbody>
                     </table>
