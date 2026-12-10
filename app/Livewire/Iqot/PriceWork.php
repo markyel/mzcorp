@@ -78,7 +78,7 @@ class PriceWork extends Component
     public function calc(): array
     {
         $s = app(IqotMarketPositionService::class)->summary();
-        $key = 'iqot:price-work:v1:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.($this->adjust ? 1 : 0));
+        $key = 'iqot:price-work:v1:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.($this->adjust ? 1 : 0).'|t'.\App\Services\Iqot\SellerTwins::version());
 
         return Cache::remember($key, now()->addMinutes(30), function () use ($s) {
             $pairs = app(MarketSalesChart::class)->pairs($s['items']);

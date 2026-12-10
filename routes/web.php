@@ -534,6 +534,11 @@ Route::middleware('auth')->group(function () {
         return view('iqot.prices');
     })->middleware('role:'.implode(',', \App\Livewire\Iqot\Index::ROLES))->name('iqot.prices');
 
+    // «Сайты-близнецы» — одна компания под несколькими сайтами в ценах рынка IQOT.
+    Route::get('/dashboard/iqot/twins', function () {
+        return view('iqot.twins');
+    })->middleware('role:'.implode(',', \App\Livewire\Iqot\Index::ROLES))->name('iqot.twins');
+
     // Mail routing rules — управление правилами для РОП и директора.
     Route::middleware('role:head_of_sales,director,admin')->group(function () {
         // «Боты» — диалоги ботов заявок Telegram/MAX: воронка и ленты для разбора.

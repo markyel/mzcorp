@@ -349,6 +349,14 @@ Schedule::command('iqot:dispatch')
     ->onOneServer()
     ->runInBackground();
 
+// IQOT: сайты-близнецы — пары сайтов с одинаковыми ценами в подсказки (объединяют руками на странице «Сайты-близнецы»).
+Schedule::command('iqot:seller-twins')
+    ->dailyAt('07:40')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // IQOT: мониторинг цен «Гибрид» — «К актуализации» (с OEM) на мониторинг, цены к нам.
 // IQOT просит забирать цены не чаще раза в час. No-op, если iqot.mode ≠ monitoring.
 Schedule::command('iqot:monitoring')

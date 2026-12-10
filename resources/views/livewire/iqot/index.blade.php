@@ -56,6 +56,7 @@
             <span class="flex-1"></span>
             <a href="{{ route('iqot.market') }}" class="btn btn-sm" title="Доли прайса на мониторинге: в рынке, выше, ниже — в наличии и под заказ">📊 Позиция в рынке</a>
             <a href="{{ route('iqot.prices') }}" class="btn btn-sm" title="Позиции, которые недобирают продаж из-за цены выше рынка, — с запросом цен в QuoteParts">Работа с ценами</a>
+            <a href="{{ route('iqot.twins') }}" class="btn btn-sm" title="Одна компания под несколькими сайтами: в ценах рынка — одна цена">Сайты-близнецы</a>
             <button type="button" wire:click="refreshPool" class="btn btn-sm" wire:loading.attr="disabled">Обновить пул</button>
             <button type="button" wire:click="runPoll" class="btn btn-sm" wire:loading.attr="disabled">Обновить статусы</button>
             @if(($stats['stuck_analyzing'] ?? 0) > 0)

@@ -65,15 +65,17 @@
                     @php
                         $doubtful = ! empty($r['doubtful']);
                         $rejected = ! empty($r['rejected']);
+                        // Сайт-близнец той же компании, что и более дешёвый выше (SellerTwins): виден, но не в счёт.
+                        $twin = ! empty($r['twin_of']);
                         $mark = $r['source_id'] ?? null ? ($fb['sources'][$r['source_id']] ?? null) : null;
                     @endphp
-                    @if(! $doubtful && ! $ourShown && $market['our_net'] !== null && $market['our_net'] <= $r['net'])
+                    @if(! $doubtful && ! $twin && ! $ourShown && $market['our_net'] !== null && $market['our_net'] <= $r['net'])
                         @php $ourShown = true; $n++; @endphp
                         @include('livewire.iqot._market-our-row', ['n' => $n, 'market' => $market, 'rub' => $rub])
                     @endif
-                    @php if (! $doubtful) { $n++; } @endphp
-                    <tr class="border-t border-border-subtle align-top" @if($rejected) style="opacity: .55; text-decoration: line-through" title="Отмечено «не тот товар»: в лучшую цену, медиану и наше место не входит." @elseif($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @endif>
-                        <td class="py-1 pr-2 text-fg-4">{{ $doubtful ? '—' : $n }}</td>
+                    @php if (! $doubtful && ! $twin) { $n++; } @endphp
+                    <tr class="border-t border-border-subtle align-top" @if($rejected) style="opacity: .55; text-decoration: line-through" title="Отмечено «не тот товар»: в лучшую цену, медиану и наше место не входит." @elseif($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @elseif($twin) style="opacity: .6" title="Сайт той же компании, что и {{ $r['twin_of'] }}: в расчёт идёт одна её цена — самая низкая. В лучшую цену, медиану и наше место не входит." @endif>
+                        <td class="py-1 pr-2 text-fg-4">{{ $doubtful || $twin ? '—' : $n }}</td>
                         <td class="py-1 pr-2">
                             @if($r['url'])<a href="{{ $r['url'] }}" target="_blank" rel="noopener noreferrer" class="text-sky-700 hover:underline" @if($r['kind'] === \App\Services\Iqot\IqotMarket::KIND_REQUEST) title="Сайт поставщика по домену его почты" @endif>{{ $r['supplier'] }}</a>@else<span class="text-fg-1">{{ $r['supplier'] }}</span>@endif
                             @if($r['kind'] === \App\Services\Iqot\IqotMarket::KIND_REQUEST && $r['url'])<span class="text-fg-4 text-[11px]"> · {{ \App\Services\Iqot\IqotMarket::readableDomain((string) parse_url($r['url'], PHP_URL_HOST)) }}</span>@endif
@@ -88,6 +90,11 @@
                             @if($rejected)
                                 <span class="chip chip-attn text-[10px]" style="text-decoration: none" title="{{ $mark?->comment }}">не тот товар · {{ $mark ? $mark->statusLabel() : (! empty($r['rechecking']) ? 'перепроверяется' : 'скрыто') }}</span>
                             @elseif($doubtful)<span class="chip chip-attn text-[10px]">сомнительная цена</span>@endif
+                            @if($twin)
+                                <span class="chip chip-neutral text-[10px]" title="Сайты-близнецы «{{ $r['twin_group'] }}»: в расчёт идёт одна цена компании — самая низкая">близнец {{ $r['twin_of'] }}</span>
+                            @elseif(! empty($r['twin_group']) && ! $doubtful)
+                                <span class="chip chip-neutral text-[10px]" title="Сайты-близнецы «{{ $r['twin_group'] }}»: в расчёт идёт эта цена — самая низкая у компании">{{ $r['twin_group'] }}</span>
+                            @endif
                         </td>
                         <td class="py-1 pr-2 whitespace-nowrap mono text-right">
                             {{ number_format((float) $r['raw'], 0, ',', ' ') }} {{ $r['symbol'] }}

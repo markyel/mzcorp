@@ -67,7 +67,9 @@ class IqotMonitoringItem extends Model
         $rate = (float) app_setting('tax.vat_percent', config('services.tax.vat_percent', 22)) / 100;
         $gross = $catalogPrice ?? $this->catalogItem?->price;
         $ourNet = is_numeric($gross) && (float) $gross > 0 ? round((float) $gross / (1 + $rate), 2) : null;
-        $nets = array_values(array_filter(array_map(fn ($s) => empty($s['doubtful']) && empty($s['rejected']) ? ($s['net'] ?? null) : null, (array) ($this->sources ?? [])), 'is_numeric'));
+        $live = array_values(array_filter((array) ($this->sources ?? []), fn ($s) => empty($s['doubtful']) && empty($s['rejected']) && is_numeric($s['net'] ?? null)));
+        // Сайты-близнецы одной компании — одна цена, самая низкая (SellerTwins).
+        $nets = \App\Services\Iqot\SellerTwins::withoutTwins(array_map(fn ($s) => (float) $s['net'], $live), array_map(fn ($s) => $s['domain'] ?? null, $live));
         $best = $nets === [] ? null : min($nets);
 
         return [

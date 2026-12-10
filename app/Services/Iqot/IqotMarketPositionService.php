@@ -97,7 +97,7 @@ class IqotMarketPositionService
                 continue;
             }
             $market = IqotMarket::for($cat, $positions->get($cat->id), $mon);
-            $nets = array_values(array_map('floatval', array_column(array_filter($market['rows'], fn ($r) => empty($r['doubtful'])), 'net')));
+            $nets = array_values(array_map('floatval', array_column(array_filter($market['rows'], fn ($r) => empty($r['doubtful']) && empty($r['twin_of'])), 'net')));
             if ($market['our_net'] === null || $market['median_net'] === null) {
                 continue;
             }

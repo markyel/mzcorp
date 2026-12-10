@@ -51,6 +51,7 @@ class IqotMarket
                 }
                 $rows[] = [
                     'kind' => self::KIND_REQUEST, 'supplier' => $r['supplier'], 'url' => self::siteFromEmail($r['email'] ?? null),
+                    'domain' => self::siteFromEmail($r['email'] ?? null),
                     'contacts' => trim(($r['phone'] ?? '').(! empty($r['email']) ? ' · '.$r['email'] : ''), ' ·'),
                     'raw' => $r['raw'], 'symbol' => $r['currency_symbol'], 'vat' => $r['vat_label'], 'net' => round((float) $r['net_rub'], 2),
                     'delivery_days' => $r['delivery_days'], 'availability' => null, 'confirmed' => false, 'pages' => 1,
@@ -68,6 +69,7 @@ class IqotMarket
                 $rows[] = [
                     'kind' => $fromKp || ($s['type'] ?? null) === 'kp' ? self::KIND_MAIL_KP : self::KIND_SITE,
                     'supplier' => self::readableDomain((string) ($s['domain'] ?? '—')), 'url' => $s['url'] ?? null, 'contacts' => null,
+                    'domain' => $s['domain'] ?? null,
                     'raw' => (float) $s['value'], 'symbol' => '₽',
                     'vat' => ($s['vat'] ?? null) === true ? 'с НДС' : (($s['vat'] ?? null) === false ? 'без НДС' : 'НДС не указан'),
                     'net' => (float) $s['net'], 'delivery_days' => null, 'availability' => $s['availability'] ?? null,
@@ -89,8 +91,10 @@ class IqotMarket
         }
 
         usort($rows, fn ($a, $b) => $a['net'] <=> $b['net']);
-        // «Сомнительные» цены сайтов в списке видны, но в лучшую, медиану и наше место не входят.
-        $factual = array_values(array_filter($rows, fn ($r) => empty($r['doubtful'])));
+        // Сайты-близнецы одной компании: в расчёт — одна цена, самая низкая; остальные с twin_of (SellerTwins).
+        $rows = SellerTwins::mark($rows);
+        // «Сомнительные» цены сайтов и близнецы в списке видны, но в лучшую, медиану и наше место не входят.
+        $factual = array_values(array_filter($rows, fn ($r) => empty($r['doubtful']) && empty($r['twin_of'])));
         $nets = array_column($factual, 'net');
         $best = $nets === [] ? null : $nets[0];
         $median = null;

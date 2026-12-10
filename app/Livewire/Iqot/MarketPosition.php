@@ -53,7 +53,7 @@ class MarketPosition extends Component
     public function ribbon(): array
     {
         $s = $this->summary;
-        $key = 'iqot:market-ribbon:v3:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.$s['band_pct']);
+        $key = 'iqot:market-ribbon:v3:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.$s['band_pct'].'|t'.\App\Services\Iqot\SellerTwins::version());
 
         return Cache::remember($key, now()->addHours(2), fn () => app(MarketRibbonChart::class)->build($s['items']));
     }
@@ -66,7 +66,7 @@ class MarketPosition extends Component
     public function sales(): array
     {
         $s = $this->summary;
-        $key = 'iqot:market-sales:v1:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.($this->adjust ? 1 : 0));
+        $key = 'iqot:market-sales:v1:'.md5(($s['synced_at'] ?? '').'|'.$s['with_market'].'|'.($this->adjust ? 1 : 0).'|t'.\App\Services\Iqot\SellerTwins::version());
 
         return Cache::remember($key, now()->addHours(2), function () use ($s) {
             $chart = app(MarketSalesChart::class);
