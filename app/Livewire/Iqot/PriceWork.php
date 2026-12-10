@@ -37,6 +37,10 @@ class PriceWork extends Component
     #[Url(as: 'fresh', except: false)]
     public bool $fresh = false;
 
+    /** Группа товара из карточки (SupplyGroup: Китай, Россия, Европа…); '' — все. */
+    #[Url(as: 'sg', except: '')]
+    public string $supplyGroup = '';
+
     public int $shown = self::PAGE;
 
     public function mount(): void
@@ -83,7 +87,37 @@ class PriceWork extends Component
         $since = now()->subDays(MarketPriceWork::FRESH_DAYS)->toDateString();
 
         return array_values(array_filter($this->calc['rows'], fn ($r) => ($this->group === 'all' || ($this->group === 'in') === $r['in'])
+            && ($this->supplyGroup === '' || in_array($this->supplyGroup, $this->supplyGroups[$r['cid']] ?? [], true))
             && (! $this->fresh || ($this->asked[$r['sku']] ?? '0000') < $since)));
+    }
+
+    public function setSupplyGroup(string $code): void
+    {
+        $this->supplyGroup = in_array($code, SupplyGroup::codes(), true) && $this->supplyGroup !== $code ? $code : '';
+        $this->shown = self::PAGE;
+    }
+
+    /** @return array<int, list<string>> позиция => коды групп из карточки (по всем позициям в работе) */
+    #[Computed]
+    public function supplyGroups(): array
+    {
+        return app(SupplyGroupService::class)->groupsFor(array_column($this->calc['rows'], 'cid'));
+    }
+
+    /** @return array<string, int> группа => позиций в работе (без фильтра по группе) */
+    #[Computed]
+    public function supplyGroupCounts(): array
+    {
+        $out = array_fill_keys(SupplyGroup::codes(), 0);
+        foreach ($this->supplyGroups as $codes) {
+            foreach ($codes as $code) {
+                if (isset($out[$code])) {
+                    $out[$code]++;
+                }
+            }
+        }
+
+        return array_filter($out);
     }
 
     /**
@@ -99,7 +133,7 @@ class PriceWork extends Component
         if ($cids === []) {
             return [];
         }
-        $groups = app(SupplyGroupService::class)->groupsFor($cids);
+        $groups = $this->supplyGroups;
         $last = CatalogSupplierPrice::query()->whereIn('catalog_item_id', $cids)->where('kind', CatalogSupplierPrice::KIND_LAST)
             ->orderBy('priced_at')->get()->keyBy('catalog_item_id');
         $out = [];

@@ -41,6 +41,15 @@
                                 style="{{ $segBtn($group === $g) }}{{ $loop->first ? '' : ';border-left:1px solid #e4e4e7' }}">{{ $label }}</button>
                     @endforeach
                 </div>
+                @if($this->supplyGroupCounts !== [])
+                    <div style="display:inline-flex;border:1px solid #e4e4e7;border-radius:6px;overflow:hidden" title="Группа товара из карточки">
+                        <button type="button" wire:click="setSupplyGroup('')" class="text-[12px]" style="{{ $segBtn($supplyGroup === '') }}">Все группы</button>
+                        @foreach($this->supplyGroupCounts as $code => $n)
+                            <button type="button" wire:click="setSupplyGroup('{{ $code }}')" class="text-[12px]"
+                                    style="{{ $segBtn($supplyGroup === $code) }};border-left:1px solid #e4e4e7">{{ \App\Models\SupplyGroup::label($code) }} <span style="opacity:.6">{{ $n }}</span></button>
+                        @endforeach
+                    </div>
+                @endif
                 <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" class="text-fg-1"
                        title="Без позиций, отправленных в IQOT на перепроверку как сомнительные: рынок по ним, похоже, найден не тот">
                     <input type="checkbox" wire:model.live="adjust"> Учитывать корректировку тенденции
