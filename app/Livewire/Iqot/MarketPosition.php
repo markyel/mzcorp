@@ -4,6 +4,7 @@ namespace App\Livewire\Iqot;
 
 use App\Services\Iqot\IqotMarketPositionService;
 use App\Services\Iqot\MarketRibbonChart;
+use App\Services\Iqot\MarketSalesChart;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
