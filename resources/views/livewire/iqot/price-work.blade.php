@@ -131,75 +131,72 @@
                 @if($rows === [])
                     <div class="text-fg-3 text-[13px] py-6 text-center">Нет позиций по этим фильтрам.</div>
                 @else
+                    {{-- Без горизонтальной прокрутки (заказчик, 10.12.2026): 8 колонок — смежное в одной ячейке. --}}
+                    @php
+                        $chip = fn (string $text, string $bg = '#eef0f4', string $fg = '#3f4651') => '<span style="display:inline-block;font-size:11px;font-weight:500;line-height:18px;padding:0 7px;border-radius:99px;white-space:nowrap;font-family:inherit;background:'.$bg.';color:'.$fg.'">'.e($text).'</span>';
+                    @endphp
                     <table class="w-full text-[12.5px]">
                         <thead>
                             <tr class="text-fg-3 text-left">
-                                <th class="py-1.5 pr-2 font-medium"></th>
+                                <th class="py-1.5 pr-2 font-medium" style="width:24px"></th>
                                 <th class="py-1.5 pr-3 font-medium">Позиция</th>
-                                <th class="py-1.5 px-3 font-medium">Склад</th>
-                                <th class="py-1.5 px-3 font-medium" title="Группа товара из карточки: по ней поставщики видят позицию в QuoteParts">Группа</th>
-                                <th class="py-1.5 px-3 font-medium text-right">Цена каталога</th>
-                                <th class="py-1.5 px-3 font-medium">Цена в КП</th>
-                                <th class="py-1.5 px-3 font-medium text-right">Рынок: медиана · макс</th>
-                                <th class="py-1.5 px-3 font-medium text-right" title="Без НДС">Закупка</th>
-                                <th class="py-1.5 px-3 font-medium" title="Последняя закупка в 1С — от неё рассчитана цена каталога">Цена рассчитана от</th>
-                                <th class="py-1.5 px-3 font-medium text-right">КП · продано</th>
-                                <th class="py-1.5 px-3 font-medium text-right">Win-rate</th>
-                                <th class="py-1.5 px-3 font-medium text-right" title="КП × (средний win-rate − тенденция при цене в КП)">Упущено</th>
-                                <th class="py-1.5 pl-3 font-medium">QuoteParts</th>
+                                <th class="py-1.5 px-2 font-medium text-right" title="Цена каталога без НДС и где цены наших КП относительно рынка">Цена · в КП</th>
+                                <th class="py-1.5 px-2 font-medium text-right">Рынок</th>
+                                <th class="py-1.5 px-2 font-medium" title="Закупка без НДС; ниже — последняя закупка в 1С, от неё рассчитана цена каталога">Закупка · цена рассчитана от</th>
+                                <th class="py-1.5 px-2 font-medium text-right" title="Продано из КП, win-rate и тенденция при цене в КП">Продажи</th>
+                                <th class="py-1.5 px-2 font-medium text-right" title="КП × (средний win-rate − тенденция при цене в КП)">Упущено</th>
+                                <th class="py-1.5 pl-2 font-medium text-right" title="Последний запрос поставщикам через QuoteParts">QP</th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach($shownRows as $r)
-                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; $card = $cards[$r['cid']] ?? ['groups' => [], 'last' => null]; $isOpen = in_array($r['cid'], $openMarkets, true); @endphp
+                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; $card = $cards[$r['cid']] ?? ['groups' => [], 'last' => null]; $isOpen = in_array($r['cid'], $openMarkets, true); $last = $card['last']; @endphp
                                 <tr class="border-t border-border-subtle align-top" wire:key="pw-{{ $r['cid'] }}" :style="sel.includes({{ $r['cid'] }}) ? 'background:#fff8e6' : ''">
                                     <td class="py-2 pr-2"><input type="checkbox" value="{{ $r['cid'] }}" x-model.number="sel" aria-label="Выбрать {{ $r['sku'] }}"></td>
-                                    <td class="py-2 pr-3" style="min-width:240px;max-width:360px">
+                                    <td class="py-2 pr-3" style="min-width:220px">
                                         <a href="{{ route('iqot.index', ['src' => 'monitoring', 'q' => $r['sku']]) }}" class="mono text-sky-700 hover:underline" title="Цены рынка по позиции в разделе IQOT">{{ $r['sku'] }}</a>
-                                        @if($r['check_market'])
-                                            <span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;background:#fdf0d5;color:#8a5a00;margin-left:4px"
-                                                  title="Наша цена в {{ number_format($r['our'] / $r['median'], 1, ',', '') }} раза выше медианы рынка — вероятно, в мониторинге другой товар или другая комплектность. Сначала проверьте рынок.">проверьте рынок</span>
-                                        @endif
-                                        <div class="text-fg-1">{{ $r['name'] }}</div>
+                                        <span class="text-fg-1">{{ $r['name'] }}</span>
+                                        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px">
+                                            {!! $r['in'] ? $chip('в наличии', '#e6f2eb', '#1f7a4d') : $chip('под заказ') !!}
+                                            @foreach($card['groups'] as $gl){!! $chip($gl, '#eef1fb', '#33427a') !!}@endforeach
+                                            @if($r['check_market'])
+                                                <span title="Наша цена в {{ number_format($r['our'] / $r['median'], 1, ',', '') }} раза выше медианы рынка — вероятно, в мониторинге другой товар или другая комплектность. Сначала проверьте рынок.">{!! $chip('проверьте рынок', '#fdf0d5', '#8a5a00') !!}</span>
+                                            @endif
+                                        </div>
                                     </td>
-                                    <td class="py-2 px-3 whitespace-nowrap {{ $r['in'] ? 'text-emerald-700' : 'text-fg-3' }}">{{ $r['in'] ? 'в наличии' : 'под заказ' }}</td>
-                                    <td class="py-2 px-3 whitespace-nowrap">
-                                        @forelse($card['groups'] as $gl)
-                                            <span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;background:#eef0f4;color:#3f4651">{{ $gl }}</span>
-                                        @empty
-                                            <span class="text-fg-4">—</span>
-                                        @endforelse
+                                    <td class="py-2 px-2 text-right whitespace-nowrap">
+                                        <span class="mono">{{ $num($r['our']) }} ₽</span>
+                                        <div class="text-fg-4 mono">+{{ number_format($delta * 100, 0, ',', ' ') }}% к медиане</div>
+                                        <div style="margin-top:2px" title="Где цены наших КП по позиции относительно рынка">{!! $r['kp_zone'] === 'far_above' ? $chip('КП: '.$zones[$r['kp_zone']], '#fbeaea', '#c62a2a') : $chip('КП: '.$zones[$r['kp_zone']]) !!}</div>
                                     </td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['our']) }} ₽<div class="text-fg-4">+{{ number_format($delta * 100, 0, ',', ' ') }}% к медиане</div></td>
-                                    <td class="py-2 px-3 whitespace-nowrap"><span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;{{ $r['kp_zone'] === 'far_above' ? 'background:#fbeaea;color:#c62a2a' : 'background:#eef0f4;color:#3f4651' }}">{{ $zones[$r['kp_zone']] }}</span></td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['median']) }} ₽
+                                    <td class="py-2 px-2 text-right mono whitespace-nowrap">{{ $num($r['median']) }} ₽
                                         <div><button type="button" wire:click="toggleMarket({{ $r['cid'] }})" class="text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
-                                                     title="Цены конкурентов по позиции — здесь же, под строкой">{{ $isOpen ? '▾' : '▸' }} {{ $num($r['max']) }} ₽ · {{ $r['offers'] }} цен</button></div></td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">
+                                                     title="Цены конкурентов по позиции — здесь же, под строкой">{{ $isOpen ? '▾' : '▸' }} {{ $r['offers'] }} цен</button></div>
+                                        <div class="text-fg-4">макс. {{ $num($r['max']) }} ₽</div></td>
+                                    <td class="py-2 px-2" style="min-width:170px;max-width:240px">
                                         @if($r['purchase'] === null)
-                                            <span class="text-fg-4">нет</span>
+                                            <span class="text-fg-4">закупки нет</span>
                                         @else
-                                            {{ $num($r['purchase']) }} ₽
-                                            <div><span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;font-family:inherit;{{ $r['purchase_above'] ? 'background:#fbeaea;color:#c62a2a' : 'background:#e6f2eb;color:#1f7a4d' }}">{{ $r['purchase_above'] ? 'дороже рынка' : 'ниже рынка' }}</span></div>
+                                            <span class="mono whitespace-nowrap">{{ $num($r['purchase']) }} ₽</span>
+                                            {!! $r['purchase_above'] ? $chip('дороже рынка', '#fbeaea', '#c62a2a') : $chip('ниже рынка', '#e6f2eb', '#1f7a4d') !!}
+                                        @endif
+                                        @if($last)
+                                            <div class="text-fg-2" style="margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title="{{ $last->supplier_name_1c }}">{{ $last->supplier_name_1c ?: '—' }}</div>
+                                            <div class="text-fg-4 mono whitespace-nowrap">{{ $last->priced_at?->format('d.m.y') }} · {{ rtrim(rtrim(number_format((float) $last->price, 2, ',', ' '), '0'), ',') }} {{ $last->currency }}</div>
+                                        @else
+                                            <div class="text-fg-4">нет закупки в 1С</div>
                                         @endif
                                     </td>
-                                    <td class="py-2 px-3" style="min-width:160px;max-width:240px">
-                                        @if($last = $card['last'])
-                                            <div class="text-fg-1 break-words">{{ $last->supplier_name_1c ?: '—' }}</div>
-                                            <div class="text-fg-4 mono whitespace-nowrap">{{ $last->priced_at?->format('d.m.Y') }} · {{ rtrim(rtrim(number_format((float) $last->price, 2, ',', ' '), '0'), ',') }} {{ $last->currency }}</div>
-                                        @else
-                                            <span class="text-fg-4">нет закупки в 1С</span>
-                                        @endif
-                                    </td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $r['kp'] }} · {{ $r['sold'] }}</td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ round(100 * $r['sold'] / $r['kp']) }}%<div class="text-fg-4">тенд. {{ round(100 * $r['trend']) }}%</div></td>
-                                    <td class="py-2 px-3 text-right mono whitespace-nowrap font-semibold" style="color:#c62a2a">{{ number_format($r['lost'], 1, ',', '') }}</td>
-                                    <td class="py-2 pl-3 whitespace-nowrap text-fg-3" title="{{ $a ? 'Последний запрос поставщикам через QuoteParts' : 'За '.\App\Services\Iqot\MarketPriceWork::ASKED_DAYS.' дней не запрашивали' }}">{{ $a ? \Illuminate\Support\Carbon::parse($a)->format('d.m') : '—' }}</td>
+                                    <td class="py-2 px-2 text-right mono whitespace-nowrap">{{ $r['sold'] }} из {{ $r['kp'] }}
+                                        <div class="text-fg-1">{{ round(100 * $r['sold'] / $r['kp']) }}%</div>
+                                        <div class="text-fg-4">тенд. {{ round(100 * $r['trend']) }}%</div></td>
+                                    <td class="py-2 px-2 text-right mono whitespace-nowrap font-semibold" style="color:#c62a2a">{{ number_format($r['lost'], 1, ',', '') }}</td>
+                                    <td class="py-2 pl-2 text-right whitespace-nowrap text-fg-3 mono" title="{{ $a ? 'Последний запрос поставщикам через QuoteParts' : 'За '.\App\Services\Iqot\MarketPriceWork::ASKED_DAYS.' дней не запрашивали' }}">{{ $a ? \Illuminate\Support\Carbon::parse($a)->format('d.m') : '—' }}</td>
                                 </tr>
                                 {{-- Цены конкурентов — тот же блок, что в карточке товара и на странице IQOT, с «Не тот товар». --}}
                                 @if($isOpen && ($mk = $markets[$r['cid']] ?? null))
                                     <tr wire:key="pw-mk-{{ $r['cid'] }}" class="bg-surface-2">
-                                        <td colspan="13" class="px-2 py-2.5">
+                                        <td colspan="8" class="px-2 py-2.5">
                                             @include('livewire.iqot._market', ['market' => $mk['market'], 'mon' => $mk['mon'], 'pos' => $mk['pos'], 'canFlag' => true, 'fb' => $mk['mon'] ? ($this->feedbackMap[$mk['mon']->client_ref] ?? null) : null])
                                         </td>
                                     </tr>
