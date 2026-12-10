@@ -26,7 +26,8 @@
     <div class="ds-card">
         <div class="ds-card-header">
             <h3>IQOT · позиция в рынке</h3>
-            <a href="{{ route('iqot.index', ['src' => 'monitoring']) }}" class="btn btn-sm ml-auto" wire:navigate>← Мониторинг позиций</a>
+            <a href="{{ route('iqot.prices') }}" class="btn btn-sm ml-auto" wire:navigate title="Позиции, которые недобирают продаж из-за цены выше рынка">Работа с ценами</a>
+            <a href="{{ route('iqot.index', ['src' => 'monitoring']) }}" class="btn btn-sm ml-2" wire:navigate>← Мониторинг позиций</a>
         </div>
         <div class="px-4 pb-3 flex items-center gap-x-5 gap-y-1.5 flex-wrap text-[12px]">
             <span class="text-fg-3">В прайсе: <span class="text-fg-1 mono font-semibold">{{ $num($s['price_list']) }}</span> поз.</span>

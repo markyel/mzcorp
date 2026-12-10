@@ -248,6 +248,14 @@ class MarketSalesChart
     /** Доля продаж от положения цены: логистическая регрессия (Ньютон). @return \Closure(float): float */
     public static function logistic(array $xs, array $ys): \Closure
     {
+        [$a, $b] = self::logisticFit($xs, $ys);
+
+        return fn (float $xv) => 1 / (1 + exp(-($a + $b * $xv)));
+    }
+
+    /** Коэффициенты логистической тенденции — их можно кэшировать (раздел «Работа с ценами»). @return array{0: float, 1: float} */
+    public static function logisticFit(array $xs, array $ys): array
+    {
         $s = array_sum($ys);
         [$a, $b] = [log(($s + 0.5) / (count($ys) - $s + 0.5)), 0.0];
         for ($it = 0; $it < 50; $it++) {
@@ -271,7 +279,7 @@ class MarketSalesChart
             }
         }
 
-        return fn (float $xv) => 1 / (1 + exp(-($a + $b * $xv)));
+        return [$a, $b];
     }
 
     /** Диапазон 95% доли k из n (Уилсон). @return array{0: float, 1: float} */

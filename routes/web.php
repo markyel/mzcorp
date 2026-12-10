@@ -529,6 +529,11 @@ Route::middleware('auth')->group(function () {
         return view('iqot.market');
     })->middleware('role:'.implode(',', \App\Livewire\Iqot\Index::ROLES))->name('iqot.market');
 
+    // «Работа с ценами» — позиции, которые недобирают продаж из-за цены выше рынка, с запросом цен в QuoteParts.
+    Route::get('/dashboard/iqot/prices', function () {
+        return view('iqot.prices');
+    })->middleware('role:'.implode(',', \App\Livewire\Iqot\Index::ROLES))->name('iqot.prices');
+
     // Mail routing rules — управление правилами для РОП и директора.
     Route::middleware('role:head_of_sales,director,admin')->group(function () {
         // «Боты» — диалоги ботов заявок Telegram/MAX: воронка и ленты для разбора.
