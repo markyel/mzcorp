@@ -116,24 +116,17 @@ class IqotFeedbackService
         $history = IqotMonitoringFeedback::query()->where('verdict', IqotMonitoringFeedback::VERDICT_DOUBTFUL)
             ->orderBy('sent_at')->get(['client_ref', 'sent_at', 'status', 'result', 'error'])->groupBy('client_ref');
 
-        $due = IqotMonitoringItem::query()->where('active', true)->where('match_status', 'matched')->where('sources_priced', '>', 0)
-            ->with('catalogItem:id,price')->get()
-            ->filter(function (IqotMonitoringItem $m) use ($ratio, $repeat, $maxFruitless, $vat, $history) {
-                $price = (float) ($m->catalogItem?->price ?? 0);
-                if (! self::isExtreme($price > 0 ? $price / $vat : null, $m->price_min !== null ? (float) $m->price_min : null, $m->price_max !== null ? (float) $m->price_max : null, $ratio)) {
-                    return false;
-                }
-
-                return self::shouldSendDoubtful(($history[$m->client_ref] ?? collect())->all(), $m->prices_changed_at, now(), $repeat, $maxFruitless);
-            })->values();
+        $due = $this->doubtfulDue($ratio, $vat)
+            ->filter(fn (array $x) => self::shouldSendDoubtful(($history[$x['mon']->client_ref] ?? collect())->all(), $x['mon']->prices_changed_at, now(), $repeat, $maxFruitless))
+            ->values();
         if ($due->isEmpty()) {
             return 0;
         }
 
         $sent = 0;
         foreach ($due->chunk(1000) as $chunk) {
-            $items = $chunk->map(fn (IqotMonitoringItem $m) => ['client_ref' => $m->client_ref, 'verdict' => IqotMonitoringFeedback::VERDICT_DOUBTFUL,
-                'comment' => 'Автоматически: наша цена в '.rtrim(rtrim(number_format($ratio, 1, '.', ''), '0'), '.').' раза и больше расходится с рынком — вероятно, сопоставлен не тот товар.'])->values()->all();
+            $items = $chunk->map(fn (array $x) => ['client_ref' => $x['mon']->client_ref, 'verdict' => IqotMonitoringFeedback::VERDICT_DOUBTFUL, 'comment' => $x['comment']])->values()->all();
+            $chunk = $chunk->map(fn (array $x) => $x['mon']);
             try {
                 $res = $this->api->monitoringFeedback($programId, $items);
             } catch (Throwable $e) {
@@ -150,6 +143,71 @@ class IqotFeedbackService
         Log::info('IQOT feedback: auto doubtful sent', ['sent' => $sent, 'ratio' => $ratio]);
 
         return $sent;
+    }
+
+    /**
+     * Позиции, по которым рынок, похоже, найден не тот (без учёта истории отправок):
+     *  - наша цена каталога в $ratio раз расходится с рынком (isExtreme);
+     *  - или мы ПРОДАЛИ её по цене от services.iqot.monitoring.sold_above_ratio (1,5) максимума рынка (10.12.2026, график
+     *    «позиция в рынке и продажи»: в зоне «сильно выше» доля КП, дошедших до продажи, не падала с ростом цены — 13–19%
+     *    и при ×1,1, и при ×3 к максимуму, — значит, там часто рынок по другому товару или комплектности).
+     * Продажа — позиция в счёте заявки, счёт оплачен или заявка закрыта как выполненная; цена счёта — без НДС.
+     *
+     * @return \Illuminate\Support\Collection<int, array{mon: IqotMonitoringItem, comment: string, reason: string, sold_ratio: ?float}>
+     */
+    public function doubtfulDue(float $ratio, float $vat): \Illuminate\Support\Collection
+    {
+        $soldRatio = (float) config('services.iqot.monitoring.sold_above_ratio', 1.5);
+        $mons = IqotMonitoringItem::query()->where('active', true)->where('match_status', 'matched')->where('sources_priced', '>', 0)
+            ->with('catalogItem:id,price')->get();
+        $sold = $soldRatio > 1 ? self::soldNetPrices($mons->pluck('catalog_item_id')->all(), $vat, (int) config('services.iqot.monitoring.sold_window_days', 365)) : [];
+        $num = fn (float $v) => rtrim(rtrim(number_format($v, 1, ',', ''), '0'), ',');
+
+        return $mons->map(function (IqotMonitoringItem $m) use ($ratio, $vat, $sold, $soldRatio, $num) {
+            $price = (float) ($m->catalogItem?->price ?? 0);
+            $min = $m->price_min !== null ? (float) $m->price_min : null;
+            $max = $m->price_max !== null ? (float) $m->price_max : null;
+            if (self::isExtreme($price > 0 ? $price / $vat : null, $min, $max, $ratio)) {
+                return ['mon' => $m, 'reason' => 'extreme', 'sold_ratio' => null,
+                    'comment' => 'Автоматически: наша цена в '.$num($ratio).' раза и больше расходится с рынком — вероятно, сопоставлен не тот товар.'];
+            }
+            $top = $sold[$m->catalog_item_id] ?? null;
+            if ($top !== null && $max !== null && $max > 0 && $top >= $soldRatio * $max) {
+                return ['mon' => $m, 'reason' => 'sold_above', 'sold_ratio' => round($top / $max, 2),
+                    'comment' => 'Автоматически: мы продаём эту позицию по цене в '.$num($top / $max).' раза выше максимума рынка, и её покупают — вероятно, в мониторинге другой товар или другая комплектность.'];
+            }
+
+            return null;
+        })->filter()->values();
+    }
+
+    /**
+     * Наибольшая цена продажи без НДС по позиции каталога за $days дней: строка счёта заявки, счёт оплачен или заявка
+     * закрыта как выполненная.
+     *
+     * @param  list<int>  $catalogIds
+     * @return array<int, float>
+     */
+    public static function soldNetPrices(array $catalogIds, float $vat, int $days): array
+    {
+        if ($catalogIds === []) {
+            return [];
+        }
+        $rows = \Illuminate\Support\Facades\DB::table('outbound_quote_items as l')->join('outbound_quotes as q', 'q.id', '=', 'l.outbound_quote_id')
+            ->join('requests as r', 'r.id', '=', 'q.request_id')
+            ->where('q.document_type', 'outbound_invoice')->whereIn('l.matched_catalog_item_id', $catalogIds)->where('l.unit_price', '>', 0)
+            ->where('q.created_at', '>=', now()->subDays($days))
+            ->where(fn ($w) => $w->where('r.status', 'closed_won')
+                ->orWhereExists(fn ($e) => $e->selectRaw('1')->from('invoices as i')->whereColumn('i.request_id', 'r.id')->whereNotNull('i.paid_at')))
+            ->where(fn ($w) => $w->whereNull('q.currency')->orWhereRaw("upper(q.currency) = 'RUB'"))
+            ->get(['l.matched_catalog_item_id as cid', 'l.unit_price', 'q.prices_include_vat']);
+        $out = [];
+        foreach ($rows as $x) {
+            $net = $x->prices_include_vat === false ? (float) $x->unit_price : (float) $x->unit_price / $vat;
+            $out[(int) $x->cid] = max($out[(int) $x->cid] ?? 0.0, $net);
+        }
+
+        return $out;
     }
 
     /**

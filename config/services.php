@@ -1406,6 +1406,9 @@ return [
             'doubtful_ratio' => (float) env('IQOT_DOUBTFUL_RATIO', 3),
             'doubtful_repeat_days' => (int) env('IQOT_DOUBTFUL_REPEAT_DAYS', 14),
             // IQOT столько раз перепроверил позицию и ничего не снял и не поменял — больше автоматом не отправляем.
+            // «Сомнительно» и по продажам: продали дороже максимума рынка в столько раз — рынок, похоже, не тот (10.12.2026).
+            'sold_above_ratio' => (float) env('IQOT_DOUBTFUL_SOLD_ABOVE', 1.5),
+            'sold_window_days' => (int) env('IQOT_DOUBTFUL_SOLD_DAYS', 365),
             'doubtful_max_fruitless' => (int) env('IQOT_DOUBTFUL_MAX_FRUITLESS', 2),
             // Лента «по ценам»: границы диапазонов цены каталога, ₽ (с НДС) — до 1 000, 1 000–4 000, … от 100 000.
             'price_ranges' => array_map('floatval', explode(',', (string) env('IQOT_MARKET_PRICE_RANGES', '1000,4000,25000,100000'))),
