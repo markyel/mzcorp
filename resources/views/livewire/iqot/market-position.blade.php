@@ -70,7 +70,7 @@
                     $nOrd = $s['totals']['to_order'];
                     $rg = $rb['ranges'] ?? [];
                     $sl = $this->sales;
-                    [$sIn, $sOrd] = [AppServicesIqotMarketSalesChart::COLOR_IN, AppServicesIqotMarketSalesChart::COLOR_ORD];
+                    [$sIn, $sOrd] = [\App\Services\Iqot\MarketSalesChart::COLOR_IN, \App\Services\Iqot\MarketSalesChart::COLOR_ORD];
                 @endphp
                 <div x-show="view !== 'sales'" style="display:flex;flex-wrap:wrap;gap:6px 20px;margin-bottom:12px" class="text-[12px] text-fg-2">
                     <span x-show="view !== 'ranges'" style="display:inline-flex;align-items:center;gap:6px">на примере «в рынке»:</span>
