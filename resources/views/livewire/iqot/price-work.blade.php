@@ -1,4 +1,5 @@
-<div class="space-y-4" x-data="{ sel: [] }" @price-work-sent.window="sel = []">
+<div class="space-y-4" x-data="{ sel: [], exNote: '', exOpen: null }" @price-work-sent.window="sel = []"
+     @price-work-excluded.window="sel = sel.filter(i => ! $event.detail.cids.includes(i)); exNote = ''; exOpen = null">
     @php
         $c = $this->calc;
         $rows = $this->rows;
@@ -7,6 +8,7 @@
         $asked = $this->asked;
         $cards = $this->cards;
         $markets = $this->markets;
+        $exclusions = $this->exclusions;
         $zones = \App\Services\Iqot\IqotMarketPositionService::ZONES;
         [$cIn, $cOrd] = [\App\Services\Iqot\MarketSalesChart::COLOR_IN, \App\Services\Iqot\MarketSalesChart::COLOR_ORD];
         $num = fn ($v) => number_format((float) $v, 0, ',', ' ');
@@ -105,7 +107,7 @@
                 </div>
                 <div style="flex:1 1 300px;min-width:260px;display:flex;flex-direction:column;gap:12px">
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-                        @foreach([[count($rows), 'позиций в работу'], ['≈ '.$num($lost), 'упущено сделок'], [$num($kp), 'КП по ним'], [($kp ? round(100 * $sold / $kp) : 0).'%', 'win-rate по ним']] as [$v, $l])
+                        @foreach([[count($rows), $showExcluded ? 'исключено из списка' : 'позиций в работу'], ['≈ '.$num($lost), 'упущено сделок'], [$num($kp), 'КП по ним'], [($kp ? round(100 * $sold / $kp) : 0).'%', 'win-rate по ним']] as [$v, $l])
                             <div><div class="mono font-semibold text-fg-1" style="font-size:22px;line-height:1.2">{{ $v }}</div><div class="text-[12px] text-fg-3">{{ $l }}</div></div>
                         @endforeach
                     </div>
@@ -122,7 +124,9 @@
         {{-- Позиции --}}
         <div class="ds-card">
             <div class="ds-card-header">
-                <h3>Позиции в работу · {{ count($rows) }}</h3>
+                <h3>{{ $showExcluded ? 'Исключённые из списка' : 'Позиции в работу' }} · {{ count($rows) }}</h3>
+                <button type="button" wire:click="toggleExcluded" class="btn btn-sm ml-3"
+                        title="Позиции, по которым работать с ценой не нужно: кто, когда и почему исключил">{{ $showExcluded ? '← К позициям в работу' : 'Исключённые · '.$this->excludedCount }}</button>
                 <label class="ml-auto text-[12.5px] text-fg-2" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Кроме «проверьте рынок»">
                     <input type="checkbox" @change="const ids = @js($pickable); sel = $event.target.checked ? [...new Set([...sel, ...ids])] : sel.filter(i => ! ids.includes(i))"> Выбрать показанные
                 </label>
@@ -163,6 +167,28 @@
                                                 <span title="Наша цена в {{ number_format($r['our'] / $r['median'], 1, ',', '') }} раза выше медианы рынка — вероятно, в мониторинге другой товар или другая комплектность. Сначала проверьте рынок.">{!! $chip('проверьте рынок', '#fdf0d5', '#8a5a00') !!}</span>
                                             @endif
                                         </div>
+                                        @if($ex = $exclusions[$r['cid']] ?? null)
+                                            {{-- Исключена: кто, когда, почему; цена каталога с тех пор изменилась — повод пересмотреть. --}}
+                                            <div class="text-[12px] text-fg-2" style="margin-top:4px">
+                                                Исключил{{ $ex->excludedBy ? ' '.$ex->excludedBy->name : 'и' }} {{ $ex->created_at->format('d.m.Y') }}@if($ex->comment): «{{ $ex->comment }}»@endif
+                                                @if($ex->catalog_price !== null && $ex->catalogItem && abs((float) $ex->catalogItem->price - (float) $ex->catalog_price) >= 0.01)
+                                                    <span title="Цена каталога была {{ $num($ex->catalog_price) }} ₽, сейчас {{ $num($ex->catalogItem->price) }} ₽ (с НДС)">{!! $chip('цена изменилась', '#fdf0d5', '#8a5a00') !!}</span>
+                                                @endif
+                                                <button type="button" wire:click="restore({{ $r['cid'] }})" class="btn btn-xs ml-1">Вернуть</button>
+                                            </div>
+                                        @else
+                                            <div style="margin-top:4px">
+                                                <button type="button" x-show="exOpen !== {{ $r['cid'] }}" @click="exOpen = {{ $r['cid'] }}; exNote = ''" class="text-[12px] text-fg-3 hover:underline"
+                                                        style="background:none;border:0;padding:0;cursor:pointer" title="Работать с ценой этой позиции не нужно">исключить из списка</button>
+                                                <div x-show="exOpen === {{ $r['cid'] }}" x-cloak style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+                                                    <input type="text" x-model="exNote" placeholder="Почему не нужно (необязательно)" maxlength="1000"
+                                                           class="text-[12px]" style="flex:1 1 180px;min-width:0;padding:3px 8px;border:1px solid #d4d4d8;border-radius:6px"
+                                                           @keydown.enter.prevent="$wire.exclude([{{ $r['cid'] }}], exNote)" @keydown.escape="exOpen = null">
+                                                    <button type="button" class="btn btn-xs" @click="$wire.exclude([{{ $r['cid'] }}], exNote)">Исключить</button>
+                                                    <button type="button" class="btn btn-xs" @click="exOpen = null">Отмена</button>
+                                                </div>
+                                            </div>
+                                        @endif
                                     </td>
                                     <td class="py-2 px-2 text-right whitespace-nowrap">
                                         <span class="mono">{{ $num($r['our']) }} ₽</span>
@@ -218,7 +244,13 @@
                     <span class="text-[13px] text-fg-1">Выбрано <b x-text="sel.length"></b> поз.</span>
                     <button type="button" class="btn btn-sm btn-primary" @click="$wire.ask(sel)">Запросить в QuoteParts</button>
                     <button type="button" class="btn btn-sm" @click="sel = []">Снять выбор</button>
-                    <span class="text-[12px] text-fg-3">Откроется панель «Запрос поставщикам» с подбором поставщиков.</span>
+                    @unless($showExcluded)
+                        <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
+                            <input type="text" x-model="exNote" placeholder="Почему не нужно (необязательно)" maxlength="1000" class="text-[12px]"
+                                   style="width:240px;max-width:100%;padding:3px 8px;border:1px solid #d4d4d8;border-radius:6px">
+                            <button type="button" class="btn btn-sm" @click="$wire.exclude(sel, exNote)" title="Работать с ценой выбранных позиций не нужно">Исключить выбранные</button>
+                        </span>
+                    @endunless
                 </div>
             </div>
         </div>

@@ -2,7 +2,10 @@
 
 namespace App\Services\Iqot;
 
+use App\Models\CatalogItem;
+use App\Models\PriceWorkExclusion;
 use App\Models\QuotePartsRfq;
+use App\Models\User;
 
 /**
  * «Работа с ценами» (/dashboard/iqot/prices, 10.12.2026, макет «Работа с ценами»): позиции, которые недобирают продаж из-за
@@ -88,6 +91,28 @@ class MarketPriceWork
         usort($out['rows'], fn ($a, $b) => $b['lost'] <=> $a['lost']);
 
         return $out;
+    }
+
+    /**
+     * Исключить позиции из списка: работать с их ценой не нужно. Повторное исключение обновляет комментарий и цену.
+     *
+     * @param  list<int>  $cids
+     */
+    public function exclude(array $cids, ?string $comment, User $by): int
+    {
+        $prices = CatalogItem::query()->whereIn('id', $cids)->pluck('price', 'id');
+        $comment = trim((string) $comment) !== '' ? mb_substr(trim((string) $comment), 0, 1000) : null;
+        foreach ($prices as $cid => $price) {
+            PriceWorkExclusion::query()->updateOrCreate(['catalog_item_id' => (int) $cid],
+                ['comment' => $comment, 'catalog_price' => $price, 'excluded_by_user_id' => $by->id]);
+        }
+
+        return $prices->count();
+    }
+
+    public function restore(int $cid): void
+    {
+        PriceWorkExclusion::query()->where('catalog_item_id', $cid)->delete();
     }
 
     /**

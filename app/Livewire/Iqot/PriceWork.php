@@ -8,6 +8,7 @@ use App\Models\CatalogSupplierPrice;
 use App\Models\IqotMonitoringFeedback;
 use App\Models\IqotMonitoringItem;
 use App\Models\IqotPosition;
+use App\Models\PriceWorkExclusion;
 use App\Models\SupplyGroup;
 use App\Services\Catalog\SupplyGroupService;
 use App\Services\Iqot\IqotFeedbackService;
@@ -48,6 +49,10 @@ class PriceWork extends Component
     public string $supplyGroup = '';
 
     public int $shown = self::PAGE;
+
+    /** Показать исключённые из списка (вместо списка в работу). */
+    #[Url(as: 'ex', except: false)]
+    public bool $showExcluded = false;
 
     /** @var list<int> позиции с раскрытыми ценами рынка */
     public array $openMarkets = [];
@@ -95,9 +100,57 @@ class PriceWork extends Component
     {
         $since = now()->subDays(MarketPriceWork::FRESH_DAYS)->toDateString();
 
-        return array_values(array_filter($this->calc['rows'], fn ($r) => ($this->group === 'all' || ($this->group === 'in') === $r['in'])
+        return array_values(array_filter($this->calc['rows'], fn ($r) => isset($this->exclusions[$r['cid']]) === $this->showExcluded
+            && ($this->group === 'all' || ($this->group === 'in') === $r['in'])
             && ($this->supplyGroup === '' || in_array($this->supplyGroup, $this->supplyGroups[$r['cid']] ?? [], true))
             && (! $this->fresh || ($this->asked[$r['sku']] ?? '0000') < $since)));
+    }
+
+    /** @return array<int, PriceWorkExclusion> позиция => исключение из списка */
+    #[Computed]
+    public function exclusions(): array
+    {
+        return PriceWorkExclusion::query()->with(['excludedBy:id,name', 'catalogItem:id,price'])->get()->keyBy('catalog_item_id')->all();
+    }
+
+    /** Сколько исключённых сейчас в расчёте (остальные и без исключения не попали бы в список). */
+    #[Computed]
+    public function excludedCount(): int
+    {
+        return count(array_filter($this->calc['rows'], fn ($r) => isset($this->exclusions[$r['cid']])));
+    }
+
+    /** «Исключить из списка»: работать с ценой этих позиций не нужно. @param  list<int>  $cids */
+    public function exclude(array $cids, ?string $comment = null): void
+    {
+        abort_unless(auth()->user()?->hasAnyRole(Index::ROLES), 403);
+        $cids = array_values(array_intersect(array_map('intval', $cids), array_column($this->calc['rows'], 'cid')));
+        if ($cids === []) {
+            return;
+        }
+        $n = app(MarketPriceWork::class)->exclude($cids, $comment, auth()->user());
+        $this->forgetRows();
+        $this->dispatch('price-work-excluded', cids: $cids);
+        $this->dispatch('toast', message: 'Исключено из списка: '.$n.' поз. Вернуть — «Исключённые».', type: 'success');
+    }
+
+    public function restore(int $cid): void
+    {
+        abort_unless(auth()->user()?->hasAnyRole(Index::ROLES), 403);
+        app(MarketPriceWork::class)->restore($cid);
+        $this->forgetRows();
+        $this->dispatch('toast', message: 'Позиция вернулась в список.', type: 'success');
+    }
+
+    public function toggleExcluded(): void
+    {
+        $this->showExcluded = ! $this->showExcluded;
+        $this->shown = self::PAGE;
+    }
+
+    private function forgetRows(): void
+    {
+        unset($this->exclusions, $this->excludedCount, $this->rows, $this->cards, $this->chart, $this->markets);
     }
 
     public function setSupplyGroup(string $code): void
@@ -118,8 +171,11 @@ class PriceWork extends Component
     public function supplyGroupCounts(): array
     {
         $out = array_fill_keys(SupplyGroup::codes(), 0);
-        foreach ($this->supplyGroups as $codes) {
-            foreach ($codes as $code) {
+        foreach ($this->calc['rows'] as $r) {
+            if (isset($this->exclusions[$r['cid']]) !== $this->showExcluded) {
+                continue;
+            }
+            foreach ($this->supplyGroups[$r['cid']] ?? [] as $code) {
                 if (isset($out[$code])) {
                     $out[$code]++;
                 }
