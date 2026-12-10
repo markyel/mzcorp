@@ -3,6 +3,9 @@
 namespace App\Livewire\Iqot;
 
 use App\Livewire\QuoteParts\PriceRequest;
+use App\Models\CatalogSupplierPrice;
+use App\Models\SupplyGroup;
+use App\Services\Catalog\SupplyGroupService;
 use App\Services\Iqot\IqotMarketPositionService;
 use App\Services\Iqot\MarketPriceWork;
 use App\Services\Iqot\MarketSalesChart;
@@ -81,6 +84,30 @@ class PriceWork extends Component
 
         return array_values(array_filter($this->calc['rows'], fn ($r) => ($this->group === 'all' || ($this->group === 'in') === $r['in'])
             && (! $this->fresh || ($this->asked[$r['sku']] ?? '0000') < $since)));
+    }
+
+    /**
+     * Из карточки товара по показанным позициям: группы (Китай, Россия, Европа…) и последняя закупка 1С — от неё
+     * рассчитана цена каталога (заказчик, 10.12.2026).
+     *
+     * @return array<int, array{groups: list<string>, last: ?CatalogSupplierPrice}>
+     */
+    #[Computed]
+    public function cards(): array
+    {
+        $cids = array_column(array_slice($this->rows, 0, $this->shown), 'cid');
+        if ($cids === []) {
+            return [];
+        }
+        $groups = app(SupplyGroupService::class)->groupsFor($cids);
+        $last = CatalogSupplierPrice::query()->whereIn('catalog_item_id', $cids)->where('kind', CatalogSupplierPrice::KIND_LAST)
+            ->orderBy('priced_at')->get()->keyBy('catalog_item_id');
+        $out = [];
+        foreach ($cids as $cid) {
+            $out[$cid] = ['groups' => array_values(array_filter(array_map(fn ($c) => SupplyGroup::label($c), $groups[$cid] ?? []))), 'last' => $last[$cid] ?? null];
+        }
+
+        return $out;
     }
 
     #[Computed]

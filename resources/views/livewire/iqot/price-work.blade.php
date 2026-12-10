@@ -5,6 +5,7 @@
         $shownRows = array_slice($rows, 0, $this->shown);
         $ch = $this->chart;
         $asked = $this->asked;
+        $cards = $this->cards;
         $zones = \App\Services\Iqot\IqotMarketPositionService::ZONES;
         [$cIn, $cOrd] = [\App\Services\Iqot\MarketSalesChart::COLOR_IN, \App\Services\Iqot\MarketSalesChart::COLOR_ORD];
         $num = fn ($v) => number_format((float) $v, 0, ',', ' ');
@@ -126,10 +127,12 @@
                                 <th class="py-1.5 pr-2 font-medium"></th>
                                 <th class="py-1.5 pr-3 font-medium">Позиция</th>
                                 <th class="py-1.5 px-3 font-medium">Склад</th>
+                                <th class="py-1.5 px-3 font-medium" title="Группа товара из карточки: по ней поставщики видят позицию в QuoteParts">Группа</th>
                                 <th class="py-1.5 px-3 font-medium text-right">Цена каталога</th>
                                 <th class="py-1.5 px-3 font-medium">Цена в КП</th>
                                 <th class="py-1.5 px-3 font-medium text-right">Рынок: медиана · макс</th>
                                 <th class="py-1.5 px-3 font-medium text-right" title="Без НДС">Закупка</th>
+                                <th class="py-1.5 px-3 font-medium" title="Последняя закупка в 1С — от неё рассчитана цена каталога">Цена рассчитана от</th>
                                 <th class="py-1.5 px-3 font-medium text-right">КП · продано</th>
                                 <th class="py-1.5 px-3 font-medium text-right">Win-rate</th>
                                 <th class="py-1.5 px-3 font-medium text-right" title="КП × (средний win-rate − тенденция при цене в КП)">Упущено</th>
@@ -138,7 +141,7 @@
                         </thead>
                         <tbody>
                             @foreach($shownRows as $r)
-                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; @endphp
+                                @php $delta = $r['median'] > 0 ? $r['our'] / $r['median'] - 1 : 0; $a = $asked[$r['sku']] ?? null; $card = $cards[$r['cid']] ?? ['groups' => [], 'last' => null]; @endphp
                                 <tr class="border-t border-border-subtle align-top" wire:key="pw-{{ $r['cid'] }}" :style="sel.includes({{ $r['cid'] }}) ? 'background:#fff8e6' : ''">
                                     <td class="py-2 pr-2"><input type="checkbox" value="{{ $r['cid'] }}" x-model.number="sel" aria-label="Выбрать {{ $r['sku'] }}"></td>
                                     <td class="py-2 pr-3" style="min-width:240px;max-width:360px">
@@ -150,6 +153,13 @@
                                         <div class="text-fg-1">{{ $r['name'] }}</div>
                                     </td>
                                     <td class="py-2 px-3 whitespace-nowrap {{ $r['in'] ? 'text-emerald-700' : 'text-fg-3' }}">{{ $r['in'] ? 'в наличии' : 'под заказ' }}</td>
+                                    <td class="py-2 px-3 whitespace-nowrap">
+                                        @forelse($card['groups'] as $gl)
+                                            <span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;background:#eef0f4;color:#3f4651">{{ $gl }}</span>
+                                        @empty
+                                            <span class="text-fg-4">—</span>
+                                        @endforelse
+                                    </td>
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['our']) }} ₽<div class="text-fg-4">+{{ number_format($delta * 100, 0, ',', ' ') }}% к медиане</div></td>
                                     <td class="py-2 px-3 whitespace-nowrap"><span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;{{ $r['kp_zone'] === 'far_above' ? 'background:#fbeaea;color:#c62a2a' : 'background:#eef0f4;color:#3f4651' }}">{{ $zones[$r['kp_zone']] }}</span></td>
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $num($r['median']) }} ₽<div class="text-fg-4">{{ $num($r['max']) }} ₽ · {{ $r['offers'] }} цен</div></td>
@@ -159,6 +169,14 @@
                                         @else
                                             {{ $num($r['purchase']) }} ₽
                                             <div><span style="display:inline-block;font-size:11px;font-weight:500;padding:0 7px;border-radius:99px;font-family:inherit;{{ $r['purchase_above'] ? 'background:#fbeaea;color:#c62a2a' : 'background:#e6f2eb;color:#1f7a4d' }}">{{ $r['purchase_above'] ? 'дороже рынка' : 'ниже рынка' }}</span></div>
+                                        @endif
+                                    </td>
+                                    <td class="py-2 px-3" style="min-width:160px;max-width:240px">
+                                        @if($last = $card['last'])
+                                            <div class="text-fg-1 break-words">{{ $last->supplier_name_1c ?: '—' }}</div>
+                                            <div class="text-fg-4 mono whitespace-nowrap">{{ $last->priced_at?->format('d.m.Y') }} · {{ rtrim(rtrim(number_format((float) $last->price, 2, ',', ' '), '0'), ',') }} {{ $last->currency }}</div>
+                                        @else
+                                            <span class="text-fg-4">нет закупки в 1С</span>
                                         @endif
                                     </td>
                                     <td class="py-2 px-3 text-right mono whitespace-nowrap">{{ $r['kp'] }} · {{ $r['sold'] }}</td>
