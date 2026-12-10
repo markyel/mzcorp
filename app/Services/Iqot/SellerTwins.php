@@ -36,6 +36,14 @@ class SellerTwins
     /** @var array{0: int, 1: array<string, array{id: int, name: string}>}|null на время запроса */
     private static ?array $memo = null;
 
+    /** Когда последний раз сверяли версию; между сверками — не дольше MEMO_SECONDS (воркеры живут долго). */
+    private static float $checkedAt = 0;
+
+    private const MEMO_SECONDS = 10;
+
+    /** @var array<string, ?string> домен как пришёл => нормализованный, на время процесса */
+    private static array $norms = [];
+
     /** Домен в одном виде: без схемы, пути и www., в нижнем регистре, кириллица — в punycode. */
     public static function norm(?string $value): ?string
     {
@@ -69,6 +77,11 @@ class SellerTwins
     /** @return array<string, array{id: int, name: string}> домен => группа */
     public static function map(): array
     {
+        // Версию в кэше (он в базе) — не на каждую строку цены: сводка рынка дёргала её тысячи раз, 7–11 с (10.12.2026).
+        if (self::$memo !== null && microtime(true) - self::$checkedAt < self::MEMO_SECONDS) {
+            return self::$memo[1];
+        }
+        self::$checkedAt = microtime(true);
         try {
             $v = self::version();
             if (self::$memo === null || self::$memo[0] !== $v) {
@@ -88,9 +101,19 @@ class SellerTwins
     /** @return array{id: int, name: string}|null */
     public static function groupOf(?string $domain): ?array
     {
-        $d = self::norm($domain);
+        $map = self::map();
+        if ($map === [] || $domain === null) {
+            return null;
+        }
+        if (! array_key_exists($domain, self::$norms)) {
+            if (count(self::$norms) > 5000) {
+                self::$norms = [];
+            }
+            self::$norms[$domain] = self::norm($domain);
+        }
+        $d = self::$norms[$domain];
 
-        return $d === null ? null : (self::map()[$d] ?? null);
+        return $d === null ? null : ($map[$d] ?? null);
     }
 
     /**
