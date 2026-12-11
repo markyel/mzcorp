@@ -365,6 +365,17 @@ class RequestStateService
             $this->activity->touch($request, \App\Enums\RequestActivityType::Reanimated);
         });
 
+        // Закрывали «Не заявка — переписка с поставщиком», а заявку вернули в работу — переписку тоже обратно
+        // (MZ2026-05027, 11.12.2026: иначе карточка без письма клиента). Non-fatal: статус уже вернули.
+        if ($snapshot['closed_lost_reason'] === \App\Enums\ClosedLostReason::SupplierReply->value) {
+            try {
+                $back = app(\App\Services\Supplier\SupplierInquiryService::class)->unmarkFromRequest($request, $author);
+                Log::info('Reanimate: supplier-thread mark undone', ['request_id' => $request->id, 'letters' => $back]);
+            } catch (\Throwable $e) {
+                Log::warning('Reanimate: supplier-thread mark not undone', ['request_id' => $request->id, 'error' => $e->getMessage()]);
+            }
+        }
+
         // Реанимированная заявка могла остаться за менеджером, который сейчас
         // в отпуске/болезни. delegateActiveRequests снимал снимок в момент ухода
         // — тогда эта заявка была closed_lost и в делегирование НЕ попала, а

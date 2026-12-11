@@ -125,6 +125,71 @@ class SupplierInquiryService
     }
 
     /**
+     * Отменить «Не заявка — переписка с поставщиком», когда заявку реанимировали (MZ2026-05027, 11.12.2026: клиента
+     * ChastiStock.by закрыли как поставщика, заявку вернули в работу — а письмо клиента осталось в поставщиках, и
+     * карточка открывалась без начала). Письма заявки — обратно в клиентскую переписку с прежней категорией, запрос
+     * поставщику без позиций и без писем закрывается, кандидат в поставщики от этой пометки отклоняется.
+     *
+     * @return int сколько писем вернули
+     */
+    public function unmarkFromRequest(RequestModel $request, ?User $by): int
+    {
+        return DB::transaction(function () use ($request, $by) {
+            $restored = 0;
+            $inquiries = [];
+            foreach (EmailMessage::withHistory()->where('related_request_id', $request->id)->whereNotNull('supplier_inquiry_id')->get() as $m) {
+                $mark = $m->detected_artifacts['supplier_mark'] ?? null;
+                $marked = is_array($mark) && (int) ($mark['request_id'] ?? 0) === $request->id;
+                // Помеченные до 11.12.2026 — без supplier_mark: запрос без заявки и без позиций, причина — эта пометка.
+                $inquiry = SupplierInquiry::find($m->supplier_inquiry_id);
+                $legacy = ! $marked && $inquiry !== null && $inquiry->related_request_id === null && ! $inquiry->items()->exists()
+                    && str_starts_with((string) $m->category_reasoning, 'Переписка с поставщиком (запрос #'.$inquiry->id.')');
+                if (! $marked && ! $legacy) {
+                    continue;
+                }
+                $inquiries[(int) $m->supplier_inquiry_id] = true;
+                $artifacts = (array) ($m->detected_artifacts ?? []);
+                unset($artifacts['supplier_mark']);
+                $m->forceFill([
+                    'supplier_inquiry_id' => null,
+                    'category' => $marked ? ($mark['category'] ?? null) : $this->categoryBeforeMark($m, $request),
+                    'category_reasoning' => 'Возвращено в заявку '.$request->internal_code.' из переписки с поставщиком: заявку реанимировали',
+                    'detected_artifacts' => $artifacts !== [] ? $artifacts : null,
+                ])->save();
+                $restored++;
+            }
+            foreach (array_keys($inquiries) as $id) {
+                $inquiry = SupplierInquiry::find($id);
+                if ($inquiry && $inquiry->status !== 'closed' && $inquiry->related_request_id === null && ! $inquiry->items()->exists()
+                    && ! EmailMessage::withHistory()->where('supplier_inquiry_id', $id)->exists()) {
+                    $inquiry->forceFill(['status' => 'closed', 'notes' => trim(($inquiry->notes ? $inquiry->notes."\n" : '').'Заявку '.$request->internal_code.' реанимировали — это не переписка с поставщиком.')])->save();
+                }
+            }
+            $email = mb_strtolower(trim((string) ($request->emailMessage?->from_email ?: $request->client_email)));
+            if ($restored > 0 && $email !== '') {
+                \App\Models\SupplierContactCandidate::query()->where('email', $email)->where('source', 'marked_thread')
+                    ->where('status', \App\Models\SupplierContactCandidate::PENDING)
+                    ->update(['status' => \App\Models\SupplierContactCandidate::REJECTED, 'decided_by_user_id' => $by?->id, 'decided_at' => now()]);
+            }
+
+            return $restored;
+        });
+    }
+
+    /** Категория письма до пометки (для помеченных без supplier_mark): решение маршрутизатора, иначе «заявка клиента» у письма-основания. */
+    private function categoryBeforeMark(EmailMessage $m, RequestModel $request): ?string
+    {
+        $origin = (int) ($m->detected_artifacts['cross_mailbox_copy_of'] ?? $m->id);
+        $decided = DB::table('mail_decisions')->whereIn('email_message_id', [$m->id, $origin])->whereNotNull('category')
+            ->orderByDesc('id')->value('category');
+        if ($decided !== null) {
+            return (string) $decided;
+        }
+
+        return in_array($request->email_message_id, [$m->id, $origin], true) ? EmailCategory::ClientRequest->value : null;
+    }
+
+    /**
      * Пометить тред заявки как наш запрос поставщику: создать/найти
      * SupplierInquiry по корню треда + прицепить все письма заявки как
      * переписку с поставщиком (category=supplier_reply, supplier_inquiry_id).
@@ -158,13 +223,14 @@ class SupplierInquiryService
                 ]);
             }
 
-            // Прицепить все письма этой заявки + само originating-письмо.
+            // Прицепить все письма этой заявки + само originating-письмо. Прежняя категория — в пометке
+            // supplier_mark: реанимация заявки вернёт письма как было (unmarkFromRequest).
             EmailMessage::query()
                 ->where('related_request_id', $request->id)
                 ->get()
-                ->each(fn (EmailMessage $m) => $this->attachMessage($inquiry, $m));
+                ->each(fn (EmailMessage $m) => $this->attachMessage($inquiry, $m, $request->id));
             if ($origin !== null) {
-                $this->attachMessage($inquiry, $origin);
+                $this->attachMessage($inquiry, $origin->fresh() ?? $origin, $request->id);
             }
 
             // Bootstrap реестра: помеченный вручную поставщик попадает в список,
@@ -793,9 +859,18 @@ class SupplierInquiryService
         return $inquiry;
     }
 
-    public function attachMessage(SupplierInquiry $inquiry, EmailMessage $message): void
+    /**
+     * @param  ?int  $markedForRequestId  тред заявки помечают «переписка с поставщиком» (markFromRequest) —
+     *                                    запомнить прежнюю категорию, чтобы реанимация вернула письмо
+     */
+    public function attachMessage(SupplierInquiry $inquiry, EmailMessage $message, ?int $markedForRequestId = null): void
     {
         $fill = [];
+        if ($markedForRequestId !== null && $message->supplier_inquiry_id === null && ! isset($message->detected_artifacts['supplier_mark'])) {
+            $fill['detected_artifacts'] = array_merge((array) ($message->detected_artifacts ?? []), ['supplier_mark' => [
+                'request_id' => $markedForRequestId, 'inquiry_id' => $inquiry->id, 'category' => $message->category,
+            ]]);
+        }
         if ($message->supplier_inquiry_id !== $inquiry->id) {
             $fill['supplier_inquiry_id'] = $inquiry->id;
         }
