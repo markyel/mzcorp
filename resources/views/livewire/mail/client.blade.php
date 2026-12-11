@@ -398,6 +398,11 @@ body.mail-resizing iframe{pointer-events:none}
 .mailapp .mhead .nm{font:600 13.5px/1.3 var(--font-sans);color:var(--fg-1)}
 .mailapp .mhead .em{font:400 12px/1.3 var(--font-mono);color:var(--fg-3)}
 .mailapp .mhead .tocc{font:400 11.5px/1.4 var(--font-sans);color:var(--fg-3);margin-top:3px}
+.mailapp .att-top{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.mailapp .att-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;height:24px;padding:0 9px 0 4px;border:1px solid var(--border);border-radius:5px;background:var(--bg-surface);text-decoration:none;color:var(--fg-1);font:500 11.5px/1 var(--font-sans);transition:border-color .12s}
+.mailapp .att-chip:hover{border-color:var(--accent);color:var(--accent)}
+.mailapp .att-chip .att-ext{flex-shrink:0;font:700 8.5px/16px var(--font-sans);padding:0 4px;border-radius:3px;background:var(--red-50);color:var(--red-700)}
+.mailapp .att-chip .att-fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mailapp .mhead .when{font:500 12px/1 var(--font-mono);color:var(--fg-3);flex-shrink:0;white-space:nowrap}
 .mailapp .msg-acts{display:inline-flex;gap:4px;flex-shrink:0;opacity:.5;transition:opacity .12s}
 .mailapp .msg:hover .msg-acts{opacity:1}
@@ -1151,6 +1156,35 @@ body.mail-resizing iframe{pointer-events:none}
                                         <div class="tocc" title="{{ $emails->implode(', ') }}">{{ $label }}: {{ $emails->take(5)->implode(', ') }}@if($emails->count() > 5) и ещё {{ $emails->count() - 5 }}@endif</div>
                                     @endif
                                 @endforeach
+                                {{-- Вложения — сразу в шапке письма (11.12.2026): внизу до них приходилось листать всё письмо.
+                                     Тот же просмотрщик: картинка — open-image (листаются все фото письма), PDF — open-pdf, остальное — скачать.
+                                     Встроенные в тело картинки (логотипы подписи) — не здесь: они и так видны в письме. --}}
+                                @php $topAtts = $msg->attachments->reject(fn ($a) => (bool) $a->is_inline)->values(); @endphp
+                                @if($topAtts->isNotEmpty())
+                                    @php
+                                        $topPhotos = $topAtts->filter(fn ($a) => str_starts_with((string) $a->mime_type, 'image/') && (string) $a->mime_type !== 'image/svg+xml')->values();
+                                        $topPhotoItems = $topPhotos->map(fn ($a) => ['src' => route('attachments.preview', $a->id), 'name' => $a->display_filename, 'dl' => route('attachments.download', $a->id)]);
+                                    @endphp
+                                    <div class="att-top">
+                                        @foreach($topAtts as $att)
+                                            @php
+                                                $tMime = (string) $att->mime_type;
+                                                $tExt = strtolower(pathinfo($att->display_filename, PATHINFO_EXTENSION));
+                                                $tPhoto = $topPhotos->search(fn ($p) => $p->id === $att->id);
+                                                $tPdf = $tMime === 'application/pdf' || $tExt === 'pdf';
+                                                $tSize = $att->size_bytes ? ($att->size_bytes >= 1048576 ? number_format($att->size_bytes / 1048576, 1, ',', '').' МБ' : max(1, round($att->size_bytes / 1024)).' КБ') : '';
+                                            @endphp
+                                            <a class="att-chip" href="{{ $tPhoto !== false || $tPdf ? route('attachments.preview', $att->id) : route('attachments.download', $att->id) }}"
+                                               @if($tPhoto !== false) @click.prevent="$dispatch('open-image', { items: {{ \Illuminate\Support\Js::from($topPhotoItems) }}, index: {{ $tPhoto }} })"
+                                               @elseif($tPdf) @click.prevent="$dispatch('open-pdf', {{ \Illuminate\Support\Js::from(['src' => route('attachments.preview', $att->id), 'name' => $att->display_filename, 'dl' => route('attachments.download', $att->id)]) }})"
+                                               @else download @endif
+                                               title="{{ $att->display_filename }}{{ $tSize ? ' · '.$tSize : '' }} — {{ $tPhoto !== false || $tPdf ? 'открыть' : 'скачать' }}">
+                                                <span class="att-ext">{{ mb_strtoupper(mb_substr($tExt ?: 'файл', 0, 4)) }}</span>
+                                                <span class="att-fn">{{ $att->display_filename }}</span>
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                @endif
                             </div>
                             @unless($msg->is_draft)
                                 <span class="msg-acts">
