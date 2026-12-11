@@ -274,6 +274,13 @@ class PriceWork extends Component
             'Отмечено: не тот товар. IQOT перепроверит, у нас цена уже не учитывается.');
     }
 
+    /** «Цена неактуальна»: товар тот, цена уже другая — в IQOT на перепроверку, у нас из расчёта сразу. */
+    public function markWrongPrice(int $monId, string $sourceId, string $comment = ''): void
+    {
+        $this->feedback(fn (IqotFeedbackService $s, IqotMonitoringItem $mon) => $s->markWrongPrice($mon, $sourceId, $comment, auth()->user()), $monId,
+            'Отмечено: цена неактуальна. IQOT перепроверит, у нас цена уже не учитывается.');
+    }
+
     public function undoMark(int $monId, string $sourceId): void
     {
         $this->feedback(fn (IqotFeedbackService $s, IqotMonitoringItem $mon) => $s->undo($mon, $sourceId, auth()->user()), $monId,

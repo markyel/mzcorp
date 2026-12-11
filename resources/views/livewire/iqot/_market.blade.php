@@ -74,7 +74,7 @@
                         @include('livewire.iqot._market-our-row', ['n' => $n, 'market' => $market, 'rub' => $rub])
                     @endif
                     @php if (! $doubtful && ! $twin) { $n++; } @endphp
-                    <tr class="border-t border-border-subtle align-top" @if($rejected) style="opacity: .55; text-decoration: line-through" title="Отмечено «не тот товар»: в лучшую цену, медиану и наше место не входит." @elseif($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @elseif($twin) style="opacity: .6" title="Сайт той же компании, что и {{ $r['twin_of'] }}: в расчёт идёт одна её цена — самая низкая. В лучшую цену, медиану и наше место не входит." @endif>
+                    <tr class="border-t border-border-subtle align-top" @if($rejected) style="opacity: .55; text-decoration: line-through" title="Отмечено «{{ $mark?->verdict === \App\Models\IqotMonitoringFeedback::VERDICT_WRONG_PRICE ? 'цена неактуальна' : 'не тот товар' }}»: в лучшую цену, медиану и наше место не входит." @elseif($doubtful) style="opacity: .6" title="IQOT понизил доверие к этому сайту: его цену поймали на расхождении. В лучшую цену, медиану и наше место не входит." @elseif($twin) style="opacity: .6" title="Сайт той же компании, что и {{ $r['twin_of'] }}: в расчёт идёт одна её цена — самая низкая. В лучшую цену, медиану и наше место не входит." @endif>
                         <td class="py-1 pr-2 text-fg-4">{{ $doubtful || $twin ? '—' : $n }}</td>
                         <td class="py-1 pr-2">
                             @if($r['url'])<a href="{{ $r['url'] }}" target="_blank" rel="noopener noreferrer" class="text-sky-700 hover:underline" @if($r['kind'] === \App\Services\Iqot\IqotMarket::KIND_REQUEST) title="Сайт поставщика по домену его почты" @endif>{{ $r['supplier'] }}</a>@else<span class="text-fg-1">{{ $r['supplier'] }}</span>@endif
@@ -88,7 +88,7 @@
                             @if(! empty($r['mail_kp']))<span class="chip chip-ok text-[10px]" title="Поставщик прислал КП по почте">КП {{ $rub($r['mail_kp']) }}</span>@endif
                             @if(! empty($r['web_old']))<span class="chip chip-neutral text-[10px]" title="Цену сайта опровергло присланное КП — она справочная, в расчёт идёт цена КП">сайт <s>{{ $rub($r['web_old']) }}</s></span>@endif
                             @if($rejected)
-                                <span class="chip chip-attn text-[10px]" style="text-decoration: none" title="{{ $mark?->comment }}">не тот товар · {{ $mark ? $mark->statusLabel() : (! empty($r['rechecking']) ? 'перепроверяется' : 'скрыто') }}</span>
+                                <span class="chip chip-attn text-[10px]" style="text-decoration: none" title="{{ $mark?->comment }}">{{ $mark?->verdict === \App\Models\IqotMonitoringFeedback::VERDICT_WRONG_PRICE ? 'цена неактуальна' : 'не тот товар' }} · {{ $mark ? $mark->statusLabel() : (! empty($r['rechecking']) ? 'перепроверяется' : 'скрыто') }}</span>
                             @elseif($doubtful)<span class="chip chip-attn text-[10px]">сомнительная цена</span>@endif
                             @if($twin)
                                 <span class="chip chip-neutral text-[10px]" title="Сайты-близнецы «{{ $r['twin_group'] }}»: в расчёт идёт одна цена компании — самая низкая">близнец {{ $r['twin_of'] }}</span>
@@ -119,11 +119,15 @@
                                             <span x-show="busy" x-cloak class="text-[11px] text-fg-3">Возвращаем…</span>
                                         </span>
                                     @else
-                                        <span x-data="{ busy: false }">
+                                        <span x-data="{ busy: false }" style="display:inline-flex;flex-direction:column;align-items:flex-end;gap:1px">
                                             <button type="button" x-show="!busy" @click="busy = true; $wire.markWrongProduct({{ $mon->id }}, '{{ $r['source_id'] }}').finally(() => busy = false)"
                                                     class="text-[11px] text-red-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer"
                                                     title="Это другой товар: другой вариант, сторона, комплектация, деталь вместо узла. Цена сразу уйдёт из расчёта, IQOT перепроверит страницу.">Не тот товар</button>
-                                            <span x-show="busy" x-cloak class="text-[11px] font-semibold" style="color:#b45309">Отвязываем…</span>
+                                            {{-- Товар тот, а цена уже другая (11.12.2026): в IQOT — wrong_price. --}}
+                                            <button type="button" x-show="!busy" @click="busy = true; $wire.markWrongPrice({{ $mon->id }}, '{{ $r['source_id'] }}').finally(() => busy = false)"
+                                                    class="text-[11px] hover:underline" style="background:none;border:0;padding:0;cursor:pointer;color:#b45309"
+                                                    title="Товар тот, но цена уже другая (изменилась, устарела). Цена сразу уйдёт из расчёта, IQOT перепроверит страницу.">Цена неактуальна</button>
+                                            <span x-show="busy" x-cloak class="text-[11px] font-semibold" style="color:#b45309">Убираем из расчёта…</span>
                                         </span>
                                     @endif
                                 @endif

@@ -15,6 +15,9 @@ class IqotMonitoringFeedback extends Model
 
     public const VERDICT_WRONG_PRODUCT = 'wrong_product';
 
+    /** Товар тот, цена не та (устарела, изменилась) — 11.12.2026; в IQOT — wrong_price. */
+    public const VERDICT_WRONG_PRICE = 'wrong_price';
+
     public const VERDICT_OK = 'ok';
 
     public const VERDICT_DOUBTFUL = 'doubtful';

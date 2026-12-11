@@ -388,6 +388,21 @@ class Index extends Component
         $this->dispatch('toast', message: $fb->error === null ? 'Отмечено: не тот товар. IQOT перепроверит, у нас цена уже не учитывается.' : 'Не отправлено: '.$fb->error, type: $fb->error === null ? 'success' : 'error');
     }
 
+    /** «Цена неактуальна»: товар тот, цена уже другая (IqotFeedbackService::markWrongPrice). */
+    public function markWrongPrice(int $monId, string $sourceId, string $comment = ''): void
+    {
+        $mon = \App\Models\IqotMonitoringItem::query()->findOrFail($monId);
+        try {
+            $fb = app(\App\Services\Iqot\IqotFeedbackService::class)->markWrongPrice($mon, $sourceId, $comment, auth()->user());
+        } catch (\RuntimeException $e) {
+            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+
+            return;
+        }
+        unset($this->positions, $this->feedbackMap);
+        $this->dispatch('toast', message: $fb->error === null ? 'Отмечено: цена неактуальна. IQOT перепроверит, у нас цена уже не учитывается.' : 'Не отправлено: '.$fb->error, type: $fb->error === null ? 'success' : 'error');
+    }
+
     public function undoMark(int $monId, string $sourceId): void
     {
         $mon = \App\Models\IqotMonitoringItem::query()->findOrFail($monId);

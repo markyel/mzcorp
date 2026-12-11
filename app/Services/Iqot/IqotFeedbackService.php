@@ -40,6 +40,20 @@ class IqotFeedbackService
         return $fb;
     }
 
+    /**
+     * «Цена неактуальна» по источнику: товар тот, а цена уже другая (11.12.2026). В IQOT — wrong_price, у нас — как
+     * «не тот товар»: источник сразу уходит из сводки, IQOT перепроверяет страницу.
+     */
+    public function markWrongPrice(IqotMonitoringItem $mon, string $sourceId, ?string $comment, User $by): IqotMonitoringFeedback
+    {
+        $fb = $this->send($mon, $sourceId, IqotMonitoringFeedback::VERDICT_WRONG_PRICE, $comment, $by);
+        if ($fb->error === null) {
+            $this->setLocalFlags($mon, $sourceId, rejected: true);
+        }
+
+        return $fb;
+    }
+
     /** Отменить свою отметку: «верно» по тому же источнику — он возвращается в сводку. */
     public function undo(IqotMonitoringItem $mon, string $sourceId, User $by): IqotMonitoringFeedback
     {
