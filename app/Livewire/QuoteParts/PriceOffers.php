@@ -275,7 +275,7 @@ class PriceOffers extends Component
     {
         $pos = $this->positions->get($it['sku']);
         if ($pos?->closed_at) {
-            return $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($pos->closed_at)) ? 'new' : 'closed';
+            return $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($pos->closed_at) && ! isset($this->repeatOfferIds[$r['id']])) ? 'new' : 'closed';
         }
         $st = $this->readiness[$it['sku']] ?? null;
 
@@ -1530,8 +1530,44 @@ class PriceOffers extends Component
             ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
 
         return $this->byAuthor($this->itemsFrom($rows, $this->allDeclines->whereIn('sku', $closed->keys()->all()))
-            ->filter(fn ($it) => $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($closed[$it['sku']]->closed_at)))
+            ->filter(fn ($it) => $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($closed[$it['sku']]->closed_at) && ! isset($this->repeatOfferIds[$r['id']])))
             ->values());
+    }
+
+    /**
+     * Предложения после завершения сбора цен, которые ничего не меняют: у того же поставщика по той же позиции до
+     * завершения уже было такое же — та же цена, валюта и вид (OTI, M02348, 11.12.2026: письмо об отказе по другой
+     * позиции повторило цитатой прежнюю цену, позиция вернулась в «Новое предложение»). Позицию они не возвращают.
+     *
+     * @return array<int, true> id предложения
+     */
+    #[Computed]
+    public function repeatOfferIds(): array
+    {
+        $closed = $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null);
+        if ($closed->isEmpty()) {
+            return [];
+        }
+        $cols = ['id', 'sku', 'supplier_key', 'price', 'currency', 'kind', 'created_at'];
+        $after = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())
+            ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))->get($cols)
+            ->filter(fn (QuotePartsOffer $o) => $o->created_at->gt($closed[$o->sku]->closed_at));
+        if ($after->isEmpty()) {
+            return [];
+        }
+        $before = QuotePartsOffer::query()->whereIn('sku', $after->pluck('sku')->unique()->all())->get($cols)->groupBy('sku');
+        $out = [];
+        foreach ($after as $o) {
+            $cut = $closed[$o->sku]->closed_at;
+            $same = ($before[$o->sku] ?? collect())->contains(fn (QuotePartsOffer $b) => $b->id !== $o->id && $b->created_at->lte($cut)
+                && $b->supplier_key === $o->supplier_key && (string) ($b->kind ?? 'original') === (string) ($o->kind ?? 'original')
+                && $b->currency === $o->currency && abs((float) $b->price - (float) $o->price) < 0.005);
+            if ($same) {
+                $out[$o->id] = true;
+            }
+        }
+
+        return $out;
     }
 
     /**
