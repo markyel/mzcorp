@@ -296,6 +296,41 @@ class QuotePartsRfqService
         return $norm($edited) === $norm((string) $catalogNameEn) ? null : 'Our wording: '.$edited;
     }
 
+    /** Стандартные строки письма поставщику (вступление / заключение) — по ним видно, что менеджер дописал сам. */
+    public const LETTER_INTRO_RU = 'Просим дать цену, наличие и срок поставки на следующие позиции:';
+
+    public const LETTER_INTRO_EN = 'Please provide the price, availability and lead time for the following items:';
+
+    public const LETTER_CLOSING_RU = 'Отвечайте, пожалуйста, на это письмо, сохраняя тему переписки.';
+
+    public const LETTER_CLOSING_EN = 'Please reply to this email keeping the subject line unchanged.';
+
+    /**
+     * Сообщение запроса для поставщиков в кабинете QuoteParts: письма у них нет, и дописанное менеджером во
+     * вступление или заключение письма («We need the price specifically for manufacturer BRUGG.», M05100,
+     * 11.12.2026) до них не доходило. Комментарий + дописанные строки, английские (QuoteParts переводит сообщение
+     * на язык поставщика), если по-английски ничего не дописано — русские.
+     *
+     * @param  array<string, mixed>  $edits  intro_ru / intro_en / closing_ru / closing_en
+     */
+    public static function cabinetMessage(?string $note, array $edits): string
+    {
+        $added = function (string $text, string $default): array {
+            $norm = fn (string $s) => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $s)));
+            $base = $norm($default);
+
+            return array_values(array_filter(array_map('trim', preg_split('/\R/u', $text) ?: []),
+                fn ($line) => $line !== '' && $norm($line) !== $base));
+        };
+        $lines = fn (string $lang) => [
+            ...$added((string) ($edits['intro_'.$lang] ?? ''), $lang === 'en' ? self::LETTER_INTRO_EN : self::LETTER_INTRO_RU),
+            ...$added((string) ($edits['closing_'.$lang] ?? ''), $lang === 'en' ? self::LETTER_CLOSING_EN : self::LETTER_CLOSING_RU),
+        ];
+        $extra = $lines('en') ?: $lines('ru');
+
+        return trim(implode("\n", array_filter([trim((string) $note), implode("\n", $extra)])));
+    }
+
     /**
      * Артикул для поставщика, если он не тот, что в карточке QuoteParts (там brand_article), —
      * системному поставщику примечанием к позиции: карточку под один запрос не поменять, а в

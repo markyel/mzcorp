@@ -57,14 +57,14 @@ class SupplierDispatchPanel extends Component
     public string $greetingEn = 'Hello {поставщик},';
 
     /** Вступительная фраза перед таблицей позиций (рус., редактируемая). */
-    public string $intro = 'Просим дать цену, наличие и срок поставки на следующие позиции:';
+    public string $intro = \App\Services\QuoteParts\QuotePartsRfqService::LETTER_INTRO_RU;
 
-    public string $introEn = 'Please provide the price, availability and lead time for the following items:';
+    public string $introEn = \App\Services\QuoteParts\QuotePartsRfqService::LETTER_INTRO_EN;
 
     /** Заключительная фраза после позиций (рус., редактируемая). */
-    public string $closing = 'Отвечайте, пожалуйста, на это письмо, сохраняя тему переписки.';
+    public string $closing = \App\Services\QuoteParts\QuotePartsRfqService::LETTER_CLOSING_RU;
 
-    public string $closingEn = 'Please reply to this email keeping the subject line unchanged.';
+    public string $closingEn = \App\Services\QuoteParts\QuotePartsRfqService::LETTER_CLOSING_EN;
 
     /** item_id => отредактированное название позиции для письма (рус. версия). */
     public array $editedNames = [];
@@ -1616,7 +1616,11 @@ class SupplierDispatchPanel extends Component
             }
         }
         try {
-            $rfq = app(\App\Services\QuoteParts\QuotePartsRfqService::class)->send($req, $quantities, $supplierIds, null, $this->note, $user, $drafts, routed: true, files: $files, notes: $notes, letters: $letters,
+            // Поставщикам в кабинете письма нет — дописанное во вступление и заключение идёт сообщением запроса.
+            $message = $letters === [] ? \App\Services\QuoteParts\QuotePartsRfqService::cabinetMessage($this->note, [
+                'intro_ru' => $this->intro, 'intro_en' => $this->introEn, 'closing_ru' => $this->closing, 'closing_en' => $this->closingEn,
+            ]) : $this->note;
+            $rfq = app(\App\Services\QuoteParts\QuotePartsRfqService::class)->send($req, $quantities, $supplierIds, null, $message, $user, $drafts, routed: true, files: $files, notes: $notes, letters: $letters,
                 explicitSupplierIds: $this->explicitAddresses($supplierIds), draftNames: $draftNames, asked: $asked);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('QuoteParts RFQ refused', ['request_id' => $req->id, 'offsystem' => $letters !== [], 'error' => $e->getMessage()]);

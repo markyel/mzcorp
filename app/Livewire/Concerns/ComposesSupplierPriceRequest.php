@@ -59,14 +59,14 @@ trait ComposesSupplierPriceRequest
     public string $greetingEn = 'Hello {поставщик},';
 
     /** Текст вопроса (вступление) — редактируемый, по языку письма. */
-    public string $intro = 'Просим дать цену, наличие и срок поставки на следующие позиции:';
+    public string $intro = QuotePartsRfqService::LETTER_INTRO_RU;
 
-    public string $introEn = 'Please provide the price, availability and lead time for the following items:';
+    public string $introEn = QuotePartsRfqService::LETTER_INTRO_EN;
 
     /** Закрывающая строка письма — редактируемая, по языку письма. */
-    public string $closing = 'Отвечайте, пожалуйста, на это письмо, сохраняя тему переписки.';
+    public string $closing = QuotePartsRfqService::LETTER_CLOSING_RU;
 
-    public string $closingEn = 'Please reply to this email keeping the subject line unchanged.';
+    public string $closingEn = QuotePartsRfqService::LETTER_CLOSING_EN;
 
     public string $note = '';
 
@@ -142,7 +142,9 @@ trait ComposesSupplierPriceRequest
             foreach (app(SupplierProcurementDispatchService::class)->askedRows($this->catalogInRequestOrder($cids), $this->letterEdits()) as $cid => $row) {
                 $asked['c:'.$cid] = $row;
             }
-            $rfq = app(QuotePartsRfqService::class)->send(null, $quantities, $supplierIds, $this->qpReplyBy ?: null, $this->note, auth()->user(), [], routed: true, files: $files, notes: $notes, letters: $letters, explicitSupplierIds: $explicit, asked: $asked);
+            // Поставщикам в кабинете письма нет — дописанное во вступление и заключение идёт сообщением запроса.
+            $message = $letters === [] ? QuotePartsRfqService::cabinetMessage($this->note, $this->letterEdits()) : $this->note;
+            $rfq = app(QuotePartsRfqService::class)->send(null, $quantities, $supplierIds, $this->qpReplyBy ?: null, $message, auth()->user(), [], routed: true, files: $files, notes: $notes, letters: $letters, explicitSupplierIds: $explicit, asked: $asked);
         } catch (Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('QuoteParts RFQ refused', ['procurement' => true, 'offsystem' => $letters !== [], 'error' => $e->getMessage()]);
 
