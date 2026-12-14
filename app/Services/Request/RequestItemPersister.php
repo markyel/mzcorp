@@ -142,6 +142,7 @@ class RequestItemPersister
         $others = $isReplyContext && $filtered['new'] !== [] ? ClientOtherRequests::of($existing) : collect();
         $ownText = $others->isNotEmpty() ? app(\App\Services\Mail\EmailTextCleanerService::class)->clientOwnText($message) : '';
         $refersOther = $others->isNotEmpty() && (ClientOtherRequests::refersToAnother($ownText) || ClientOtherRequests::referenced($ownText, $others) !== null);
+        $askedPhoto = null;
 
         foreach ($filtered['new'] as $item) {
             $suggestionStatus = null;
@@ -169,6 +170,22 @@ class RequestItemPersister
                 // Без артикула сходство по артикулу не работает: «Пульт управления лифтом» из ответа про пульт поз. 1
                 // добавлялся сразу (MZ2026-03621). Тот же вид товара уже в заявке — только предложением менеджеру.
                 if (trim((string) ($item['article'] ?? '')) === '' && ($like = self::sameKindOf((string) ($item['name'] ?? ''), $existingItems)) !== null) {
+                    // Мы просили фото, клиент прислал фото, а такая позиция в заявке одна — это её фото, а не новая
+                    // позиция (MZ2026-05496: «прошу его фото» → фото поста вызова поз. 1 стало предложением
+                    // «Пост вызова лифта (LOP)»). Фото — к позиции, предложения нет.
+                    $photoIds = self::photoIdsOf($item);
+                    if ($photoIds !== [] && $existingItems->filter(fn ($e) => self::sameKindOf((string) ($item['name'] ?? ''), collect([$e])) !== null)->count() === 1
+                        && ($askedPhoto ??= $this->weAskedForPhoto($existing, $message))) {
+                        $this->attachPhotos($like, $photoIds);
+                        $newCountSkipped++;
+                        Log::info('RequestItemPersister: reply photo bound to the asked position', [
+                            'email_message_id' => $message->id,
+                            'request_item_id' => $like->id,
+                            'name' => $item['name'] ?? null,
+                        ]);
+
+                        continue;
+                    }
                     $finalConfidence = min($finalConfidence, 0.6);
                     $item['suggestion_reason'] ??= 'В заявке уже есть похожая: поз. '.$like->position.' «'.\Illuminate\Support\Str::limit((string) $like->parsed_name, 60, '…', true).'»';
                 }
@@ -667,6 +684,63 @@ class RequestItemPersister
             Log::warning('RequestItemPersister: binding item photos failed', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
         }
     }
+
+    /** @return list<int> фото, из которых разбор взял позицию */
+    public static function photoIdsOf(array $item): array
+    {
+        return array_values(array_unique(array_filter(array_map('intval', array_merge([$item['email_attachment_id'] ?? null], (array) ($item['email_attachment_ids'] ?? []))))));
+    }
+
+    /** Наш текст просит фото / снимок: «прошу его фото», «пришлите фотографию шильдика», «сфотографируйте». */
+    public static function asksForPhoto(string $text): bool
+    {
+        return preg_match('/(?<!\p{L})(?:фот(?:о|ки|ку|ографи\p{L}*)|сфотограф\p{L}*|сним(?:ок|ки|ка))(?!\p{L})/iu', $text) === 1;
+    }
+
+    /** Наше последнее письмо клиенту перед этим ответом просило фото. */
+    private function weAskedForPhoto(Request $request, EmailMessage $reply): bool
+    {
+        try {
+            $ours = EmailMessage::query()
+                ->where('related_request_id', $request->id)
+                ->where('direction', \App\Enums\MailDirection::Outbound->value)
+                ->where('is_draft', false)
+                ->where('id', '<', $reply->id)
+                ->when($reply->sent_at, fn ($q) => $q->where('sent_at', '<=', $reply->sent_at))
+                ->orderByDesc('sent_at')
+                ->orderByDesc('id')
+                ->first();
+
+            return $ours !== null && self::asksForPhoto(app(\App\Services\Mail\EmailTextCleanerService::class)->clientOwnText($ours));
+        } catch (\Throwable $e) {
+            Log::warning('RequestItemPersister: photo request check failed', ['request_id' => $request->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /** Фото ответа — к позиции, если у неё своих ещё нет. */
+    private function attachPhotos(RequestItem $item, array $ids): void
+    {
+        if ($item->image_attachment_id !== null || $item->photos()->exists()) {
+            return;
+        }
+        if (count($ids) >= 2) {
+            $this->bindPhotos($item, $ids);
+
+            return;
+        }
+        try {
+            $ok = \App\Models\EmailAttachment::query()->whereIn('email_message_id', $item->request?->photoSourceMessageIds() ?? [])
+                ->bindablePhotos()->whereKey($ids[0])->exists();
+            if ($ok) {
+                $item->update(['image_attachment_id' => $ids[0]]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('RequestItemPersister: binding reply photo failed', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
+        }
+    }
+
     /** Название без слов стороны и положения: «Гребенка левая» и «Гребенка правая» — одна деталь в вариантах. */
     public static function withoutSide(string $name): string
     {

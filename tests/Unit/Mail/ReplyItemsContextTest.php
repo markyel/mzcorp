@@ -135,6 +135,23 @@ class ReplyItemsContextTest extends TestCase
         $this->assertFalse(RequestItemPersister::sameKindExists('Шуп', $this->existing()));
     }
 
+    public function test_our_request_for_a_photo_is_recognised(): void
+    {
+        $this->assertTrue(RequestItemPersister::asksForPhoto('прошу его фото'));
+        $this->assertTrue(RequestItemPersister::asksForPhoto('Пришлите, пожалуйста, фотографию шильдика.'));
+        $this->assertTrue(RequestItemPersister::asksForPhoto('Сфотографируйте плату с двух сторон'));
+        $this->assertTrue(RequestItemPersister::asksForPhoto('Нужен снимок маркировки'));
+        $this->assertFalse(RequestItemPersister::asksForPhoto('Фотоэлемент в наличии, КП во вложении'));
+        $this->assertFalse(RequestItemPersister::asksForPhoto('Уточните количество'));
+    }
+
+    public function test_photo_ids_of_a_parsed_item(): void
+    {
+        $this->assertSame([118997], RequestItemPersister::photoIdsOf(['email_attachment_id' => 118997, 'email_attachment_ids' => [118997]]));
+        $this->assertSame([5, 7], RequestItemPersister::photoIdsOf(['email_attachment_id' => null, 'email_attachment_ids' => [5, 7]]));
+        $this->assertSame([], RequestItemPersister::photoIdsOf(['name' => 'Пост вызова']));
+    }
+
     public function test_our_logo_and_promo_from_a_quoted_signature_are_not_client_photos(): void
     {
         $this->assertTrue(RequestItemParsingService::isOwnEmbeddedImage((object) ['content_id' => '<mylift-logo>', 'filename' => 'mylift-logo']));
