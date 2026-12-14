@@ -849,6 +849,15 @@ class PriceOffers extends Component
             ->where(fn ($q) => $q->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
                 // Карточка заявки: её запросы — и старше окна.
                 ->when($this->requestId !== null, fn ($q) => $q->orWhere('request_id', $this->requestId)))
+            // Карточка заявки: только запросы с её артикулами (и её собственные), не все ~2 тыс. снимков окна —
+            // вкладка «Поставщики» падала по памяти (MZ2026-04935, 14.12.2026). Чужие запросы по тем же артикулам
+            // остаются: по ним видно, кто уже ответил.
+            ->when($this->requestId !== null, fn ($q) => $q->where(function ($w) {
+                $w->where('request_id', $this->requestId);
+                foreach (array_keys($this->requestSkus) as $sku) {
+                    $w->orWhereRaw('snapshot::text like ?', ['%"'.addcslashes((string) $sku, '%_\\').'"%']);
+                }
+            }))
             ->get()
             // Снимок — объектом, который модель запоминает: «array» разбирал JSON при каждом обращении, а снимки
             // 1 311 запросов читают пять вычислений страницы (30.11.2026).

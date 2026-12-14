@@ -516,7 +516,10 @@ class SupplierDispatchPanel extends Component
         $ccEmail = app(\App\Services\Mail\SupplierCcInboxService::class)->inboxEmail();
         $ccMailboxIds = \App\Models\Mailbox::query()->whereRaw('LOWER(email) = ?', [$ccEmail])->pluck('id')->all() ?: [0];
 
+        // Без raw_source: письма с крупными вложениями весят десятки МБ — вкладка падала по памяти (MZ2026-04935,
+        // 6 писем, 66 МБ исходников, 14.12.2026).
         $messages = \App\Models\EmailMessage::query()
+            ->withoutRawSource()
             ->where('is_draft', false)
             ->where(function ($q) use ($inquiryIds, $ccMailboxIds) {
                 if ($inquiryIds !== []) {
