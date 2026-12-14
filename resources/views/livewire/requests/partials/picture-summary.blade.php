@@ -20,7 +20,8 @@
     $stateTone = ['paid' => 'chip-ok', 'invoiced' => 'chip-ok', 'invoiced_probably' => 'chip-ok', 'quoted' => 'chip-info', 'quoted_probably' => 'chip-info',
         'waiting_supplier' => 'chip-neutral', 'ask_more' => 'chip-warn', 'supplier_price' => 'chip-warn', 'chosen' => 'chip-warn', 'matched' => 'chip-ok', 'matched_noprice' => 'chip-warn', 'unmatched' => 'chip-warn'];
     $byState = $active->groupBy(fn ($x) => $stateShort[$x['state']] ?? $x['state_label']);
-    $removed = $positions->where('active', false)->count();
+    $suggested = $positions->where('active', false)->where('state', 'suggested')->count();
+    $removed = $positions->where('active', false)->where('state', '!=', 'suggested')->count();
     $addedLater = $active->where('added_later', true)->count();
     $party = ['we' => 'Мы', 'client' => 'Клиент', 'supplier' => 'Поставщик'];
     $to = ['we' => 'нам', 'client' => 'клиенту', 'supplier' => 'поставщику'];
@@ -55,9 +56,9 @@
                         <span class="chip {{ $stateTone[$list->first()['state']] ?? 'chip-neutral' }}">{{ $state }} {{ $list->count() }}</span>
                     @endforeach
                 </div>
-                @if($addedLater || $removed)
+                @if($addedLater || $suggested || $removed)
                     <div style="font-size: 12px; color: var(--fg-3); margin-top: 3px;">
-                        {{ collect([$addedLater ? 'добавлено позже '.$addedLater : null, $removed ? 'убрано '.$removed : null])->filter()->implode(' · ') }}
+                        {{ collect([$addedLater ? 'добавлено позже '.$addedLater : null, $suggested ? 'предложено, ждёт решения '.$suggested : null, $removed ? 'убрано '.$removed : null])->filter()->implode(' · ') }}
                     </div>
                 @endif
             </div>

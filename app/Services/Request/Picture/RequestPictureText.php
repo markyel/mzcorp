@@ -37,9 +37,12 @@ class RequestPictureText
         }
 
         $active = array_values(array_filter($p['positions'], fn ($x) => $x['active']));
-        $removed = array_values(array_filter($p['positions'], fn ($x) => ! $x['active']));
+        // Неактивная строка — либо убрана, либо предложена разбором и ждёт решения менеджера (MZ2026-05496: предложение
+        // «Пост вызова лифта (LOP)» значилось «убрана»).
+        $suggested = array_values(array_filter($p['positions'], fn ($x) => ! $x['active'] && ($x['state'] ?? null) === 'suggested'));
+        $removed = array_values(array_filter($p['positions'], fn ($x) => ! $x['active'] && ($x['state'] ?? null) !== 'suggested'));
         $lines[] = '';
-        $lines[] = 'ПОЗИЦИИ: в работе '.count($active).($removed !== [] ? ', убрано '.count($removed) : '');
+        $lines[] = 'ПОЗИЦИИ: в работе '.count($active).($suggested !== [] ? ', предложено '.count($suggested) : '').($removed !== [] ? ', убрано '.count($removed) : '');
         foreach ($active as $x) {
             $head = $x['n'].'. '.$x['name'].($x['article'] ? ' [арт. '.$x['article'].']' : '').($x['brand'] ? ' ('.$x['brand'].')' : '')
                 .' — '.self::num($x['qty']).' '.$x['unit'];
@@ -69,6 +72,9 @@ class RequestPictureText
             if ($sub !== []) {
                 $lines[] = '   '.implode('; ', $sub);
             }
+        }
+        foreach ($suggested as $x) {
+            $lines[] = '? '.$x['n'].'. '.$x['name'].' — предложена, ждёт решения менеджера · '.$x['origin']['text'];
         }
         foreach ($removed as $x) {
             $lines[] = '× '.$x['n'].'. '.$x['name'].' — убрана';
