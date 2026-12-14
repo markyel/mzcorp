@@ -50,6 +50,56 @@ class DialogStateTest extends TestCase
         $this->assertTrue($s->positions['P1']['gone']);
     }
 
+    public function test_answer_to_our_question_returns_the_turn_on_the_purchase_to_us(): void
+    {
+        // MZ2026-05496: «прошу его фото» → клиент прислал фото — ход по его покупке снова наш.
+        $s = new DialogState();
+        $this->buy($s, ['Пост вызова ПЛВ13-К1В0105 — 3 шт']);
+        $this->step($s, 1, 'we_client', 'прошу его фото', [
+            'events' => [['goal' => 'опознать', 'subjects' => ['P1'], 'purpose' => 'уточнить модель']], 'answers' => ['G1' => ['how' => 'встречная_цель']],
+        ]);
+        $this->assertSame([['клиент', 'мы'], ['клиент', 'мы']], array_map(fn ($o) => [$o['who'], $o['to']], $s->owed()));
+
+        $this->step($s, 2, 'client', 'Фото', [
+            'events' => [['goal' => 'раскрыть', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'полностью']],
+        ]);
+
+        $this->assertSame('вновь открыта', $s->goals['G1']['how']);
+        $this->assertSame([['мы', 'клиент', 'G1']], array_map(fn ($o) => [$o['who'], $o['to'], $o['goal_id']], $s->owed()));
+    }
+
+    public function test_cancel_instead_of_an_answer_to_our_question_does_not_return_the_turn(): void
+    {
+        // MZ2026-04064: уточнили артикул кнопки — клиент ответил «отбой».
+        $s = new DialogState();
+        $this->buy($s, ['кнопка вызова диспетчера']);
+        $this->step($s, 1, 'we_client', 'Артикул на фото не виден полностью, уточните', [
+            'events' => [['goal' => 'опознать', 'subjects' => ['P1'], 'purpose' => 'уточнить артикул']], 'answers' => ['G1' => ['how' => 'встречная_цель']],
+        ]);
+        $this->step($s, 2, 'client', 'Добрый день! По этой заявке отбой', [
+            'events' => [['goal' => 'изменить_предмет', 'op' => 'убрать', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'отказ']],
+            'positions_ops' => [['op' => 'убрать', 'id' => 'P1']],
+        ]);
+
+        $this->assertTrue($s->positions['P1']['gone'], '«отбой» — слово отказа');
+        $this->assertNotSame('вновь открыта', $s->goals['G1']['how']);
+        $this->assertSame([], $s->owed());
+    }
+
+    public function test_partial_answer_to_our_question_keeps_the_turn_with_the_client(): void
+    {
+        $s = new DialogState();
+        $this->buy($s, ['катушка']);
+        $this->step($s, 1, 'we_client', 'Какое напряжение и род тока?', [
+            'events' => [['goal' => 'опознать', 'subjects' => ['P1'], 'purpose' => 'подобрать катушку']], 'answers' => ['G1' => ['how' => 'встречная_цель']],
+        ]);
+        $this->step($s, 2, 'client', '220', [
+            'events' => [['goal' => 'раскрыть', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'частично', 'missing' => 'род тока']],
+        ]);
+
+        $this->assertSame('встречная_цель', $s->goals['G1']['how']);
+    }
+
     public function test_postponed_purchase_postpones_our_offer_instead_of_refusal(): void
     {
         $s = new DialogState();
