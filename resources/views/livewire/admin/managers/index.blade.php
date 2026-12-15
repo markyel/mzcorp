@@ -45,7 +45,7 @@
                     <th class="px-4 py-2 text-left">Роль</th>
                     <th class="px-4 py-2 text-left">Личный ящик</th>
                     <th class="px-4 py-2 text-left">Статус</th>
-                    <th class="px-4 py-2 text-right">Действия</th>
+                    <th class="px-4 py-2 text-right" style="width: 300px;">Действия</th>
                 </tr>
             </thead>
             <tbody>
@@ -83,7 +83,7 @@
                     @endphp
                     <tr wire:key="user-{{ $u->id }}" class="border-b border-border-subtle last:border-b-0 hover:bg-hover">
                         <td class="px-4 py-2">
-                            <div class="flex items-center gap-2.5">
+                            <div class="flex items-center gap-2.5" style="flex-wrap: wrap;">
                                 <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-200 text-fg-2 text-[10px] font-semibold">{{ $initials ?: '?' }}</span>
                                 <span class="text-fg-1 font-medium">{{ $u->name }}</span>
                                 {{-- Потолок сложности из карточки: РОПу видно, кто сейчас
@@ -92,6 +92,10 @@
                                     <span class="chip chip-info" title="В свободном распределении получает только заявки, где все позиции — M-артикулы">только M-артикулы</span>
                                 @elseif($u->max_complexity_level)
                                     <span class="chip chip-info" title="В свободном распределении получает заявки не сложнее указанного уровня">не сложнее: {{ mb_strtolower($u->max_complexity_level->label()) }}</span>
+                                @endif
+                                {{-- Личный график (WorkingHoursService): общий поток — только в эти часы. --}}
+                                @if($u->work_start && $u->work_end)
+                                    <span class="chip chip-neutral" title="Личные рабочие часы: общий поток с info приходит только в это время">{{ $u->work_start }}–{{ $u->work_end }}</span>
                                 @endif
                             </div>
                         </td>
@@ -114,7 +118,8 @@
                             @endif
                         </td>
                         <td class="px-4 py-2 text-right">
-                            <div class="inline-flex items-center gap-1.5">
+                            {{-- Кнопки переносятся, а не вылезают за таблицу (строка «недоступен до …» шире обычной). --}}
+                            <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px;">
                                 <a href="{{ route('managers.edit', $u) }}" class="btn btn-sm">Редактировать</a>
                                 @if($isArchived)
                                     <button type="button" wire:click="restore({{ $u->id }})"
