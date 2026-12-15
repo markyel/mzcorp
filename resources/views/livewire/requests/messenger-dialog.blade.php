@@ -151,10 +151,10 @@
                                     @foreach($atts as $i => $a)
                                         @php $url = route('messenger.file', ['message' => $m->id, 'index' => $i]); @endphp
                                         @if(str_starts_with((string) ($a['mime'] ?? ''), 'image/'))
-                                            <a href="{{ $url }}" target="_blank" rel="noopener">
-                                                <img src="{{ $url }}" alt="{{ $a['name'] }}" loading="lazy"
-                                                     style="width: 120px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-subtle);">
-                                            </a>
+                                            {{-- Встроенный просмотрщик, не новая вкладка. --}}
+                                            @include('partials.file-link', ['url' => $url, 'name' => (string) ($a['name'] ?? 'фото'), 'mime' => $a['mime'] ?? null, 'fileClass' => '',
+                                                'fileStyle' => 'display:block;',
+                                                'fileLabel' => '<img src="'.e($url).'" alt="'.e((string) ($a['name'] ?? 'фото')).'" loading="lazy" style="width:120px;height:90px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);display:block;">'])
                                         @else
                                             @include('partials.file-link', ['url' => $url, 'name' => (string) ($a['name'] ?? 'файл'), 'mime' => $a['mime'] ?? null, 'fileClass' => 'text-sky-700 hover:underline text-[12px]'])
                                         @endif

@@ -39,7 +39,15 @@
                     @if($atts)
                         <div class="flex flex-wrap gap-1.5 mt-1">
                             @foreach($atts as $i => $a)
-                                @include('partials.file-link', ['url' => route('messenger.file', ['message' => $m->id, 'index' => $i]), 'name' => (string) ($a['name'] ?? 'файл'), 'mime' => $a['mime'] ?? null, 'fileClass' => 'text-[11.5px] text-sky-700 hover:underline'])
+                                @php $fileUrl = route('messenger.file', ['message' => $m->id, 'index' => $i]); @endphp
+                                {{-- Фото — превью, как у фото в письмах: ссылка «photo.jpg» терялась (чат 545, MZ2026-05660). --}}
+                                @if(str_starts_with((string) ($a['mime'] ?? ''), 'image/'))
+                                    @include('partials.file-link', ['url' => $fileUrl, 'name' => (string) ($a['name'] ?? 'фото'), 'mime' => $a['mime'] ?? null, 'fileClass' => '',
+                                        'fileStyle' => 'display:block;',
+                                        'fileLabel' => '<img src="'.e($fileUrl).'" alt="'.e((string) ($a['name'] ?? 'фото')).'" loading="lazy" style="width:160px;height:120px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);display:block;">'])
+                                @else
+                                    @include('partials.file-link', ['url' => $fileUrl, 'name' => (string) ($a['name'] ?? 'файл'), 'mime' => $a['mime'] ?? null, 'fileClass' => 'text-[11.5px] text-sky-700 hover:underline'])
+                                @endif
                             @endforeach
                         </div>
                     @elseif($files)
