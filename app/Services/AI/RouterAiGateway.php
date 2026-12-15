@@ -50,8 +50,18 @@ class RouterAiGateway
     }
 
     /**
-     * Сбой RouterAI: нет ответа (соединение, таймаут) или нет денег (402) — пауза сразу; 5xx/429 — со второго подряд.
-     * Прочие ошибки (400 «модель не принимает параметр», пустой ответ) — проблема запроса, не канала.
+     * Таймаут после начала ответа: cURL 28 «Operation timed out after 120002 milliseconds with 1320 bytes received» —
+     * соединение есть, модель не успела. «with 0 bytes received», «Connection timed out», «Resolving timed out» — канала нет.
+     */
+    public static function slowAnswer(string $why): bool
+    {
+        return preg_match('/Operation timed out after \d+ milliseconds with ([1-9]\d*) (?:out of \d+ )?bytes received/i', $why) === 1;
+    }
+
+    /**
+     * Сбой RouterAI: нет ответа (соединение, таймаут без ответа) или нет денег (402) — пауза сразу; 5xx/429 — со
+     * второго подряд. Прочие ошибки (400 «модель не принимает параметр», пустой ответ, медленный ответ) — проблема
+     * запроса, не канала.
      */
     public static function recordFailure(?Response $response, string $why): void
     {
@@ -60,6 +70,12 @@ class RouterAiGateway
             // RouterAI, потом шёл в обход; баланс общий с соседним проектом — пополнят, через паузу RouterAI снова в деле.
             $noMoney = $response?->status() === 402;
             if ($response !== null && ! $noMoney && ! ($response->serverError() || $response->status() === 429)) {
+                return;
+            }
+            // RouterAI ответил, а модель не успела за таймаут — медленный запрос (письмо с 18 фото), а не упавший
+            // канал: всех в резерв не шлём. 15.12.2026 так 41 раз за день весь разбор на 5 минут уходил в резерв
+            // (polza пуст, у Reg.cloud 20 запросов в минуту) — заявки заводились без позиций (MZ2026-05652).
+            if ($response === null && self::slowAnswer($why)) {
                 return;
             }
             if ($response !== null && ! $noMoney) {

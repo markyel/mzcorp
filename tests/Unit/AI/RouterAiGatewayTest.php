@@ -206,6 +206,23 @@ class RouterAiGatewayTest extends TestCase
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'ai3.test'));
     }
 
+    public function test_slow_answer_does_not_trip_the_breaker_but_no_answer_does(): void
+    {
+        // 15.12.2026: RouterAI начал отвечать, модель не успела за 120 с — это медленный запрос, а не упавший канал.
+        \Illuminate\Support\Facades\Cache::flush();
+        $slow = 'cURL error 28: Operation timed out after 120002 milliseconds with 1320 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://routerai.ru/api/v1/chat/completions';
+        $this->assertTrue(RouterAiGateway::slowAnswer($slow));
+        RouterAiGateway::recordFailure(null, $slow);
+        RouterAiGateway::recordFailure(null, $slow);
+        $this->assertFalse(RouterAiGateway::isDown());
+
+        $this->assertFalse(RouterAiGateway::slowAnswer('cURL error 28: Operation timed out after 120000 milliseconds with 0 bytes received'));
+        $this->assertFalse(RouterAiGateway::slowAnswer('cURL error 28: Resolving timed out after 5000 milliseconds'));
+        $this->assertFalse(RouterAiGateway::slowAnswer('cURL error 28: Connection timed out after 10001 milliseconds'));
+        RouterAiGateway::recordFailure(null, 'cURL error 28: Operation timed out after 120000 milliseconds with 0 bytes received');
+        $this->assertTrue(RouterAiGateway::isDown());
+    }
+
     public function test_request_errors_do_not_trip_the_breaker(): void
     {
         \Illuminate\Support\Facades\Cache::flush();
