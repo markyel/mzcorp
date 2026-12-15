@@ -40,12 +40,11 @@
         <table class="w-full text-[13px]">
             <thead>
                 <tr class="text-[10.5px] uppercase tracking-wider text-fg-3 font-semibold border-b border-border-subtle">
-                    <th class="px-4 py-2 text-left">Имя</th>
-                    <th class="px-4 py-2 text-left">Email</th>
+                    <th class="px-4 py-2 text-left">Имя · email</th>
                     <th class="px-4 py-2 text-left">Роль</th>
                     <th class="px-4 py-2 text-left">Личный ящик</th>
                     <th class="px-4 py-2 text-left">Статус</th>
-                    <th class="px-4 py-2 text-right" style="width: 300px;">Действия</th>
+                    <th class="px-4 py-2 text-right">Действия</th>
                 </tr>
             </thead>
             <tbody>
@@ -72,6 +71,9 @@
                             ! $personal => ['—', 'text-fg-3'],
                             ! $personal->is_active => ['отвязан', 'text-amber-700'],
                             $personal->last_error_at && (! $personal->last_synced_at || $personal->last_error_at > $personal->last_synced_at) => ['ошибка sync', 'text-red-700'],
+                            // Ящик на тот же адрес, что и логин, — просто «подключён»: адрес уже виден под именем
+                            // (двойной адрес раздувал таблицу шире карточки).
+                            mb_strtolower($personal->email) === mb_strtolower($u->email) => ['подключён', 'text-emerald-700'],
                             default => [$personal->email, 'text-emerald-700'],
                         };
                         $isArchived = $u->archived_at !== null;
@@ -83,23 +85,27 @@
                     @endphp
                     <tr wire:key="user-{{ $u->id }}" class="border-b border-border-subtle last:border-b-0 hover:bg-hover">
                         <td class="px-4 py-2">
-                            <div class="flex items-center gap-2.5" style="flex-wrap: wrap;">
-                                <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-200 text-fg-2 text-[10px] font-semibold">{{ $initials ?: '?' }}</span>
-                                <span class="text-fg-1 font-medium">{{ $u->name }}</span>
-                                {{-- Потолок сложности из карточки: РОПу видно, кто сейчас
-                                     получает только простой поток (ManagerComplexityGate). --}}
-                                @if($u->only_internal_sku_requests)
-                                    <span class="chip chip-info" title="В свободном распределении получает только заявки, где все позиции — M-артикулы">только M-артикулы</span>
-                                @elseif($u->max_complexity_level)
-                                    <span class="chip chip-info" title="В свободном распределении получает заявки не сложнее указанного уровня">не сложнее: {{ mb_strtolower($u->max_complexity_level->label()) }}</span>
-                                @endif
-                                {{-- Личный график (WorkingHoursService): общий поток — только в эти часы. --}}
-                                @if($u->work_start && $u->work_end)
-                                    <span class="chip chip-neutral" title="Личные рабочие часы: общий поток с info приходит только в это время">{{ $u->work_start }}–{{ $u->work_end }}</span>
-                                @endif
+                            <div style="display: flex; align-items: flex-start; gap: 10px;">
+                                <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-200 text-fg-2 text-[10px] font-semibold" style="flex-shrink: 0; margin-top: 1px;">{{ $initials ?: '?' }}</span>
+                                <div style="min-width: 0;">
+                                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                                        <span class="text-fg-1 font-medium" style="white-space: nowrap;">{{ $u->name }}</span>
+                                        {{-- Потолок сложности из карточки: РОПу видно, кто сейчас
+                                             получает только простой поток (ManagerComplexityGate). --}}
+                                        @if($u->only_internal_sku_requests)
+                                            <span class="chip chip-info" title="В свободном распределении получает только заявки, где все позиции — M-артикулы">только M-артикулы</span>
+                                        @elseif($u->max_complexity_level)
+                                            <span class="chip chip-info" title="В свободном распределении получает заявки не сложнее указанного уровня">не сложнее: {{ mb_strtolower($u->max_complexity_level->label()) }}</span>
+                                        @endif
+                                        {{-- Личный график (WorkingHoursService): общий поток — только в эти часы. --}}
+                                        @if($u->work_start && $u->work_end)
+                                            <span class="chip chip-neutral" title="Личные рабочие часы: общий поток с info приходит только в это время">{{ $u->work_start }}–{{ $u->work_end }}</span>
+                                        @endif
+                                    </div>
+                                    <div class="mono text-fg-3 text-[11.5px]" style="margin-top: 1px;">{{ $u->email }}</div>
+                                </div>
                             </div>
                         </td>
-                        <td class="px-4 py-2 mono text-fg-2 text-[12px]">{{ $u->email }}</td>
                         <td class="px-4 py-2">{{ $roleLabel }}</td>
                         <td class="px-4 py-2 mono text-[12px] {{ $personalChip[1] }}">{{ $personalChip[0] }}</td>
                         <td class="px-4 py-2">
@@ -117,10 +123,9 @@
                                 <span class="chip chip-ok"><span class="dot"></span>активен</span>
                             @endif
                         </td>
-                        <td class="px-4 py-2 text-right">
-                            {{-- Кнопки переносятся, а не вылезают за таблицу (строка «недоступен до …» шире обычной). --}}
-                            <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px;">
-                                <a href="{{ route('managers.edit', $u) }}" class="btn btn-sm">Редактировать</a>
+                        <td class="px-4 py-2 text-right" style="white-space: nowrap;">
+                            <div class="inline-flex items-center gap-1.5">
+                                <a href="{{ route('managers.edit', $u) }}" class="btn btn-sm">Изменить</a>
                                 @if($isArchived)
                                     <button type="button" wire:click="restore({{ $u->id }})"
                                             wire:confirm="Восстановить «{{ $u->name }}»?"
@@ -148,7 +153,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="px-4 py-8 text-center text-fg-3 text-sm">
+                        <td colspan="5" class="px-4 py-8 text-center text-fg-3 text-sm">
                             @if($search !== '')
                                 Никого не нашли по запросу «{{ $search }}».
                             @else
