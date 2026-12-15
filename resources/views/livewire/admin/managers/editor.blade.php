@@ -100,6 +100,34 @@
                     </div>
                 </div>
             </div>
+
+            {{-- Личный график: общий поток с info в нерабочие часы менеджера идёт тем, кто работает.
+                 См. App\Services\Request\WorkingHoursService. --}}
+            <div class="pt-2 border-t border-border-subtle">
+                <label class="block text-[12px] uppercase tracking-wider text-fg-3 font-semibold mb-1">
+                    Рабочие часы
+                </label>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <select wire:model.live="workStart"
+                            class="w-[170px] h-[34px] pl-3 pr-8 border border-border rounded-md bg-surface text-[13px] outline-none focus:border-[var(--sky-500)]">
+                        <option value="">как у организации</option>
+                        @foreach($hourOptions as $value => $label)
+                            <option value="{{ $value }}">с {{ $label }}</option>
+                        @endforeach
+                    </select>
+                    <select wire:model.live="workEnd"
+                            class="w-[170px] h-[34px] pl-3 pr-8 border border-border rounded-md bg-surface text-[13px] outline-none focus:border-[var(--sky-500)]">
+                        <option value="">как у организации</option>
+                        @foreach($hourOptions as $value => $label)
+                            <option value="{{ $value }}">до {{ $label }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                @error('workStart') <div class="text-red-700 text-[12px] mt-1">{{ $message }}</div> @enderror
+                <div class="text-[11.5px] text-fg-3 mt-1">
+                    У организации — {{ $orgHours }} (меняется в «Настройках»). Общий поток с info приходит менеджеру только в его рабочие часы; если не работает никто — всем. Письма в личный ящик и заявки-близнецы приходят в любое время.
+                </div>
+            </div>
         @endif
 
         <div class="grid grid-cols-2 gap-3 pt-2 border-t border-border-subtle">

@@ -67,6 +67,9 @@ class User extends Authenticatable
         // См. App\Services\Request\ManagerComplexityGate.
         'max_complexity_level',
         'only_internal_sku_requests',
+        // Личный график «ЧЧ:ММ»; NULL — как у организации. См. App\Services\Request\WorkingHoursService.
+        'work_start',
+        'work_end',
         // Персональный порядок писем в табе «Переписка»: 'asc' (старые сверху)
         // или 'desc' (новые сверху). Применяется ко всем заявкам пользователя.
         'thread_sort_order',

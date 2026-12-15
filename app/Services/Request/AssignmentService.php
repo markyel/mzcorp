@@ -197,11 +197,14 @@ class AssignmentService
                 );
             }
 
-            $share = $this->pickProportionalManager($managers);
+            // Общий поток — тем, у кого сейчас рабочие часы (никого — всем); «поровну» внутри отрезка дня с тем же
+            // составом работающих (WorkingHoursService, решение заказчика 15.12.2026).
+            $segment = app(WorkingHoursService::class)->segment($managers);
+            $share = $this->pickProportionalManager($segment['duty']->isNotEmpty() ? $segment['duty'] : $managers, $segment['ranges']);
             $manager = $share['user'] ?? null;
             $reason = $share
                 ? 'auto_proportional:'.json_encode(
-                    ['share' => $share['shares'], 'today' => $share['today']],
+                    ['share' => $share['shares'], 'today' => $share['today'], 'hours' => $segment['label']],
                     JSON_UNESCAPED_UNICODE,
                 )
                 : 'auto_proportional';
@@ -224,7 +227,9 @@ class AssignmentService
                 JSON_UNESCAPED_UNICODE,
             );
         } else {
-            $rr = $this->pickBalancedManager($request, $managers);
+            // Балансировка — среди тех, у кого сейчас рабочие часы (никого — среди всех).
+            $duty = app(WorkingHoursService::class)->segment($managers)['duty'];
+            $rr = $this->pickBalancedManager($request, $duty->isNotEmpty() ? $duty : $managers);
             $manager = $rr['user'] ?? null;
             // Сохраняем скорость закрытия / получено сегодня / капасити-вес в
             // reason — РОПу видно, почему именно этому менеджеру (детерминир.).
@@ -905,13 +910,15 @@ class AssignmentService
                 ->orWhere('reason', 'like', 'auto_twin%'));
     }
 
-    private function pickProportionalManager(Collection $managers): ?array
+    /** @param  list<array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon}>|null  $ranges  за какие часы сегодня считать «поровну»; null — весь день */
+    private function pickProportionalManager(Collection $managers, ?array $ranges = null): ?array
     {
         if ($managers->isEmpty()) {
             return null;
         }
 
         $ids = $managers->pluck('id');
+        $ranges ??= [[now()->startOfDay(), now()->endOfDay()]];
 
         // Считаем ТОЛЬКО то, что раздали сами: заявка с личного ящика остаётся
         // за владельцем, к пропорции она отношения не имеет. Иначе менеджер, к
@@ -920,7 +927,11 @@ class AssignmentService
         // должен избегать. Учитываем и близнецов: они приходят с общего потока
         // и по правилу садятся на того же менеджера, значит долю занимают.
         $todayByUser = $this->distributedAssignments($ids)
-            ->where('assigned_at', '>=', now()->startOfDay())
+            ->where(function ($q) use ($ranges) {
+                foreach ($ranges as [$from, $to]) {
+                    $q->orWhere(fn ($w) => $w->where('assigned_at', '>=', $from)->where('assigned_at', '<', $to));
+                }
+            })
             ->groupBy('user_id')
             ->selectRaw('user_id, COUNT(*) AS today')
             ->pluck('today', 'user_id');

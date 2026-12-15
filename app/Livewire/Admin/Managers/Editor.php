@@ -5,6 +5,7 @@ namespace App\Livewire\Admin\Managers;
 use App\Enums\ComplexityLevel;
 use App\Enums\Role as RoleEnum;
 use App\Models\User;
+use App\Services\Request\WorkingHoursService;
 use Livewire\Attributes\Validate;
 use Livewire\Component;
 
@@ -65,6 +66,11 @@ class Editor extends Component
     /** Жёсткий режим: только заявки, где все позиции пришли M-артикулом. */
     public bool $onlyInternalSku = false;
 
+    /** Личный график «ЧЧ:ММ»; оба пустые — как у организации. См. WorkingHoursService. */
+    public string $workStart = '';
+
+    public string $workEnd = '';
+
     public function mount(?User $user = null): void
     {
         if ($user && $user->exists) {
@@ -75,6 +81,8 @@ class Editor extends Component
             $this->loadWeight = (int) ($user->load_weight ?? 100);
             $this->maxComplexityLevel = $user->max_complexity_level?->value ?? '';
             $this->onlyInternalSku = (bool) $user->only_internal_sku_requests;
+            $this->workStart = (string) ($user->work_start ?? '');
+            $this->workEnd = (string) ($user->work_end ?? '');
 
             // Защита: не-админ не может открывать страницу редактирования
             // admin-юзера. РОП/директор не должны даже видеть, что такой есть.
@@ -134,6 +142,15 @@ class Editor extends Component
             }
         }
 
+        // Личный график: оба поля пустые (как у организации) или оба заданы и начало раньше конца.
+        $start = WorkingHoursService::minutes($this->workStart);
+        $end = WorkingHoursService::minutes($this->workEnd);
+        if (($this->workStart !== '' || $this->workEnd !== '') && ($start === null || $end === null || $end <= $start)) {
+            $this->addError('workStart', 'Укажите начало и конец рабочего дня (начало раньше конца) или оставьте оба поля «как у организации».');
+
+            return null;
+        }
+
         // Уникальность email — отдельной проверкой, чтобы корректно учитывать
         // edit (исключить текущую запись из уникальности).
         $duplicate = User::query()
@@ -179,6 +196,8 @@ class Editor extends Component
                 'load_weight' => $this->loadWeight,
                 'max_complexity_level' => $this->complexityLimitValue(),
                 'only_internal_sku_requests' => $this->onlyInternalSku,
+                'work_start' => $this->workStart !== '' ? $this->workStart : null,
+                'work_end' => $this->workEnd !== '' ? $this->workEnd : null,
             ]);
             if ($this->password !== '') {
                 $user->password = $this->password; // hash через cast
@@ -198,6 +217,8 @@ class Editor extends Component
             'load_weight' => $this->loadWeight,
             'max_complexity_level' => $this->complexityLimitValue(),
             'only_internal_sku_requests' => $this->onlyInternalSku,
+            'work_start' => $this->workStart !== '' ? $this->workStart : null,
+            'work_end' => $this->workEnd !== '' ? $this->workEnd : null,
         ]);
         $user->assignRole($this->role);
 
@@ -218,9 +239,13 @@ class Editor extends Component
 
     public function render()
     {
+        [$orgStart, $orgEnd] = app(WorkingHoursService::class)->organization();
+
         return view('livewire.admin.managers.editor', [
             'roles' => $this->availableRoles(),
             'complexityLevels' => ComplexityLevel::cases(),
+            'hourOptions' => WorkingHoursService::options(),
+            'orgHours' => WorkingHoursService::hhmm($orgStart).'–'.WorkingHoursService::hhmm($orgEnd),
         ]);
     }
 }

@@ -129,6 +129,22 @@ class Index extends Component
                     \App\Services\Request\AssignmentService::MODE_PROPORTIONAL => 'пропорциональный (по проценту нагрузки)',
                 ],
             ],
+            \App\Services\Request\WorkingHoursService::SETTING_START => [
+                'group' => 'Распределение заявок',
+                'label' => 'Рабочие часы организации: начало',
+                'help' => 'Общий поток с info раздаётся тем, у кого сейчас рабочие часы; если не работает никто (ночь, выходной) — всем. У менеджера в карточке можно задать личный график (например, 07–16), иначе действует этот. Поровну делится внутри часов с одним составом: в общие часы — по заявкам этих часов, ранние и поздние — между теми, кто тогда работает. Письма в личный ящик и близнецы уходят своему менеджеру в любое время.',
+                'type' => AppSetting::TYPE_STRING,
+                'default' => \App\Services\Request\WorkingHoursService::DEFAULT_START,
+                'options' => \App\Services\Request\WorkingHoursService::options(),
+            ],
+            \App\Services\Request\WorkingHoursService::SETTING_END => [
+                'group' => 'Распределение заявок',
+                'label' => 'Рабочие часы организации: конец',
+                'help' => 'До этого времени (не включая) — рабочие часы организации.',
+                'type' => AppSetting::TYPE_STRING,
+                'default' => \App\Services\Request\WorkingHoursService::DEFAULT_END,
+                'options' => \App\Services\Request\WorkingHoursService::options(),
+            ],
             \App\Services\Request\AssignmentService::SETTING_TWIN_MODE => [
                 'group' => 'Распределение заявок',
                 'label' => 'Близнецы: как опознаём (пропорциональный режим)',
