@@ -336,6 +336,48 @@ class BotConversationTest extends TestCase
         $this->assertStringContainsString('Передали менеджеру', $this->send('OTIS GEN2'));
     }
 
+    public function test_photo_after_a_live_question_and_a_clarification_notice_goes_to_the_request(): void
+    {
+        // Чат 545, MZ2026-05660 (15.12.2026): менеджер спросил в живом чате и завершил его, бот написал «нужно уточнение,
+        // ответить можно здесь», клиент прислал фото — бот спросил «Куда отправить?», и фото до заявки не дошло.
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $chat = MessengerChat::create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77', 'email' => 'a@b.ru', 'email_verified_at' => now()]);
+        $rid = \Illuminate\Support\Facades\DB::table('requests')->insertGetId(['internal_code' => 'MZ2026-05660', 'messenger_chat_id' => $chat->id, 'created_at' => now()]);
+        $chat->stateSet('active_request_id', $rid);
+        $chat->save();
+        \App\Models\MessengerMessage::create(['messenger_chat_id' => $chat->id, 'request_id' => $rid, 'direction' => 'out', 'kind' => 'live', 'text' => 'Сообщите модель лифта и ещё фото']);
+        \App\Models\MessengerMessage::create(['messenger_chat_id' => $chat->id, 'request_id' => $rid, 'direction' => 'out', 'kind' => 'notify', 'text' => 'Нужно уточнение', 'meta' => ['status' => 'awaiting_client_clarification']]);
+
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->once()->withArgs(fn ($c, $r, $text, $files) => $r->id === $rid && count($files) === 1);
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+
+        $this->messenger->sent = [];
+        app(BotConversationService::class)->handle(new BotUpdate(MessengerChannel::Telegram, (string) ++$this->updateNo, '77', '77',
+            text: '', files: [['kind' => 'photo', 'ref' => 'p1', 'name' => null, 'mime' => 'image/jpeg', 'size' => 1000]]));
+        $out = implode("\n", array_column($this->messenger->sent, 'html'));
+
+        $this->assertStringContainsString('Передали менеджеру по заявке <b>MZ2026-05660</b>', $out);
+        $this->assertStringNotContainsString('Куда отправить', $out);
+    }
+
+    public function test_only_a_clarification_notice_also_opens_the_conversation(): void
+    {
+        $chat = MessengerChat::create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77', 'email' => 'a@b.ru', 'email_verified_at' => now()]);
+        $rid = \Illuminate\Support\Facades\DB::table('requests')->insertGetId(['internal_code' => 'M-2026-50009', 'messenger_chat_id' => $chat->id, 'created_at' => now()]);
+        $chat->stateSet('active_request_id', $rid);
+        $chat->save();
+        \App\Models\MessengerMessage::create(['messenger_chat_id' => $chat->id, 'request_id' => $rid, 'direction' => 'out', 'kind' => 'notify', 'text' => 'КП готово', 'meta' => ['status' => 'quoted']]);
+        // Уведомление о КП — не вопрос: текст не уходит менеджеру без спроса.
+        $this->assertStringContainsString('Куда отправить', $this->send('спасибо, посмотрим'));
+
+        \App\Models\MessengerMessage::create(['messenger_chat_id' => $chat->id, 'request_id' => $rid, 'direction' => 'out', 'kind' => 'notify', 'text' => 'Нужно уточнение', 'meta' => ['status' => 'awaiting_client_clarification']]);
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->once()->withArgs(fn ($c, $r, $text) => $r->id === $rid && $text === 'Лифт OTIS, 4 троса');
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+        $this->assertStringContainsString('Передали менеджеру', $this->send('Лифт OTIS, 4 троса'));
+    }
+
     /** MZ2026-00881, 10.11.2026: артикулы после КП менеджера уходили ему в старую заявку вместо цены. */
     private function chatInConversation(): array
     {

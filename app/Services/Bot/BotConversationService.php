@@ -728,6 +728,20 @@ class BotConversationService
             }
         }
 
+        // Идёт разговор с менеджером по заявке — фото и файлы ему же, как и текст (без «Куда отправить?»).
+        if ($awaiting !== 'draft' && ($ongoing = $this->ongoingConversation($chat)) !== null) {
+            [$stored, $notes] = $this->downloadAll($chat, $u->files, 'bot-thread');
+            $this->thread->fromClient($chat, $ongoing, $u->text, $stored);
+            $chat->stateSet('active_request_id', $ongoing->id);
+            $chat->save();
+            if (! $sameAlbum || $notes !== []) {
+                $this->say($chat, implode("\n", $notes).($notes !== [] ? "\n" : '')
+                    .'✅ Передали менеджеру по заявке <b>'.e((string) $ongoing->internal_code).'</b>. Ответ придёт сюда.');
+            }
+
+            return;
+        }
+
         // Не в черновике, а заявки уже есть — спросим, куда: менеджеру или в новую.
         if ($awaiting !== 'draft' && BotThreadService::openRequests($chat)->isNotEmpty()) {
             [$stored, $notes] = $this->downloadAll($chat, $u->files, 'bot-thread');
@@ -894,9 +908,14 @@ class BotConversationService
             // В часовом поясе приложения: createFromTimestamp даёт UTC, а время в базе — московское.
             $since = now()->setTimestamp($menuAt);
         }
+        // Менеджер писал по заявке — из карточки (manager) или в живом чате (live), — либо бот сам попросил
+        // уточнение («Ответить можно здесь»): ответ клиента — туда же (чат 545, MZ2026-05660: вопрос в живом чате,
+        // клиент прислал фото после «нужно уточнение», а бот спросил «Куда отправить?», и фото не дошло).
         $recent = MessengerMessage::query()
             ->where('messenger_chat_id', $chat->id)->where('request_id', $activeId)
-            ->where('kind', 'manager')->where('created_at', '>', $since)
+            ->where('created_at', '>', $since)
+            ->where(fn ($q) => $q->whereIn('kind', ['manager', 'live'])
+                ->orWhere(fn ($n) => $n->where('kind', 'notify')->where('meta->status', \App\Enums\RequestStatus::AwaitingClientClarification->value)))
             ->exists();
 
         return $recent ? $this->ownRequest($chat, $activeId) : null;
