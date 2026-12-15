@@ -632,6 +632,15 @@ final class DialogState
                 $live = array_filter(self::pOf($p['subjects']), fn ($s) => isset($this->positions[$s]) && ! $this->positions[$s]['gone']);
                 if ($pid !== $cid && ! $p['closed'] && $p['how'] === 'встречная_цель' && $p['by'] === $c['msg']
                     && $p['sender'] !== $c['sender'] && $p['party'] === $c['party'] && ($live !== [] || self::pOf($p['subjects']) === [])) {
+                    // Встречной было наше предложение («КП с аналогом — проверьте, подойдёт ли»), и клиент его принял —
+                    // покупка исполнена, а не снова наш ход (MZ2026-04922). Просьба счёта на принятое КП — наоборот,
+                    // снова наш ход: счёт.
+                    if ($c['goal'] === 'продать' && $p['goal'] === 'приобрести') {
+                        [$this->goals[$pid]['how'], $this->goals[$pid]['missing'], $this->goals[$pid]['by']] = ['полностью', null, $no];
+                        $this->log[] = "{$pid} исполнена: клиент принял наше предложение {$cid}";
+
+                        continue;
+                    }
                     [$this->goals[$pid]['how'], $this->goals[$pid]['missing'], $this->goals[$pid]['by']] = ['вновь открыта', "ответ на встречную {$cid} в #{$no}", $no];
                     $this->log[] = "{$pid} вновь открыта: ответ на встречную {$cid}";
                 }
@@ -681,6 +690,15 @@ final class DialogState
             // не открыла «получить_оплату» (MZ2026-04177: счёт был только вложенным файлом).
             $paid = array_filter($goals, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент' && $g['party'] === $party
                 && $g['by'] === $no && $g['how'] === 'полностью');
+            // Счёт на просьбу счёта — ответ и на покупку, даже если файл счёта не распознан документом (MZ2026-04079,
+            // 04971: «купить M09522 и выставить счёт» — счёт выставлен, а «приобрести» висело нашим долгом).
+            if (! $hasInvoice && $paid !== []) {
+                foreach ($goals as $gid => $g) {
+                    if ($g['goal'] === 'приобрести' && $g['sender'] === 'клиент' && $unanswered($g, $gid) && in_array($g['how'], ['', 'вновь открыта'], true)) {
+                        $link($gid, 'полностью', 'счёт на просьбу счёта — ответ и на покупку');
+                    }
+                }
+            }
             $awaiting = array_filter($goals, fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === $party && self::isOpen($g));
             if ($paid !== [] && $awaiting === []) {
                 $subjects = array_values(array_unique(array_merge(...array_map(fn ($g) => $g['subjects'], array_values($paid)))));
@@ -905,6 +923,9 @@ final class DialogState
 
             case 'invoice':
                 $this->answer($no, fn ($g) => $g['goal'] === 'оплатить' && $g['sender'] === 'клиент', 'полностью', 'счёт выставлен');
+                // Счёт — ответ и на покупку клиента, на которую ещё не ответили (MZ2026-04849: счёт после смены количества).
+                $this->answer($no, fn ($g) => $g['goal'] === 'приобрести' && $g['sender'] === 'клиент' && $g['party'] === 'клиент'
+                    && in_array($g['how'], ['', 'вновь открыта'], true), 'полностью', 'счёт выставлен — ответ на покупку');
                 if (! $this->hasOpen(fn ($g) => $g['goal'] === 'получить_оплату' && $g['sender'] === 'мы' && $g['party'] === 'клиент')) {
                     $this->open($no, 'мы', 'получить_оплату', ['request'], 'клиент', array_filter(['счёт'.(isset($p['invoice']) ? ' №'.$p['invoice'] : '')]));
                 } else {

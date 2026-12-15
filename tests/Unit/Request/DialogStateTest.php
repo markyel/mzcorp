@@ -68,6 +68,37 @@ class DialogStateTest extends TestCase
         $this->assertSame([['мы', 'клиент', 'G1']], array_map(fn ($o) => [$o['who'], $o['to'], $o['goal_id']], $s->owed()));
     }
 
+    public function test_accepted_offer_with_our_question_fulfils_the_purchase_instead_of_returning_the_turn(): void
+    {
+        // MZ2026-04922: КП с аналогом и «проверьте, подходит ли» — клиент согласился и просит счёт.
+        $s = new DialogState();
+        $this->buy($s, ['ремень привода — 3 м']);
+        $this->step($s, 1, 'we_client', 'КП с ремнём шаг 8 мм, проверьте, подойдёт ли', [
+            'events' => [['goal' => 'продать', 'subjects' => ['P1']]], 'answers' => ['G1' => ['how' => 'встречная_цель']],
+            'kp_map' => [['line' => 1, 'to' => 'P1']],
+        ], ['КП 376500: 1) M00342 Ремень — 3 м']);
+        $this->step($s, 2, 'client', 'Подходит, выставьте счёт', [
+            'events' => [['goal' => 'оплатить', 'subjects' => ['request']]], 'answers' => ['G2' => ['how' => 'полностью']],
+        ]);
+
+        $this->assertSame('полностью', $s->goals['G1']['how']);
+        $this->assertSame([['мы', 'клиент', 'G3']], array_map(fn ($o) => [$o['who'], $o['to'], $o['goal_id']], $s->owed()));
+    }
+
+    public function test_invoice_on_a_request_for_invoice_answers_the_purchase_too(): void
+    {
+        // MZ2026-04079: «купить M09522 2 шт и выставить счёт» — счёт выставлен, файл не распознан документом.
+        $s = new DialogState();
+        $this->step($s, 0, 'client', 'Прошу выставить счёт на M09522 — 2 шт', [
+            'events' => [['goal' => 'приобрести', 'subjects' => ['P1']], ['goal' => 'оплатить', 'subjects' => ['P1']]],
+            'positions_ops' => [['op' => 'добавить', 'name' => 'M09522', 'qty' => '2 шт']],
+        ]);
+        $this->step($s, 1, 'we_client', 'Счёт во вложении', ['events' => [['goal' => 'получить_оплату', 'subjects' => ['P1']]], 'answers' => ['G2' => ['how' => 'полностью']]]);
+
+        $this->assertSame('полностью', $s->goals['G1']['how']);
+        $this->assertSame(['клиент'], array_values(array_unique(array_column($s->owed(), 'who'))));
+    }
+
     public function test_cancel_instead_of_an_answer_to_our_question_does_not_return_the_turn(): void
     {
         // MZ2026-04064: уточнили артикул кнопки — клиент ответил «отбой».
