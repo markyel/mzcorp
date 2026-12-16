@@ -143,37 +143,127 @@
             <span class="text-fg-4">Передаётся часть карточки (наименование, бренд, артикулы, категория, размеры, вес, фото) и закупки 1С. Цены продажи и остатки не уходят.</span>
         </div>
 
+        {{-- Фильтры: причина в списке и группа товара из карточки — как в «Работе с ценами» IQOT. --}}
+        @php
+            $segBtn = fn (bool $on) => 'padding:4px 12px;border:0;cursor:pointer;'.($on ? 'background:#1b1e23;color:#ffffff' : 'background:#ffffff;color:#3f4651');
+            $allRows = $this->allCandidates;
+            $reasonCounts = ['1' => count(array_filter($allRows, fn ($r) => $r['priority'] === 1)), '2' => count(array_filter($allRows, fn ($r) => $r['priority'] === 2))];
+        @endphp
+        <div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center" class="text-[12.5px]">
+            @if(($reasonCounts['1'] > 0 && $reasonCounts['2'] > 0) || $reason !== '')
+                <div style="display:inline-flex;border:1px solid #e4e4e7;border-radius:6px;overflow:hidden">
+                    <button type="button" wire:click="setReason('')" class="text-[12px]" style="{{ $segBtn($reason === '') }}">Все <span style="opacity:.6">{{ count($allRows) }}</span></button>
+                    <button type="button" wire:click="setReason('1')" class="text-[12px]" style="{{ $segBtn($reason === '1') }};border-left:1px solid #e4e4e7">На складе, цены нет <span style="opacity:.6">{{ $reasonCounts['1'] }}</span></button>
+                    <button type="button" wire:click="setReason('2')" class="text-[12px]" style="{{ $segBtn($reason === '2') }};border-left:1px solid #e4e4e7">Регулярный спрос <span style="opacity:.6">{{ $reasonCounts['2'] }}</span></button>
+                </div>
+            @endif
+            @if($this->candidateGroupCounts !== [])
+                <div style="display:inline-flex;border:1px solid #e4e4e7;border-radius:6px;overflow:hidden" title="Группа товара из карточки">
+                    <button type="button" wire:click="setSupplyGroup('')" class="text-[12px]" style="{{ $segBtn($supplyGroup === '') }}">Все группы</button>
+                    @foreach($this->candidateGroupCounts as $code => $n)
+                        <button type="button" wire:click="setSupplyGroup('{{ $code }}')" class="text-[12px]"
+                                style="{{ $segBtn($supplyGroup === $code) }};border-left:1px solid #e4e4e7">{{ \App\Models\SupplyGroup::label($code) }} <span style="opacity:.6">{{ $n }}</span></button>
+                    @endforeach
+                </div>
+            @endif
+            <span wire:loading class="text-fg-4">считаем…</span>
+        </div>
+
         <div class="ds-card">
-            <div class="overflow-x-auto">
+            <div class="px-4 pb-4 pt-2 overflow-x-auto">
+                {{-- Как «Работа с ценами» IQOT (заказчик, 16.12.2026): смежное в одной ячейке, без горизонтальной прокрутки;
+                     под строкой — цены рынка и карточка товара каталога. --}}
+                @php
+                    $info = $this->candidateInfo;
+                    $openMk = $this->candidateMarkets;
+                    $num = fn ($v) => number_format((float) $v, 0, ',', ' ');
+                    $chip = fn (string $text, string $bg = '#eef0f4', string $fg = '#3f4651') => '<span style="display:inline-block;font-size:11px;font-weight:500;line-height:18px;padding:0 7px;border-radius:99px;white-space:nowrap;font-family:inherit;background:'.$bg.';color:'.$fg.'">'.e($text).'</span>';
+                    $vat = 1 + (float) app_setting('tax.vat_percent', config('services.tax.vat_percent', 22)) / 100;
+                @endphp
                 <table class="w-full text-[12.5px]">
-                    <thead class="text-fg-3 text-[10.5px] uppercase tracking-wider border-y border-border">
-                        <tr>
-                            <th class="w-8 px-3 py-2"></th>
-                            <th class="text-left px-3 py-2">Артикул</th>
-                            <th class="text-left px-3 py-2">Позиция</th>
-                            <th class="text-left px-3 py-2">Почему в списке</th>
-                            <th class="text-right px-3 py-2">Заявок за {{ \App\Services\Procurement\PriceRefreshCandidates::WINDOW_DAYS }} дн.</th>
-                            <th class="text-right px-3 py-2">Остаток</th>
-                            <th class="text-left px-3 py-2">QuoteParts</th>
+                    <thead>
+                        <tr class="text-fg-3 text-left">
+                            <th class="py-1.5 pr-2 font-medium" style="width:24px"></th>
+                            <th class="py-1.5 pr-3 font-medium">Позиция</th>
+                            <th class="py-1.5 px-2 font-medium text-right" title="Цена каталога без НДС и когда она последний раз менялась">Цена каталога</th>
+                            <th class="py-1.5 px-2 font-medium text-right" title="Цены рынка IQOT без НДС: медиана и лучшая">Рынок</th>
+                            <th class="py-1.5 px-2 font-medium" title="Закупка без НДС; ниже — последняя закупка в 1С, от неё рассчитана цена каталога">Закупка · цена рассчитана от</th>
+                            <th class="py-1.5 px-2 font-medium text-right" title="Заявок за {{ \App\Services\Procurement\PriceRefreshCandidates::WINDOW_DAYS }} дней и остаток на складе">Спрос · остаток</th>
+                            <th class="py-1.5 pl-2 font-medium">QuoteParts</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($rows as $p)
-                            @php $poolRow = $inPool[$p['cid']] ?? null; @endphp
-                            <tr wire:key="cand-{{ $p['cid'] }}" class="border-b border-border-subtle hover:bg-hover">
-                                <td class="px-3 py-2">
-                                    <input type="checkbox" wire:model.live="selected.{{ $p['cid'] }}" class="w-4 h-4 accent-sky-600 cursor-pointer">
-
+                            @php
+                                $cid = $p['cid'];
+                                $poolRow = $inPool[$cid] ?? null;
+                                $in = $info[$cid] ?? ['groups' => [], 'last' => null, 'priced_at' => null, 'market' => null];
+                                $mk = $in['market'];
+                                $net = is_numeric($p['price']) && (float) $p['price'] > 0 ? (float) $p['price'] / $vat : null;
+                                $mkOpen = in_array($cid, $openMarkets, true);
+                                $cardOpen = $this->isCardOpen($cid);
+                                $last = $in['last'];
+                            @endphp
+                            <tr wire:key="cand-{{ $cid }}" class="border-t border-border-subtle align-top" @if(! empty($selected[$cid])) style="background:#fff8e6" @endif>
+                                <td class="py-2 pr-2"><input type="checkbox" wire:model.live="selected.{{ $cid }}" class="w-4 h-4 accent-sky-600 cursor-pointer" aria-label="Выбрать {{ $p['sku'] }}"></td>
+                                <td class="py-2 pr-3" style="min-width:240px">
+                                    <button type="button" wire:click="toggleCard({{ $cid }})" class="mono text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer;font-family:inherit"
+                                            title="Карточка товара в каталоге — под строкой">{{ $p['sku'] }}</button>
+                                    <span class="text-fg-1">{{ $p['name'] }}</span>
+                                    @if($p['brand'])<span class="text-fg-4"> · {{ $p['brand'] }}</span>@endif
+                                    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;align-items:center">
+                                        {!! $p['priority'] === 1 ? $chip($p['reason'], '#e6f2eb', '#1f7a4d') : $chip($p['reason'], '#e8f1fb', '#1d5a96') !!}
+                                        @foreach($in['groups'] as $gl){!! $chip($gl, '#eef1fb', '#33427a') !!}@endforeach
+                                        @if($p['monitored_until'])
+                                            <span title="Позиция на мониторинге цены, следующая проверка {{ \Illuminate\Support\Carbon::parse($p['monitored_until'])->format('d.m.Y') }}">{!! $chip('мониторинг до '.\Illuminate\Support\Carbon::parse($p['monitored_until'])->format('d.m')) !!}</span>
+                                        @endif
+                                        <button type="button" wire:click="toggleCard({{ $cid }})" class="text-[12px] text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer;font-family:inherit">{{ $cardOpen ? '▾ карточка' : '▸ карточка' }}</button>
+                                    </div>
                                 </td>
-                                <td class="px-3 py-2 mono whitespace-nowrap">{{ $p['sku'] }}</td>
-                                <td class="px-3 py-2 text-fg-2">
-                                    <span class="inline-block max-w-[460px] truncate align-bottom" title="{{ $p['name'] }}">{{ $p['name'] }}</span>
-                                    @if($p['brand'])<div class="text-[11px] text-fg-4">{{ $p['brand'] }}</div>@endif
+                                <td class="py-2 px-2 text-right whitespace-nowrap">
+                                    @if($net !== null)
+                                        <span class="mono">{{ $num($net) }} ₽</span>
+                                        @if($mk && $mk['median_net'])
+                                            @php $d = $net / $mk['median_net'] - 1; @endphp
+                                            <div class="mono {{ $d > 0.05 ? 'text-red-700' : ($d < -0.05 ? 'text-emerald-700' : 'text-fg-4') }}">{{ $d >= 0 ? '+' : '' }}{{ number_format($d * 100, 0, ',', ' ') }}% к медиане</div>
+                                        @endif
+                                    @else
+                                        <span class="text-fg-4">нет цены</span>
+                                    @endif
+                                    @if($in['priced_at'])<div class="text-fg-4" title="Последнее изменение цены каталога">цена от {{ \Illuminate\Support\Carbon::parse($in['priced_at'])->format('d.m.y') }}</div>@endif
                                 </td>
-                                <td class="px-3 py-2"><span class="chip {{ $p['priority'] === 1 ? 'chip-ok' : 'chip-sky' }} text-[10.5px]">{{ $p['reason'] }}</span></td>
-                                <td class="px-3 py-2 text-right mono">{{ $p['req_count'] }}</td>
-                                <td class="px-3 py-2 text-right mono {{ $p['stock'] > 0 ? 'text-emerald-700' : 'text-fg-4' }}">{{ $p['stock'] > 0 ? $p['stock'] : '—' }}</td>
-                                <td class="px-3 py-2 text-[11.5px]">
+                                <td class="py-2 px-2 text-right mono whitespace-nowrap">
+                                    @if($mk)
+                                        {{ $num($mk['median_net']) }} ₽
+                                        <div><button type="button" wire:click="toggleMarket({{ $cid }})" class="text-sky-700 hover:underline" style="background:none;border:0;padding:0;cursor:pointer;font-family:inherit"
+                                                     title="Цены конкурентов — здесь же, под строкой">{{ $mkOpen ? '▾' : '▸' }} {{ $mk['offers'] }} {{ \App\Support\ClientText::plural($mk['offers'], 'цена', 'цены', 'цен') }}</button></div>
+                                        <div class="text-fg-4">лучшая {{ $num($mk['best_net']) }} ₽</div>
+                                    @else
+                                        <span class="text-fg-4">нет в IQOT</span>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2" style="min-width:170px;max-width:240px">
+                                    {{-- Закупка карточки без НДС и где она относительно рынка — как в «Работе с ценами». --}}
+                                    @if($in['purchase'] !== null)
+                                        @php $pNet = $in['purchase'] / $vat; @endphp
+                                        <span class="mono whitespace-nowrap" title="Закупочная цена из карточки, без НДС">{{ $num($pNet) }} ₽</span>
+                                        @if($mk && $mk['median_net'])
+                                            {!! $pNet > $mk['median_net'] ? $chip('дороже рынка', '#fbeaea', '#c62a2a') : $chip('ниже рынка', '#e6f2eb', '#1f7a4d') !!}
+                                        @endif
+                                    @endif
+                                    @if($last)
+                                        <div class="text-fg-2" style="overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title="{{ $last->supplier_name_1c }}">{{ $last->supplier_name_1c ?: '—' }}</div>
+                                        <div class="text-fg-4 mono whitespace-nowrap">{{ $last->priced_at?->format('d.m.y') }} · {{ rtrim(rtrim(number_format((float) $last->price, 2, ',', ' '), '0'), ',') }} {{ $last->currency }}</div>
+                                    @else
+                                        <span class="text-fg-4">нет закупки в 1С</span>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2 text-right mono whitespace-nowrap">
+                                    {{ $p['req_count'] }} {{ \App\Support\ClientText::plural($p['req_count'], 'заявка', 'заявки', 'заявок') }}
+                                    @if($p['last_at'])<div class="text-fg-4">посл. {{ \Illuminate\Support\Carbon::parse($p['last_at'])->format('d.m') }}</div>@endif
+                                    <div class="{{ $p['stock'] > 0 ? 'text-emerald-700' : 'text-fg-4' }}">{{ $p['stock'] > 0 ? 'остаток '.$p['stock'] : 'нет на складе' }}</div>
+                                </td>
+                                <td class="py-2 pl-2 text-[11.5px]" style="min-width:150px">
                                     @if($poolRow)
                                         <span class="chip {{ $poolRow->status === 'paused' ? 'chip-warn' : ($poolRow->status === 'error' ? 'chip-danger' : 'chip-neutral') }} text-[10.5px]">{{ $poolRow->statusLabel() }}</span>
                                     @elseif(empty($this->activity[$p['sku']]))
@@ -183,8 +273,23 @@
                                     @include('livewire.quoteparts._sku-activity', ['act' => $this->activity[$p['sku']] ?? null, 'sku' => $p['sku']])
                                 </td>
                             </tr>
+                            {{-- Цены конкурентов — тот же блок, что в карточке товара и в «Работе с ценами». --}}
+                            @if($mkOpen && ($m = $openMk[$cid] ?? null))
+                                <tr wire:key="cand-mk-{{ $cid }}" class="bg-surface-2">
+                                    <td colspan="7" class="px-2 py-2.5">@include('livewire.iqot._market', ['market' => $m['market'], 'mon' => $m['mon'], 'pos' => $m['pos']])</td>
+                                </tr>
+                            @endif
+                            {{-- Карточка товара каталога — как в «Снабжении» и на странице IQOT. --}}
+                            @if($cardOpen && ($card = $this->productCards[$cid] ?? null))
+                                <tr wire:key="cand-card-{{ $cid }}" class="bg-surface-2">
+                                    <td colspan="7" class="px-2 py-2.5">
+                                        @include('livewire.catalog._catalog-item-detail', ['cat' => $card['cat'], 'pc' => $card['pc'], 'iqp' => null, 'canIqot' => false, 'allowIqotAnalyze' => false, 'withSupplyHistory' => false])
+                                        @include('livewire.suppliers._catalog-supplier-history', ['history' => $card['history']])
+                                    </td>
+                                </tr>
+                            @endif
                         @empty
-                            <tr><td colspan="7" class="px-3 py-10 text-center text-fg-3 text-[13px]">{{ trim($search) !== '' ? 'Ничего не найдено.' : 'Пул «К актуализации» пуст.' }}</td></tr>
+                            <tr><td colspan="7" class="px-3 py-10 text-center text-fg-3 text-[13px]">{{ trim($search) !== '' || $reason !== '' || $supplyGroup !== '' ? 'Ничего не найдено.' : 'Пул «К актуализации» пуст.' }}</td></tr>
                         @endforelse
                     </tbody>
                 </table>

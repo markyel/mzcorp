@@ -65,9 +65,23 @@ class Index extends Component
         $this->perPage += self::PER_PAGE;
     }
 
-    /** @return list<array<string, mixed>> */
+    /** Кандидаты: причина в списке — '' все, 1 «на складе, цены нет», 2 «регулярный спрос». */
+    #[Url(as: 'why', except: '')]
+    public string $reason = '';
+
+    /** Кандидаты: группа товара из карточки (SupplyGroup); '' — все. */
+    #[Url(as: 'sg', except: '')]
+    public string $supplyGroup = '';
+
+    /** @var list<int> кандидаты с раскрытыми ценами рынка */
+    public array $openMarkets = [];
+
+    /** @var list<int> кандидаты с раскрытой карточкой товара каталога */
+    public array $openCards = [];
+
+    /** Все кандидаты до фильтров по причине и группе (поиск — учтён). @return list<array<string, mixed>> */
     #[Computed]
-    public function candidates(): array
+    public function allCandidates(): array
     {
         $rows = app(PriceRefreshCandidates::class)->list();
         $search = trim($this->search);
@@ -78,6 +92,162 @@ class Index extends Component
         }
 
         return $rows;
+    }
+
+    /** @return list<array<string, mixed>> */
+    #[Computed]
+    public function candidates(): array
+    {
+        return array_values(array_filter($this->allCandidates, fn ($r) => ($this->reason === '' || (string) $r['priority'] === $this->reason)
+            && ($this->supplyGroup === '' || in_array($this->supplyGroup, $this->candidateGroups[$r['cid']] ?? [], true))));
+    }
+
+    /** @return array<int, list<string>> позиция => коды групп товара из карточки (по всем кандидатам) */
+    #[Computed]
+    public function candidateGroups(): array
+    {
+        return app(\App\Services\Catalog\SupplyGroupService::class)->groupsFor(array_column($this->allCandidates, 'cid'));
+    }
+
+    /** @return array<string, int> группа => кандидатов (с учётом фильтра по причине) */
+    #[Computed]
+    public function candidateGroupCounts(): array
+    {
+        $out = array_fill_keys(\App\Models\SupplyGroup::codes(), 0);
+        foreach ($this->allCandidates as $r) {
+            if ($this->reason !== '' && (string) $r['priority'] !== $this->reason) {
+                continue;
+            }
+            foreach ($this->candidateGroups[$r['cid']] ?? [] as $code) {
+                if (isset($out[$code])) {
+                    $out[$code]++;
+                }
+            }
+        }
+
+        return array_filter($out);
+    }
+
+    public function setReason(string $reason): void
+    {
+        $this->reason = in_array($reason, ['1', '2'], true) && $this->reason !== $reason ? $reason : '';
+        $this->perPage = self::PER_PAGE;
+    }
+
+    public function setSupplyGroup(string $code): void
+    {
+        $this->supplyGroup = in_array($code, \App\Models\SupplyGroup::codes(), true) && $this->supplyGroup !== $code ? $code : '';
+        $this->perPage = self::PER_PAGE;
+    }
+
+    /**
+     * Показанные кандидаты — как в «Работе с ценами» IQOT (заказчик, 16.12.2026): группы товара, последняя закупка 1С
+     * (от неё рассчитана цена каталога), когда цена каталога менялась, цены рынка IQOT (медиана, лучшая, сколько цен).
+     *
+     * @return array<int, array{groups: list<string>, last: ?\App\Models\CatalogSupplierPrice, priced_at: mixed, market: ?array}>
+     */
+    #[Computed]
+    public function candidateInfo(): array
+    {
+        $cids = array_column(array_slice($this->candidates, 0, $this->perPage), 'cid');
+        if ($cids === []) {
+            return [];
+        }
+        $last = \App\Models\CatalogSupplierPrice::query()->whereIn('catalog_item_id', $cids)->where('kind', \App\Models\CatalogSupplierPrice::KIND_LAST)
+            ->orderBy('priced_at')->get()->keyBy('catalog_item_id');
+        $changed = \App\Models\CatalogPriceChange::query()->whereIn('catalog_item_id', $cids)->whereColumn('new_price', '!=', 'old_price')
+            ->groupBy('catalog_item_id')->selectRaw('catalog_item_id, max(changed_at) as at')->pluck('at', 'catalog_item_id');
+        $cats = \App\Models\CatalogItem::query()->whereIn('id', $cids)->get()->keyBy('id');
+        $mons = \App\Models\IqotMonitoringItem::query()->whereIn('catalog_item_id', $cids)->get()->keyBy('catalog_item_id');
+        $poss = \App\Models\IqotPosition::query()->whereIn('catalog_item_id', $cids)->whereNotNull('report')->get()->keyBy('catalog_item_id');
+        $out = [];
+        foreach ($cids as $cid) {
+            $market = null;
+            if (($cat = $cats[$cid] ?? null) && (isset($mons[$cid]) || isset($poss[$cid]))) {
+                $pos = $poss[$cid] ?? null;
+                $pos?->setRelation('catalogItem', $cat);
+                $m = \App\Services\Iqot\IqotMarket::for($cat, $pos, $mons[$cid] ?? null);
+                $market = $m['offers'] > 0 ? $m : null;
+            }
+            $out[$cid] = [
+                'groups' => array_values(array_filter(array_map(fn ($c) => \App\Models\SupplyGroup::label($c), $this->candidateGroups[$cid] ?? []))),
+                'last' => $last[$cid] ?? null,
+                'priced_at' => $changed[$cid] ?? null,
+                'market' => $market,
+                // Закупочная цена карточки (с НДС, как цена каталога).
+                'purchase' => ($cat = $cats[$cid] ?? null) && is_numeric($cat->purchase_price) && (float) $cat->purchase_price > 0 ? (float) $cat->purchase_price : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Раскрыть / свернуть цены рынка IQOT под строкой кандидата. */
+    public function toggleMarket(int $cid): void
+    {
+        $this->openMarkets = in_array($cid, $this->openMarkets, true)
+            ? array_values(array_diff($this->openMarkets, [$cid]))
+            : [...$this->openMarkets, $cid];
+    }
+
+    /** @return array<int, array{market: array, mon: ?\App\Models\IqotMonitoringItem, pos: ?\App\Models\IqotPosition}> */
+    #[Computed]
+    public function candidateMarkets(): array
+    {
+        $cids = array_values(array_map('intval', $this->openMarkets));
+        if ($cids === []) {
+            return [];
+        }
+        $cats = \App\Models\CatalogItem::query()->whereIn('id', $cids)->get()->keyBy('id');
+        $mons = \App\Models\IqotMonitoringItem::query()->whereIn('catalog_item_id', $cids)->get()->keyBy('catalog_item_id');
+        $poss = \App\Models\IqotPosition::query()->whereIn('catalog_item_id', $cids)->whereNotNull('report')->get()->keyBy('catalog_item_id');
+        $out = [];
+        foreach ($cids as $cid) {
+            if (! ($cat = $cats[$cid] ?? null)) {
+                continue;
+            }
+            $pos = $poss[$cid] ?? null;
+            $pos?->setRelation('catalogItem', $cat);
+            $out[$cid] = ['market' => \App\Services\Iqot\IqotMarket::for($cat, $pos, $mons[$cid] ?? null), 'mon' => $mons[$cid] ?? null, 'pos' => $pos];
+        }
+
+        return $out;
+    }
+
+    /** Карточка товара каталога под строкой — как в «Снабжении» и на странице IQOT. */
+    public function toggleCard(int $cid): void
+    {
+        $this->openCards = in_array($cid, $this->openCards, true)
+            ? array_values(array_diff($this->openCards, [$cid]))
+            : [...$this->openCards, $cid];
+        unset($this->productCards);
+    }
+
+    public function isCardOpen(int $cid): bool
+    {
+        return in_array($cid, $this->openCards, true);
+    }
+
+    /** @return array<int, array{cat: \App\Models\CatalogItem, pc: ?\App\Models\CatalogPriceChange, history: ?array}> */
+    #[Computed]
+    public function productCards(): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $this->openCards)));
+        if ($ids === []) {
+            return [];
+        }
+        $cats = \App\Models\CatalogItem::query()->whereIn('id', $ids)->get()->keyBy('id');
+        $pcs = \App\Models\CatalogPriceChange::query()->whereIn('catalog_item_id', $ids)
+            ->orderByDesc('changed_at')->orderByDesc('id')->get()->unique('catalog_item_id')->keyBy('catalog_item_id');
+        $history = app(\App\Services\Supplier\CatalogSupplierHistoryService::class)->forCatalogIds($ids);
+        $out = [];
+        foreach ($ids as $id) {
+            if (isset($cats[$id])) {
+                $out[$id] = ['cat' => $cats[$id], 'pc' => $pcs[$id] ?? null, 'history' => $history[$id] ?? null];
+            }
+        }
+
+        return $out;
     }
 
     /** @return array<int, QuotePartsPoolItem> catalog_item_id => позиция пула */
