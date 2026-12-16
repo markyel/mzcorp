@@ -136,6 +136,14 @@ class CloseLostDialog extends Component
             $supplierBlockEmail = $fromEmail;
         }
 
+        // «Клиент не ответил на уточнение» — только если мы клиенту что-то писали (разбор потерь 16.12.2026: так
+        // закрывали заявки, где кроме автоответа клиенту не ушло ничего — MZ2026-04543, 04546).
+        if ($reasonEnum === ClosedLostReason::NoClientResponseToClarification && ! \App\Services\Request\ClientContact::asked($req)) {
+            $this->addError('reason', 'Клиенту по этой заявке ничего не писали (кроме автоответа) — «не ответил на уточнение» не подходит. Задайте вопрос или выберите другую причину.');
+
+            return null;
+        }
+
         try {
             $payload = [
                 'closed_lost_reason' => $reasonEnum->value,

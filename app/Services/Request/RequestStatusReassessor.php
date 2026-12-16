@@ -151,6 +151,12 @@ class RequestStatusReassessor
      */
     public function handToClient(Request $request, User $by): array
     {
+        // Ход за клиентом — только если мы ему что-то написали (письмом или в боте), иначе ждать нечего
+        // (разбор потерь 16.12.2026).
+        if (! ClientContact::asked($request)) {
+            throw new \DomainException('Клиенту по этой заявке ещё ничего не писали (кроме автоответа) — ход за нами. Задайте вопрос письмом или в боте, потом «Мяч у клиента».');
+        }
+
         $decision = null;
         $transcript = $this->buildTranscript($request);
         if (trim($transcript) !== '' && config('services.openai.api_key')) {

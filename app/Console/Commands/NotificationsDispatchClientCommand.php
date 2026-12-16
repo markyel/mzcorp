@@ -205,6 +205,47 @@ class NotificationsDispatchClientCommand extends Command
             ];
         }
 
+        // Уточнение без формального пакета вопросов: «Жду клиента» ставит детектор по обычному письму менеджера с
+        // вопросом или кнопка «Мяч у клиента» — так почти всегда. Без этого напоминания такие заявки закрывались после
+        // одного вопроса (разбор потерь 16.12.2026: 42 из 55). Один раз на каждый вход в статус.
+        $requests = Request::query()
+            ->where('status', RequestStatus::AwaitingClientClarification->value)
+            ->whereNotNull('client_email')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('clarification_batches')
+                ->whereColumn('clarification_batches.request_id', 'requests.id')
+                ->where('clarification_batches.status', 'sent')->whereNull('clarification_batches.answered_at'))
+            ->get();
+        foreach ($requests as $request) {
+            $entered = \App\Models\RequestStateChange::query()->where('request_id', $request->id)
+                ->where('to_status', RequestStatus::AwaitingClientClarification->value)->latest('id')->first();
+            if ($entered === null || $entered->created_at->gt($cutoff)) {
+                continue;
+            }
+            // Клиент писал после — значит, ответил; ждём уже мы.
+            $answered = EmailMessage::query()->where('related_request_id', $request->id)->where('direction', 'inbound')
+                ->where('sent_at', '>', $entered->created_at)->exists()
+                || \App\Models\MessengerMessage::query()->where('request_id', $request->id)->where('direction', 'in')
+                    ->where('created_at', '>', $entered->created_at)->exists();
+            if ($answered) {
+                continue;
+            }
+            // Напоминаем о нашем вопросе — без вопроса напоминать не о чем.
+            $asked = \App\Services\Request\ClientContact::last($request, $entered->created_at->copy()->addMinutes(10));
+            $replyTo = $this->resolveThreadAnchor($request);
+            if ($asked === null || $replyTo === null) {
+                continue;
+            }
+            $result[] = [
+                'request' => $request,
+                'scope_key' => 'awaiting_'.$entered->id,
+                'reply_to' => $replyTo,
+                'extra' => [
+                    'days_since_sent' => max(1, (int) $asked['at']->diffInDays(now())),
+                    'questions_summary' => ClientText::listItem(mb_substr($asked['text'], 0, 300)),
+                ],
+            ];
+        }
+
         return $result;
     }
 
