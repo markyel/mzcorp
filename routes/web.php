@@ -310,6 +310,11 @@ Route::middleware('auth')->group(function () {
             return view('analytics.price-changes');
         })->name('analytics.price-changes');
 
+        // Потери без КП: ошибка системы или недоработка (LossReviewService, 16.12.2026).
+        Route::get('/dashboard/analytics/losses', function () {
+            return view('analytics.losses');
+        })->name('analytics.losses');
+
         // Foundation Фаза 2: auto-rejection — пересмотр писем, которые AI
         // классифицировал как irrelevant/reclamation/accounting/..., и
         // реоткрытие ошибочно отклонённых как Request. Секретарь отвечает за

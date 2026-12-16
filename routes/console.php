@@ -357,6 +357,14 @@ Schedule::command('iqot:seller-twins')
     ->onOneServer()
     ->runInBackground();
 
+// Аналитика «Потери без КП»: разбор заявок, закрытых потерей без КП и 1С, за 30 дней (правки руководителя остаются).
+Schedule::command('analytics:losses --days=30')
+    ->dailyAt('07:50')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // IQOT: мониторинг цен «Гибрид» — «К актуализации» (с OEM) на мониторинг, цены к нам.
 // IQOT просит забирать цены не чаще раза в час. No-op, если iqot.mode ≠ monitoring.
 Schedule::command('iqot:monitoring')
