@@ -97,12 +97,15 @@ class MailCategorizeCommand extends Command
         if ($force) {
             // Перекатегоризовать всё подряд — ничего не фильтруем.
         } elseif ($includeOrphans) {
-            // Не категоризованные + orphan'ы (категоризованы но без Request).
+            // Не категоризованные + orphan'ы (категоризованы но без Request) — orphan'ы только свежие: ответ, который
+            // ReplyRequestGate оставил без заявки, так и останется без неё, и старые не должны занимать --limit
+            // (по id первыми) перед новыми некатегоризованными.
             $query->where(function ($q) {
                 $q->whereNull('categorized_at')
                   ->orWhere(function ($q2) {
                       $q2->whereNull('related_request_id')
-                         ->whereIn('category', ['client_request', 'thread_reply']);
+                         ->whereIn('category', ['client_request', 'thread_reply'])
+                         ->where('created_at', '>=', now()->subHours(48));
                   });
             });
         } else {
@@ -136,6 +139,7 @@ class MailCategorizeCommand extends Command
         // пакет писем 15:00-15:31 категоризован только в 15:45 (после
         // закрытия circuit breaker), но Request'ы для них не создавались.
         $linker = app(InboundReplyLinker::class);
+        $gate = app(\App\Services\Mail\Routing\ReplyRequestGate::class);
         $citedRouter = app(CitedOutboundQuoteRouter::class);
         $processor = app(IncomingMailProcessor::class);
         $stats['linked_to_existing'] = 0;
@@ -173,6 +177,14 @@ class MailCategorizeCommand extends Command
                             }
                             if ($linked) {
                                 $stats['linked_to_existing']++;
+                            } elseif (($held = $gate->holds($m)) !== null) {
+                                // Тот же шаг, что у разбора письма (CreateRequestHandler): ждём родителя или ответ на наше
+                                // письмо вне заявок без того, что продавать. Раньше догон заводил заявку в обход
+                                // (MZ2026-05813, «спасибо» на «переслал в бухгалтерию»).
+                                // Догон ходит каждые несколько минут — решение в журнал один раз.
+                                if (! \App\Models\MailDecision::query()->where('email_message_id', $m->id)->where('stage', $held)->exists()) {
+                                    app(\App\Services\Mail\MailDecisionRecorder::class)->record($m, $held);
+                                }
                             } else {
                                 $req = $processor->processIfRequest($m);
                                 if ($req) {

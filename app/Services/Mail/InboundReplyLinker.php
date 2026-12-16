@@ -454,14 +454,46 @@ class InboundReplyLinker
             return false;
         }
 
-        return EmailMessage::query()
+        $parents = EmailMessage::query()
             ->whereIn('message_id', $candidateIds)
             ->where('id', '!=', $message->id)
             ->whereNull('related_request_id')
             // Ждём недолго: если родитель за сутки заявкой не стал, ответ
             // должен жить своей — потерять письмо хуже, чем задвоить.
             ->where('created_at', '>=', now()->subHours(self::PARENT_WAIT_HOURS))
-            ->exists();
+            ->get(['id', 'direction', 'in_reply_to']);
+        foreach ($parents as $p) {
+            if (($p->direction?->value ?? $p->direction) !== \App\Enums\MailDirection::Outbound->value) {
+                return true;
+            }
+            // Наше письмо само заявкой не станет. Ждём, только если оно — ответ на письмо клиента, которое ещё
+            // разбирается (M-2026-15434: наше КП на застрявшее первое письмо). Наше письмо вне заявок (бухгалтерия,
+            // документы) ждать бессмысленно — MZ2026-05813, «спасибо» на «переслал в бухгалтерию».
+            if ($p->in_reply_to && EmailMessage::query()->where('message_id', $this->normalize((string) $p->in_reply_to))
+                ->where('direction', \App\Enums\MailDirection::Inbound->value)->whereNull('related_request_id')->whereNull('categorized_at')->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Письмо-родитель — наше письмо вне заявок (бухгалтерия, документы, КП из 1С письмом): по цепочке заголовков
+     * у ответа есть наше исходящее, и ни одно письмо цепочки к заявке не привязано.
+     */
+    public function repliesToOurLetterOutsideRequests(EmailMessage $message): bool
+    {
+        $candidateIds = $this->collectCandidateMessageIds($message);
+        if ($candidateIds === []) {
+            return false;
+        }
+        $parents = EmailMessage::withHistory()->whereIn('message_id', $candidateIds)->where('id', '!=', $message->id)
+            ->get(['id', 'direction', 'related_request_id']);
+
+        return $parents->isNotEmpty()
+            && $parents->every(fn (EmailMessage $p) => $p->related_request_id === null)
+            && $parents->contains(fn (EmailMessage $p) => ($p->direction?->value ?? $p->direction) === \App\Enums\MailDirection::Outbound->value);
     }
 
     public function findHeaderParentRequest(EmailMessage $message): ?Request

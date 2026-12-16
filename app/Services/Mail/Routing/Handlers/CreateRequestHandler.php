@@ -29,7 +29,7 @@ final class CreateRequestHandler implements InboundRoutingHandler
 
     public function __construct(
         private readonly IncomingMailProcessor $incoming,
-        private readonly \App\Services\Mail\InboundReplyLinker $linker,
+        private readonly \App\Services\Mail\Routing\ReplyRequestGate $gate,
     ) {
     }
 
@@ -51,8 +51,10 @@ final class CreateRequestHandler implements InboundRoutingHandler
         // и `mail:relink-deferred` прицепит этот ответ к ней. Кейс
         // M-2026-15434 / M-2026-15464: клиент вернул наше КП раньше, чем его
         // же первое письмо стало заявкой, и сделка раздвоилась.
-        if ($this->linker->parentAwaitingRequest($message)) {
-            return new RoutingDecision('reply_awaits_parent', null, [], runRules: true);
+        // Ответ на наше письмо вне заявок без того, что продавать («спасибо» на «переслал в бухгалтерию») — тоже
+        // не заявка (ReplyRequestGate; тот же шаг и у догона категорий mail:categorize).
+        if (($held = $this->gate->holds($message)) !== null) {
+            return new RoutingDecision($held, null, [], runRules: true);
         }
 
         $processed = $this->incoming->processIfRequest($message);
