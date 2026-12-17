@@ -200,7 +200,7 @@ class OutboundToneAuditService
                         continue;
                     }
                 }
-                foreach ((array) (json_decode($content, true)['results'] ?? []) as $r) {
+                foreach ((array) (json_decode((string) \App\Services\AI\LlmJson::object($content), true)['results'] ?? []) as $r) {
                     if (isset($r['id'])) {
                         $out[(int) $r['id']] = $r;
                     }

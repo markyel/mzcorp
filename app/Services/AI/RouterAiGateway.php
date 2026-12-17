@@ -141,15 +141,22 @@ class RouterAiGateway
     /** @param  list<array<string, mixed>>  $messages */
     public static function hasImage(array $messages): bool
     {
+        return self::imageCount($messages) > 0;
+    }
+
+    /** @param  list<array<string, mixed>>  $messages */
+    private static function imageCount(array $messages): int
+    {
+        $count = 0;
         foreach ($messages as $m) {
             foreach ((array) ($m['content'] ?? []) as $part) {
                 if (is_array($part) && (($part['type'] ?? null) === 'image_url' || isset($part['image_url']))) {
-                    return true;
+                    $count++;
                 }
             }
         }
 
-        return false;
+        return $count;
     }
 
     /** @return array<string, string> */
@@ -165,13 +172,103 @@ class RouterAiGateway
      *
      * @throws Throwable нет соединения / таймаут
      */
-    public function post(array $payload): Response
+    public function post(array $payload, ?int $timeout = null): Response
     {
-        return self::client()
+        $client = self::client();
+
+        return ($timeout !== null ? $client->timeout($timeout) : $client)
             ->retry(2, fn (int $attempt, $e) => OpenAIRetry::backoffMs($attempt, $e, 1500, 6000), function ($e) {
                 return $e instanceof \Illuminate\Http\Client\RequestException && in_array($e->response?->status(), [429, 500, 502, 503], true);
             }, throw: false)
             ->post(self::url('/chat/completions'), self::prepare($payload));
+    }
+
+    /**
+     * Запрос с запасным провайдером. RouterAI принимает запрос сразу, а провайдер модели (Alibaba) иногда держит его в
+     * очереди: тот же короткий вопрос — 3 с или 74 с, а с 14.12.2026 50–80 раз в день — больше 120 с. Задачам с коротким
+     * ответом (services.routerai.timeouts) ждём меньше и повторяем у другого провайдера той же модели; общее ожидание —
+     * прежние 120 с. Туда же — ответ без JSON-объекта там, где его ждут (LlmJson). Не вышло — резерв, как раньше.
+     *
+     * @param  array<string, mixed>  $payload  тело chat/completions с НАШИМ названием модели
+     * @return array{0: ?Response, 1: ?string}  ответ и причина, почему ответа нет
+     */
+    public function ask(array $payload): array
+    {
+        $caller = AiUsageMeter::caller();
+        $total = max(10, (int) config('services.routerai.timeout', 120));
+        $first = self::firstTimeout($caller, (array) ($payload['messages'] ?? []));
+        $started = microtime(true);
+
+        $response = null;
+        $why = null;
+        try {
+            $response = $this->post($payload, $first);
+        } catch (Throwable $e) {
+            $why = $e->getMessage();
+        }
+
+        $slow = $response === null && $first < $total && self::slowAnswer((string) $why);
+        $noObject = ! self::shouldFallback($response) && self::withoutObject($response, $payload);
+        $other = self::otherProvider(self::routedModel((string) ($payload['model'] ?? ''), $payload));
+        if ((! $slow && ! $noObject) || $other === null) {
+            return [$response, $why];
+        }
+
+        $seconds = round(microtime(true) - $started, 1);
+        $second = null;
+        $secondWhy = null;
+        try {
+            $second = $this->post(['provider' => $other] + $payload, max(20, $total - $first));
+        } catch (Throwable $e) {
+            $secondWhy = mb_substr($e->getMessage(), 0, 200);
+        }
+        $good = ! self::shouldFallback($second) && ! self::withoutObject($second, $payload);
+        Log::warning($slow ? 'RouterAI: provider is slow, asked another one' : 'RouterAI: answer is not a JSON object, asked another provider', [
+            'caller' => $caller,
+            'first_seconds' => $seconds,
+            'first_provider' => $response?->json('provider'),
+            'first_answer' => $response === null ? null : mb_substr((string) $response->json('choices.0.message.content'), 0, 120),
+            'second_provider' => $second?->json('provider'),
+            'second_status' => $second?->status(),
+            'second_error' => $secondWhy,
+            'total_seconds' => round(microtime(true) - $started, 1),
+            'ok' => $good,
+        ]);
+
+        // Второй не помог: после зависания — резерв, после ответа без объекта — первый ответ (служба решит сама).
+        return $good ? [$second, null] : [$response, $why];
+    }
+
+    /** Сколько ждать первого провайдера: короткие задачи — по настройке, остальные и письма с пачкой фото — полный срок. */
+    public static function firstTimeout(string $caller, array $messages = []): int
+    {
+        $total = max(10, (int) config('services.routerai.timeout', 120));
+        $own = (int) (((array) config('services.routerai.timeouts', []))[$caller] ?? 0);
+        if ($own <= 0 || self::imageCount($messages) > 3) {
+            return $total;
+        }
+
+        return min($total, max(10, $own));
+    }
+
+    /**
+     * Другой провайдер той же модели (поле provider запроса RouterAI); не задан — null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function otherProvider(string $routedModel): ?array
+    {
+        $other = ((array) config('services.routerai.other_provider', []))[$routedModel] ?? null;
+
+        return is_array($other) && $other !== [] ? $other : null;
+    }
+
+    /** Ждали JSON-объект, а его в ответе нет. Обрезанный по лимиту ответ — не сюда: другой провайдер обрежет так же. */
+    private static function withoutObject(?Response $response, array $payload): bool
+    {
+        return $response !== null && LlmJson::expected($payload)
+            && $response->json('choices.0.finish_reason') !== 'length'
+            && LlmJson::object((string) $response->json('choices.0.message.content')) === null;
     }
 
     /**

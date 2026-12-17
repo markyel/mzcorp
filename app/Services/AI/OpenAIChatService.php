@@ -34,11 +34,16 @@ class OpenAIChatService
         $comparing = (bool) config('services.routerai.no_fallback');
         if ($router->enabled() && ($comparing || ! RouterAiGateway::isDown())) {
             $routed = array_merge(['model' => $model, 'messages' => $messages], $options);
-            try {
-                $response = $router->post($routed);
-            } catch (\Throwable $e) {
-                $response = null;
-                $why = $e->getMessage();
+            if ($comparing) {
+                try {
+                    $response = $router->post($routed);
+                } catch (\Throwable $e) {
+                    $response = null;
+                    $why = $e->getMessage();
+                }
+            } else {
+                // Завис или ответил не объектом — ask() сам спросит другого провайдера той же модели.
+                [$response, $why] = $router->ask($routed);
             }
             if (! RouterAiGateway::shouldFallback($response)) {
                 $comparing || RouterAiGateway::recordSuccess();
@@ -47,6 +52,7 @@ class OpenAIChatService
                 // Модель — как запрашивали (google/…): RouterAI отвечает без префикса, а цены — с ним.
                 AiUsageMeter::record($routedName, (array) ($data['usage'] ?? []), 'routerai');
                 self::tally($routedName, (array) ($data['usage'] ?? []));
+                $data = self::unwrapped($data, $options);
                 LlmCapture::record($routedName, $messages, $options, (string) ($data['choices'][0]['message']['content'] ?? ''));
 
                 return [
@@ -139,6 +145,7 @@ class OpenAIChatService
             $data = $response->json();
             AiUsageMeter::record((string) ($data['model'] ?? $model), (array) ($data['usage'] ?? []), isset($viaFallback) ? 'reserve' : 'primary');
             self::tally((string) ($data['model'] ?? $model), (array) ($data['usage'] ?? []));
+            $data = self::unwrapped($data, $options);
             LlmCapture::record((string) ($data['model'] ?? $model), $messages, $options, (string) ($data['choices'][0]['message']['content'] ?? ''));
 
             return [
@@ -154,6 +161,23 @@ class OpenAIChatService
             ]);
             throw new RuntimeException('Failed to complete chat: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Ждали JSON-объект, а он пришёл строкой или в блоке ```json — отдаём сам объект (LlmJson). Нет объекта — как есть.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    private static function unwrapped(array $data, array $options): array
+    {
+        $content = (string) ($data['choices'][0]['message']['content'] ?? '');
+        if ($content !== '' && LlmJson::expected($options) && ($object = LlmJson::object($content)) !== null) {
+            $data['choices'][0]['message']['content'] = $object;
+        }
+
+        return $data;
     }
 
     /**

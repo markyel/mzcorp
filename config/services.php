@@ -102,6 +102,24 @@ return [
         // gpt-image-1.5 у RouterAI нет (24.11.2026); gpt-image-2 держит форму деталей без input_fidelity.
         'image_model' => env('ROUTERAI_IMAGE_MODEL', 'openai/gpt-image-2'),
         'timeout' => (int) env('ROUTERAI_TIMEOUT', 120),
+        // Сколько секунд ждать первого провайдера по задаче (класс, вызвавший модель); не ответил — та же модель у другого
+        // провайдера, остаток общего срока. Обычный короткий ответ — 2–7 с (17.12.2026, 40 писем: медиана 2,7, дольше
+        // всех 6,8), а зависший стоял все 120. Нет в списке — полный срок: разбор КП и счетов пишет длинный ответ.
+        'timeouts' => [
+            'LetterEssenceService' => 40, 'RequestPictureDialog' => 40, 'RequestPictureDialogSteps' => 40,
+            'RequestDialogService' => 40, 'RequestNextStepService' => 40, 'RequestStoryService' => 40,
+            'IdentificationCoverageService' => 40, 'PhotoSlotClassifierService' => 40, 'MailCategoryClassifier' => 40,
+            'CatalogEmbeddingService' => 40, 'FreeTextReplyEnricher' => 40, 'CategoryRefinementService' => 40,
+            'InboundIntentClassifier' => 40, 'OutboundDocumentClassifier' => 40, 'RequestContextAnalysisService' => 40,
+            'OutboundQuoteItemMatcher' => 40, 'RequestStatusReassessor' => 40, 'SupplierRfqClassifier' => 40,
+            'ThreadClarificationAi' => 40, 'InheritanceCandidateChecker' => 40,
+            // Список на полсотни позиций — до минуты.
+            'RequestItemParsingService' => 60,
+        ],
+        // Другой провайдер той же модели (поле provider запроса): завис основной или ответил не JSON-объектом.
+        'other_provider' => [
+            'qwen/qwen3.6-27b' => ['order' => ['deepinfra', 'reka'], 'ignore' => ['alibaba', 'chutes']],
+        ],
         // Соединение дольше — RouterAI лежит; затем пауза предохранителя (минуты) — сразу в OpenAI.
         'connect_timeout' => (int) env('ROUTERAI_CONNECT_TIMEOUT', 5),
         'down_minutes' => (int) env('ROUTERAI_DOWN_MINUTES', 5),
