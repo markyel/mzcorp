@@ -56,6 +56,10 @@ class NestedAttachmentUnpacker
         $texts = [];
         $result = $this->expandList($message, $attachments, $texts, 0);
 
+        // При повторном разборе распакованное уже среди вложений письма — и само по себе, и из контейнера: каждое фото
+        // шло в модель дважды (MZ2026-05923: 26 вместо 13).
+        $result = $result->unique('id')->values();
+
         return ['attachments' => $result, 'text' => trim(implode("\n\n", $texts))];
     }
 

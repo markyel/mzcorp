@@ -33,6 +33,14 @@ class RequestItemParsingService
      */
     private const MAX_UNIFIED_IMAGES = 8;
 
+    /** Фото в одном запросе к модели и пачек на письмо; больше — не разбираем, в журнал. */
+    private const PHOTO_BATCH = 8;
+
+    private const MAX_PHOTO_BATCHES = 5;
+
+    /** Новую пачку фото после этого времени не начинаем: разбор письма живёт 900 с (ParseRequestItemsJob). */
+    private const PHOTO_BATCHES_SECONDS = 420;
+
     public function __construct(
         private OpenAIChatService $openai,
         private EmailTextCleanerService $cleaner = new EmailTextCleanerService(),
@@ -1315,6 +1323,12 @@ PROMPT;
                 && ! self::isOwnEmbeddedImage($a);
         });
 
+        // Фото больше, чем помещается в один запрос, — картинки подписи не в счёт: логотип занимал место фото детали
+        // (MZ2026-05923: 13 фото и логотип, разобраны 7).
+        if ($imageAttachments->count() > self::MAX_UNIFIED_IMAGES) {
+            $imageAttachments = $imageAttachments->reject(fn ($a) => \App\Models\EmailAttachment::isSignatureImage($a));
+        }
+
         // 1a) Unified path для лёгких писем (≤8 фото, без heavy structured-вложений).
         // ОДИН Vision-вызов видит subject + body + linked URLs + все фото
         // сразу — снимает проблему дублей между photo-parser и text-parser
@@ -1510,7 +1524,7 @@ PROMPT;
             [$images, $attachmentIds] = $this->loadImageDataUris($imageAttachments, $sourceTag);
             if (!empty($images)) {
                 try {
-                    $visionItems = $this->parseItemsFromPhotoMarkings($images, $referenceText, $attachmentIds);
+                    $visionItems = $this->parseItemsFromAllPhotos($images, $referenceText, $attachmentIds, $sourceTag);
                     foreach ($visionItems as &$vi) {
                         $vi['__source'] = $vi['__source'] ?? 'vision_photo';
                     }
@@ -1715,6 +1729,101 @@ PROMPT;
             }
         }
         return [$images, $attachmentIds];
+    }
+
+    /**
+     * Все фото письма пачками по PHOTO_BATCH. До 17.12.2026 смотрели только первые восемь: в MZ2026-05923 остались
+     * незамеченными колесо и профиль с маркировкой DAA402NQC1. Следующая пачка знает, какие детали уже записаны: другой
+     * ракурс той же детали дополняет позицию, а не создаёт новую.
+     *
+     * @param  list<string>  $images  data:URI
+     * @param  list<int|null>  $attachmentIds
+     * @return list<array<string, mixed>>
+     */
+    private function parseItemsFromAllPhotos(array $images, ?string $referenceText, array $attachmentIds, string $sourceTag): array
+    {
+        $started = microtime(true);
+        $batches = array_chunk($images, self::PHOTO_BATCH);
+        $idBatches = array_chunk($attachmentIds, self::PHOTO_BATCH);
+        $items = [];
+        $done = 0;
+        $failed = null;
+        foreach (array_slice($batches, 0, self::MAX_PHOTO_BATCHES) as $i => $batch) {
+            if ($i > 0 && microtime(true) - $started > self::PHOTO_BATCHES_SECONDS) {
+                break;
+            }
+            try {
+                $items = $this->mergePhotoBatch($items, $this->parseItemsFromPhotoMarkings($batch, $referenceText, $idBatches[$i], $items));
+                $done++;
+            } catch (\Throwable $e) {
+                // Сбой одной пачки не теряет позиции остальных.
+                $failed = $e;
+                Log::error('parseItemsFromAllPhotos: batch failed', ['source' => $sourceTag, 'batch' => $i, 'error' => $e->getMessage()]);
+            }
+        }
+        if ($done === 0 && $failed !== null) {
+            throw $failed;
+        }
+        if (count($batches) > 1) {
+            Log::log($done < count($batches) ? 'warning' : 'info', 'parseItemsFromAllPhotos: photos parsed in batches', [
+                'source' => $sourceTag, 'photos' => count($images), 'batches' => count($batches), 'done' => $done,
+                'items' => count($items), 'seconds' => round(microtime(true) - $started, 1),
+            ]);
+        }
+
+        return $items;
+    }
+
+    /**
+     * Позиции очередной пачки фото к уже записанным: та же деталь (модель назвала её номер — known, либо совпал артикул
+     * или название) дополняет позицию фотографиями, артикулом, брендом и заметкой; количество — большее, не сумма.
+     * Разные артикулы — разные детали, что бы модель ни сказала.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @param  list<array<string, mixed>>  $batch
+     * @return list<array<string, mixed>>
+     */
+    public function mergePhotoBatch(array $items, array $batch): array
+    {
+        $before = count($items);
+        foreach ($batch as $new) {
+            $known = isset($items[$new['__known'] ?? -1]) ? $new['__known'] : null;
+            unset($new['__known']);
+            $article = $this->normalizeArticle($new['article'] ?? null);
+            $name = mb_strtolower(trim((string) ($new['name'] ?? '')));
+            $invoice = (int) ($new['invoice_index'] ?? 1);
+            $at = null;
+            // Сравниваем только с прошлыми пачками: внутри одной пачки модель сама решает, что разные детали.
+            for ($i = 0; $i < $before && $at === null; $i++) {
+                $old = $this->normalizeArticle($items[$i]['article'] ?? null);
+                if ((int) ($items[$i]['invoice_index'] ?? 1) !== $invoice || ($old !== '' && $article !== '' && $old !== $article)) {
+                    continue;
+                }
+                $same = ($old !== '' && $old === $article)
+                    || ($name !== '' && $name === mb_strtolower(trim((string) ($items[$i]['name'] ?? ''))));
+                if ($known === $i || ($known === null && $same)) {
+                    $at = $i;
+                }
+            }
+            if ($at === null) {
+                $items[] = $new;
+
+                continue;
+            }
+            $item = $items[$at];
+            $item['email_attachment_ids'] = self::photoIds($item, $new);
+            foreach (['email_attachment_id', 'article', 'brand', 'category', 'length', 'length_unit'] as $field) {
+                $item[$field] = ($item[$field] ?? null) ?: ($new[$field] ?? null);
+            }
+            $item['qty'] = max((float) ($item['qty'] ?? 1), (float) ($new['qty'] ?? 1));
+            $note = trim((string) ($new['note'] ?? ''));
+            if ($note !== '' && ! str_contains((string) ($item['note'] ?? ''), $note)) {
+                $item['note'] = trim(rtrim((string) ($item['note'] ?? ''), '; ').'; '.$note, '; ');
+            }
+            $items[$at] = $item;
+        }
+
+        return $items;
     }
 
     /** std яркости ниже этого — картинка почти однотонная (пустой/белый лист). */
@@ -2312,10 +2421,11 @@ PROMPT;
         array $images,
         ?string $referenceText = null,
         array $attachmentIds = [],
+        array $known = [],
     ): array {
         // Срезаем оба массива симметрично, чтобы маппинг index→id не съехал.
-        $images = array_slice($images, 0, 8);
-        $attachmentIds = array_slice($attachmentIds, 0, 8);
+        $images = array_slice($images, 0, self::PHOTO_BATCH);
+        $attachmentIds = array_slice($attachmentIds, 0, self::PHOTO_BATCH);
 
         $intro = "Ты — парсер заявок на запчасти лифтового оборудования.\n"
             . "На изображениях — ФОТО товара (шильдик, маркировка, бирка, упаковка,\n"
@@ -2560,6 +2670,25 @@ PROMPT;
             . "\n\nПоле invoice_index ОБЯЗАТЕЛЬНОЕ для каждого item. Дефолт = 1\n"
             . "(один счёт). Для multi-invoice выставляй 1/2/3... по блокам.";
 
+        if ($known !== []) {
+            $intro .= "\n\n═══ ЭТО ПРОДОЛЖЕНИЕ: ДРУГИЕ ФОТО ТОГО ЖЕ ПИСЬМА ═══\n"
+                . "По первым фото письма уже записаны позиции:\n"
+                . implode("\n", array_map(
+                    fn (array $k, int $n) => "[{$n}] ".mb_substr((string) ($k['name'] ?? ''), 0, 160)
+                        .(! empty($k['article']) ? ' | артикул '.$k['article'] : ' | артикул не прочитан'),
+                    array_values($known),
+                    array_keys(array_values($known)),
+                ))."\n"
+                . "К каждой позиции в items[] добавь поле `known`:\n"
+                . "  • на фото из ЭТОЙ пачки та же деталь (другой ракурс, шильдик, замер) —\n"
+                . "    `known`: её номер из списка, артикул и замеры допиши, если видны;\n"
+                . "  • детали в списке нет — `known`: null, это новая позиция;\n"
+                . "  • похожая, но другая деталь (другой размер, другой набор роликов,\n"
+                . "    левая/правая) — новая позиция, `known`: null.\n"
+                . "Записанные позиции, которых на этих фото НЕТ, не повторяй — даже если они\n"
+                . "есть в списке текста письма: они уже учтены.\n";
+        }
+
         $content = [['type' => 'text', 'text' => $intro]];
         foreach ($images as $img) {
             $content[] = [
@@ -2612,6 +2741,10 @@ PROMPT;
                 // Если Vision не вернул index, вернул не-int, или out-of-range —
                 // FK остаётся null (заглушка в UI).
                 [$normalized['email_attachment_id'], $normalized['email_attachment_ids']] = self::photoAttachments($item, $attachmentIds);
+                // Номер уже записанной позиции — для следующих пачек фото (mergePhotoBatch).
+                if (is_int($item['known'] ?? null)) {
+                    $normalized['__known'] = $item['known'];
+                }
 
                 return $normalized;
             }, self::splitMultiArticleItems($items)),
