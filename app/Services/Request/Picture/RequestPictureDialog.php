@@ -210,7 +210,7 @@ class RequestPictureDialog
             }
             $nums = implode(', ', $left);
             $o['positions'] = $left;
-            $o['what'] = ['quote' => 'КП по позициям ', 'identify' => 'опознать позиции ', 'choose' => 'выбрать поставщика и актуализировать цену по позициям ', 'price' => 'запросить цену у поставщиков по позициям ', 'more' => 'дозапросить поставщиков по позициям '][$o['key']].$nums;
+            $o['what'] = ['quote' => 'КП по позициям ', 'identify' => 'опознать позиции ', 'choose' => 'выбрать поставщика и актуализировать цену по позициям ', 'price' => 'запросить цену у поставщиков по позициям ', 'more' => 'дозапросить поставщиков по позициям ', 'no_offer' => 'ответить «не можем предложить» по позициям '][$o['key']].$nums;
             $o['detail'] = implode('; ', array_map(fn ($n) => $n.' — '.($o['key'] === 'identify' ? RequestPictureBuilder::identifyNeed((array) ($byN[$n] ?? [])) : ($byN[$n]['state_label'] ?? '')), $left));
             $out[] = $o;
         }
@@ -366,7 +366,7 @@ class RequestPictureDialog
             $owed = array_values(array_filter($owed, fn ($o) => $o['key'] !== 'clarification'));
         }
         if ($waiting !== []) {
-            $owed = self::withoutPositions($owed, ['quote', 'identify', 'choose', 'price', 'more'], $waiting, $picture);
+            $owed = self::withoutPositions($owed, ['quote', 'identify', 'choose', 'price', 'more', 'no_offer'], $waiting, $picture);
         }
         foreach ($dialog['chains'] as $ch) {
             if ($ch['asked_client_at'] === null) {

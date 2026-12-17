@@ -22,7 +22,7 @@ class RequestNextStepRules
 
     /** Наши долги по важности (меньше — раньше). */
     /** КП по готовым позициям — раньше, чем опознание остальных: КП на готовые сразу, остальные продолжаем (30.11.2026). */
-    private const WE_ORDER = ['check' => 0, 'reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'choose' => 7, 'price' => 8, 'more' => 8, 'identify' => 9, 'supplier' => 10];
+    private const WE_ORDER = ['check' => 0, 'reply' => 1, 'shipment' => 2, 'chain' => 3, 'rejected' => 4, 'invoice' => 5, 'quote' => 6, 'choose' => 7, 'price' => 8, 'more' => 8, 'identify' => 9, 'supplier' => 10, 'no_offer' => 11];
 
     /** @return array{verb: string, owed: ?array, family: list<string>, why: string} */
     /**
@@ -93,6 +93,8 @@ class RequestNextStepRules
             'price' => $step('Запросить цену у поставщиков', $o, $basis('price')),
             // Срок сбора цен вышел без цены — спросить тех, кого не спрашивали («Не всех спросили» во вкладке «Поставщики»).
             'more' => $step('Дозапросить поставщиков', $o, $basis('more')),
+            // Отказали все спрошенные, и подходящие поставщики кончились (решение заказчика 17.12.2026). Закрывает менеджер.
+            'no_offer' => $step('Закрыть: не можем предложить', $o, $basis('no_offer')),
             default => $step('Ответить поставщику', $o, $w($o)),
         };
     }
@@ -203,6 +205,7 @@ class RequestNextStepRules
             $key === 'price' => 'price',
             $key === 'check' => 'check',
             $key === 'more' => 'more',
+            $key === 'no_offer' => 'no_offer',
             default => 'supplier',
         };
     }

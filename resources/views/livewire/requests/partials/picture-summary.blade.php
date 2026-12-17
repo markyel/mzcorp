@@ -19,7 +19,7 @@
     ];
     $stateTone = ['paid' => 'chip-ok', 'invoiced' => 'chip-ok', 'invoiced_probably' => 'chip-ok', 'quoted' => 'chip-info', 'quoted_probably' => 'chip-info',
         'waiting_supplier' => 'chip-neutral', 'ask_more' => 'chip-warn', 'supplier_price' => 'chip-warn', 'chosen' => 'chip-warn', 'matched' => 'chip-ok', 'matched_noprice' => 'chip-warn', 'unmatched' => 'chip-warn'];
-    $byState = $active->groupBy(fn ($x) => $stateShort[$x['state']] ?? $x['state_label']);
+    $byState = $active->groupBy(fn ($x) => ($x['no_offer'] ?? false) ? 'не можем предложить' : $stateShort[$x['state']] ?? $x['state_label']);
     $suggested = $positions->where('active', false)->where('state', 'suggested')->count();
     $removed = $positions->where('active', false)->where('state', '!=', 'suggested')->count();
     $addedLater = $active->where('added_later', true)->count();

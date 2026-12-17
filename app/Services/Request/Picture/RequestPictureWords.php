@@ -41,6 +41,7 @@ class RequestPictureWords
             $key === 'choose' => 'выбрать поставщика и актуализировать цену: '.self::positions($picture, $ps),
             $key === 'price' => 'запросить цену у поставщиков: '.self::positions($picture, $ps),
             $key === 'more' => 'дозапросить поставщиков: '.self::positions($picture, $ps),
+            $key === 'no_offer' => 'ответить «не можем предложить»: '.self::positions($picture, $ps),
             $key === 'check' => $ps === [] ? 'завести позиции: из письма не заведено ни одной' : 'проверить позиции и подбор: '.self::positions($picture, $ps),
             $key === 'reply:client' => 'ответить на письмо клиента',
             $key === 'clarification' => 'ответы на наши уточняющие вопросы',
@@ -79,7 +80,7 @@ class RequestPictureWords
     }
 
     /**
-     * Основание по позициям. $only — строки одного действия (quote / identify / choose / price / more): у каждого
+     * Основание по позициям. $only — строки одного действия (quote / identify / choose / price / more / no_offer): у каждого
      * действия заявки своё основание и своя кнопка (01.12.2026: «КП, запросить цену, опознать» были одним шагом, и
      * сделав одно, остальное упускали). Без $only — всё, и ожидание (шаг «Ждать поставщика»).
      */
@@ -106,8 +107,13 @@ class RequestPictureWords
             }
         }
         // Срок сбора вышел без цены: «Дозапросить поставщиков: 1 — Микровыключатель… (ответили 0 из 1, срок вышел 20.11)».
-        foreach ($want('more') ? $byState(['ask_more']) : [] as $p) {
-            $lines[] = 'Дозапросить поставщиков: '.self::position($picture, (int) $p['n'], 35).' ('.preg_replace('/^цен нет: | — дозапросить поставщиков$/u', '', (string) $p['state_label']).')';
+        foreach ($want('more') ? $byState(['ask_more'])->reject(fn ($p) => $p['no_offer'] ?? false) : [] as $p) {
+            $label = (string) preg_replace('/^цен нет: /u', '', (string) $p['state_label']);
+            $label = (string) preg_replace('/ — дозапросить поставщиков(?: \((.+)\))?$/u', '; $1', $label);
+            $lines[] = 'Дозапросить поставщиков: '.self::position($picture, (int) $p['n'], 35).' ('.rtrim($label, '; ').')';
+        }
+        foreach ($want('no_offer') ? $byState(['ask_more'])->filter(fn ($p) => $p['no_offer'] ?? false) : [] as $p) {
+            $lines[] = 'Не можем предложить: '.self::position($picture, (int) $p['n'], 35).' ('.preg_replace('/^цен нет: | — не можем предложить$/u', '', (string) $p['state_label']).')';
         }
         $waiting = $byState(['waiting_supplier']);
         if ($only === null && $waiting->isNotEmpty()) {

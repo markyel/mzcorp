@@ -46,6 +46,7 @@ class RequestPictureBuilder
         private readonly ClientReplySignal $signal,
         private readonly QuoteCoverageService $coverage,
         private readonly \App\Services\QuoteParts\PriceRefreshReadiness $readiness,
+        private readonly \App\Services\Supplier\UnaskedSuppliers $unasked,
     ) {
     }
 
@@ -319,13 +320,18 @@ class RequestPictureBuilder
                 // Цен нет, а срок сбора вышел или все спрошенные отказали — ждать некого: дозапросить других поставщиков
                 // (MZ2026-02155: «ответили 0 из 1, ждём до 20.11» висело «Ждать поставщика» 11 дней).
                 $collect !== null && $collect['offered'] === 0 && ($collect['overdue'] || $collect['all_declined'])
-                    => ['ask_more', 'цен нет: '.($collect['all_declined'] ? 'отказали все спрошенные ('.$collect['asked'].')' : 'ответили 0 из '.$collect['asked'].', срок вышел '.$collect['until']).' — дозапросить поставщиков'],
+                    => ['ask_more', ''], // слова — ниже, с числом неспрошенных
                 $collect !== null && ! $collect['ready'] => ['waiting_supplier', 'собираем цены: ответили '.$collect['offered'].' из '.$collect['asked'].', ждём до '.$collect['until']],
                 $itemOffers->where('outcome', 'quoted')->isNotEmpty() || $itemQp->isNotEmpty() => ['supplier_price', 'цены собраны — выбрать поставщика'],
                 $itemAsked->isNotEmpty() || ($c['qpRfqs']->isNotEmpty() && ($it->catalog_item_id || $qpCode)) => ['waiting_supplier', 'ждём цену поставщика'],
                 $it->catalog_item_id !== null => ['matched_noprice', 'подобрана, актуальной цены нет'],
                 default => ['unmatched', 'не подобрана, КП нет'],
             };
+            $left = null;
+            if ($state === 'ask_more') {
+                $left = $this->unasked->forItem($it, $collect['asked_keys'], $itemAsked->pluck('supplier_email')->all());
+                $label = self::askMoreLabel($collect, $left);
+            }
 
             $inDocs = [];
             foreach ($kp->groupBy('document_number') as $no => $g) {
@@ -352,6 +358,9 @@ class RequestPictureBuilder
                 'catalog' => $ci ? ['sku' => $ci->sku, 'name' => $ci->name] : null,
                 'state' => $state,
                 'state_label' => $label,
+                // «Дозапросить»: сколько подходящих ещё не спросили; все спрошенные отказали и больше некого — no_offer.
+                'unasked' => $left !== null && $left['known'] ? $left['left'] : null,
+                'no_offer' => $left !== null && self::nobodyLeft($collect, $left),
                 'in_documents' => $inDocs,
                 'continued_in' => $links->where('parent_item_id', $it->id)->map(fn ($k) => ['code' => $k->internal_code, 'position' => (int) $k->position, 'qty' => (float) $k->child_qty])->values()->all(),
                 'asked' => $itemAsked->map(fn ($a) => ['supplier' => $this->supplierName($a->supplier_name, $a->supplier_email), 'at' => self::at($a->created_at)])->values()
@@ -591,7 +600,7 @@ class RequestPictureBuilder
      * Сбор цен по артикулам заявки (PriceRefreshReadiness): спросили / ответили, готов ли сбор, до какого числа ждём.
      * Запросы окна — этой заявки и любые, где встречается её артикул (цену могли собирать в другой заявке).
      *
-     * @return array<string, array{asked: int, offered: int, ready: bool, until: string}>
+     * @return array<string, array{asked: int, offered: int, ready: bool, until: string, overdue: bool, all_declined: bool, asked_keys: list<string>}>
      */
     private function priceCollect(Collection $items, array $ids): array
     {
@@ -615,11 +624,37 @@ class RequestPictureBuilder
                 $out[$sku] = ['asked' => count($st['asked']), 'offered' => count($st['offered']), 'ready' => $this->readiness->isReady($st),
                     'until' => $this->readiness->waitUntil($st['requested_at'])->format('d.m'),
                     'overdue' => now()->gt($this->readiness->waitUntil($st['requested_at'])),
-                    'all_declined' => $st['asked'] !== [] && array_diff($st['asked'], $st['declined'] ?? []) === []];
+                    'all_declined' => $st['asked'] !== [] && array_diff($st['asked'], $st['declined'] ?? []) === [],
+                    'asked_keys' => array_map('strval', $st['asked'])];
             }
         }
 
         return $out;
+    }
+
+    /**
+     * Отказали все спрошенные, а подходящие поставщики кончились — «не можем предложить» (решение заказчика 17.12.2026).
+     * Молчат — не отказ; подходящих система не знает — тоже не «кончились».
+     *
+     * @param  array{all_declined: bool}  $collect
+     * @param  array{known: bool, left: int}  $left
+     */
+    public static function nobodyLeft(array $collect, array $left): bool
+    {
+        return $collect['all_declined'] && $left['known'] && $left['left'] === 0;
+    }
+
+    /** «цен нет: ответили 0 из 1, срок вышел 24.11 — дозапросить поставщиков (подходящих не спрашивали ещё 17)». */
+    public static function askMoreLabel(array $collect, array $left): string
+    {
+        $why = 'цен нет: '.($collect['all_declined'] ? 'отказали все спрошенные ('.$collect['asked'].')' : 'ответили 0 из '.$collect['asked'].', срок вышел '.$collect['until']);
+
+        return $why.match (true) {
+            self::nobodyLeft($collect, $left) => ', других подходящих поставщиков нет — не можем предложить',
+            $left['known'] && $left['left'] === 0 => ' — напомнить им: других подходящих поставщиков нет',
+            $left['known'] => ' — дозапросить поставщиков (подходящих не спрашивали ещё '.$left['left'].')',
+            default => ' — дозапросить поставщиков',
+        };
     }
 
     /** Что нужно, чтобы опознать позицию: данные от клиента или (артикул есть) цена у поставщиков. */
@@ -676,7 +711,12 @@ class RequestPictureBuilder
             $out[] = ['key' => 'price', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'запросить цену у поставщиков по позициям '.$nums($noPrice),
                 'since' => $since($noPrice), 'positions' => array_column($noPrice, 'n'), 'detail' => null];
         }
-        $more = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'ask_more'));
+        $noOffer = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'ask_more' && ($p['no_offer'] ?? false)));
+        if ($noOffer !== []) {
+            $out[] = ['key' => 'no_offer', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'ответить «не можем предложить» по позициям '.$nums($noOffer),
+                'since' => $since($noOffer), 'positions' => array_column($noOffer, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $noOffer))];
+        }
+        $more = array_values(array_filter($positions, fn ($p) => $p['active'] && $p['state'] === 'ask_more' && ! ($p['no_offer'] ?? false)));
         if ($more !== []) {
             $out[] = ['key' => 'more', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT, 'what' => 'дозапросить поставщиков по позициям '.$nums($more),
                 'since' => $since($more), 'positions' => array_column($more, 'n'), 'detail' => implode('; ', array_map(fn ($p) => $p['n'].' — '.$p['state_label'], $more))];
