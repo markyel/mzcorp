@@ -35,6 +35,7 @@ class RouterAiOtherProviderTest extends TestCase
             'services.routerai.timeout' => 120,
             'services.routerai.timeout_first' => 75,
             'services.routerai.timeouts' => ['other' => 40, 'MailCategoryClassifier' => 40],
+            'services.routerai.main_provider' => [],
             'services.routerai.other_provider' => ['qwen/qwen3.6-27b' => ['order' => ['deepinfra'], 'ignore' => ['alibaba']]],
             'services.openai.api_key' => 'sk-test',
             'services.openai.proxy_key' => null,
@@ -164,6 +165,18 @@ class RouterAiOtherProviderTest extends TestCase
 
         $this->assertSame('{"from":"reserve"}', $this->ask());
         $this->assertCount(1, $this->providers);
+    }
+
+    public function test_main_provider_is_ours_and_the_second_request_goes_elsewhere(): void
+    {
+        config(['services.routerai.main_provider' => ['qwen/qwen3.6-27b' => 'deepinfra']]);
+        $this->router(['null', '{"a":1}']);
+
+        $this->assertSame('{"a":1}', $this->ask());
+        $this->assertSame([['order' => ['deepinfra'], 'ignore' => ['chutes']], ['order' => ['deepinfra'], 'ignore' => ['alibaba']]], $this->providers);
+        $this->assertArrayNotHasKey('provider', RouterAiGateway::prepare(['model' => 'gpt-4o', 'routerai_model' => 'deepseek/deepseek-v4.1-flash']));
+        config(['services.routerai.main_provider' => ['qwen/qwen3.6-27b' => '']]);
+        $this->assertArrayNotHasKey('provider', RouterAiGateway::prepare(['model' => 'gpt-4o']));
     }
 
     public function test_object_is_found_in_any_wrapping(): void

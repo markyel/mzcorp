@@ -187,7 +187,7 @@ class RouterAiGateway
     }
 
     /**
-     * Запрос с запасным провайдером. RouterAI принимает запрос сразу, а провайдер модели (Alibaba) иногда держит его в
+     * Запрос с запасным провайдером. RouterAI принимает запрос сразу, а провайдер модели (тогда — Alibaba) иногда держит его в
      * очереди: тот же короткий вопрос — 3 с или 74 с, а с 14.12.2026 50–80 раз в день — больше 120 с. Ждём его меньше
      * (firstTimeout) и повторяем у другого провайдера той же модели. Туда же — ответ без JSON-объекта там, где его ждут
      * (LlmJson). Не вышло — резерв, как раньше. У модели без другого провайдера — прежний полный срок.
@@ -302,6 +302,11 @@ class RouterAiGateway
     {
         $payload['model'] = self::routedModel((string) ($payload['model'] ?? ''), $payload);
         unset($payload['routerai_model']);
+        // Провайдер модели — наш выбор, а не RouterAI (main_provider); недоступен — RouterAI сам возьмёт другого.
+        $main = trim((string) (((array) config('services.routerai.main_provider', []))[$payload['model']] ?? ''));
+        if ($main !== '' && ! isset($payload['provider'])) {
+            $payload['provider'] = ['order' => [$main], 'ignore' => ['chutes']];
+        }
         // Рассуждения выключены (ROUTERAI_REASONING): Qwen с ними разбирал письмо 20–270 с вместо 2 с,
         // на разборе позиций они не нужны.
         // GPT (openai/…) параметр не принимает: RouterAI шлёт его как reasoning_effort, OpenAI отвечает 400,

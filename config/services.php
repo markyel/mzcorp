@@ -118,9 +118,14 @@ return [
             // Список на полсотни позиций — до минуты.
             'RequestItemParsingService' => 60,
         ],
+        // Основной провайдер модели (решение заказчика 17.12.2026): письма с фото DeepInfra разбирала за 9–15 с, 8 из 8,
+        // Alibaba — за 26–62 с и только 4 из 8. ROUTERAI_MAIN_PROVIDER пусто — выбирает RouterAI, как раньше (Alibaba).
+        'main_provider' => [
+            'qwen/qwen3.6-27b' => env('ROUTERAI_MAIN_PROVIDER', 'deepinfra'),
+        ],
         // Другой провайдер той же модели (поле provider запроса): завис основной или ответил не JSON-объектом.
         'other_provider' => [
-            'qwen/qwen3.6-27b' => ['order' => ['deepinfra', 'reka'], 'ignore' => ['alibaba', 'chutes']],
+            'qwen/qwen3.6-27b' => ['order' => ['reka', 'siliconflow'], 'ignore' => ['deepinfra', 'chutes']],
         ],
         // Соединение дольше — RouterAI лежит; затем пауза предохранителя (минуты) — сразу в OpenAI.
         'connect_timeout' => (int) env('ROUTERAI_CONNECT_TIMEOUT', 5),
