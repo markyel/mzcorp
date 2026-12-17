@@ -3,6 +3,8 @@
 namespace App\Services\Plan;
 
 use App\Enums\Role;
+use App\Enums\StepVerb;
+use App\Enums\StepWrongReason;
 use App\Models\PlanStepMark;
 use App\Models\Request;
 use App\Models\User;
@@ -20,8 +22,6 @@ class PlanMarkService
     public const OFFLINE_REASONS = ['call' => 'позвонил', 'messenger' => 'написал в мессенджер', 'other' => 'сделал иначе'];
 
     public const POSTPONE = ['1h' => 'на 1 час', 'tomorrow' => 'до завтра 9:00', '3d' => 'на 3 дня', 'end' => 'в конец списка'];
-
-    public const WRONG_REASONS = ['status' => 'статус заявки неверный', 'data' => 'сумма, клиент или письмо неверные', 'not_needed' => 'этот шаг не нужен'];
 
     public function start(User $user, Request $request, string $stepKey): void
     {
@@ -45,14 +45,21 @@ class PlanMarkService
     }
 
     /**
-     * «Шаг неверный»: причина (необязательно) и что не так своими словами — замечание копится в PlanStepFeedback со снимком
-     * картины, из которой построен шаг, и уходит РОПу (01.12.2026: «вводить текстом, в чём система ошиблась, и дообучать»).
+     * «Шаг неверный»: каким он должен быть (StepVerb), почему (StepWrongReason) и что не так своими словами — замечание
+     * копится в PlanStepFeedback со снимком картины, из которой построен шаг, и уходит РОПу (01.12.2026: «вводить текстом,
+     * в чём система ошиблась, и дообучать»; закрытый выбор — 17.12.2026). Слова обязательны, только если выбрано не всё.
+     *
+     * @return bool  false — замечание пустое, ничего не записано
      */
-    public function wrong(User $user, Request $request, string $stepKey, string $reason, string $stepText, string $comment = ''): void
+    public function wrong(User $user, Request $request, string $stepKey, string $reason, string $stepText, string $comment = '', string $correct = ''): bool
     {
         $comment = trim(mb_substr($comment, 0, 2000));
-        $why = self::WRONG_REASONS[$reason] ?? ($comment !== '' ? null : self::WRONG_REASONS['not_needed']);
-        $text = trim(($why ?? '').($why && $comment !== '' ? ': ' : '').$comment);
+        $why = StepWrongReason::tryFrom($reason);
+        $verb = StepVerb::tryFrom($correct);
+        if (! self::enough($why, $verb, $comment)) {
+            return false;
+        }
+        $text = self::wrongText($why, $verb, $comment);
         $this->mark($user, $request, $stepKey, PlanStepMark::WRONG, mb_substr($text, 0, 255));
         try {
             $pic = \App\Models\RequestPicture::query()->where('request_id', $request->id)->first(['picture', 'next_step']);
@@ -60,22 +67,39 @@ class PlanMarkService
             \App\Models\PlanStepFeedback::create([
                 'request_id' => $request->id, 'user_id' => $user->id, 'step_key' => $stepKey,
                 'verb' => $step['verb'] ?? null, 'action' => $stepText, 'basis' => $step['basis'] ?? null,
-                'reason_key' => array_key_exists($reason, self::WRONG_REASONS) ? $reason : null,
-                'comment' => $comment !== '' ? $comment : (string) $why,
+                'reason_key' => $why?->value, 'correct_verb' => $verb?->value, 'layer' => $why?->layer()?->value,
+                'comment' => $comment !== '' ? $comment : $text,
                 'snapshot' => $pic ? \App\Models\PlanStepFeedback::snapshotOf((array) $pic->picture, $step) : null,
                 'status' => \App\Models\PlanStepFeedback::NEW,
             ]);
         } catch (\Throwable $e) {
             Log::warning('PlanMarkService: feedback not saved', ['request_id' => $request->id, 'error' => $e->getMessage()]);
         }
-        $why = $text;
         foreach (User::role(Role::HeadOfSales->value)->get() as $rop) {
             try {
-                $rop->notify(new PlanStepWrongNotification($request, $user, $why, $stepText));
+                $rop->notify(new PlanStepWrongNotification($request, $user, $text, $stepText));
             } catch (\Throwable $e) {
                 Log::warning('PlanMarkService: notify failed', ['request_id' => $request->id, 'error' => $e->getMessage()]);
             }
         }
+
+        return true;
+    }
+
+    /** Замечание можно разобрать: есть слова либо выбраны и верный шаг, и причина (не «другое»). */
+    public static function enough(?StepWrongReason $why, ?StepVerb $correct, string $comment): bool
+    {
+        return mb_strlen(trim($comment)) >= 5 || ($why !== null && $why !== StepWrongReason::Other && $correct !== null);
+    }
+
+    /** «Верно — «Ждать клиента»; вопрос уже отвечен; он написал, что посмотрит до пятницы» — для РОПа и отметки шага. */
+    public static function wrongText(?StepWrongReason $why, ?StepVerb $correct, string $comment): string
+    {
+        return implode('; ', array_filter([
+            $correct !== null ? 'верно — «'.$correct->label().'»' : null,
+            $why !== null && $why !== StepWrongReason::Other ? $why->label() : null,
+            trim($comment) !== '' ? trim($comment) : null,
+        ]));
     }
 
     /** Одна отметка на шаг: новая заменяет прежнюю (отложил, потом начал — значит начал). */

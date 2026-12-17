@@ -202,9 +202,13 @@ class MyPlan extends Component
         $this->done();
     }
 
-    public function wrong(int $requestId, string $stepKey, string $reason, string $stepText, string $comment = ''): void
+    public function wrong(int $requestId, string $stepKey, string $reason, string $stepText, string $comment = '', string $correct = ''): void
     {
-        app(PlanMarkService::class)->wrong(auth()->user(), $this->request($requestId), $stepKey, $reason, $stepText, $comment);
+        if (! app(PlanMarkService::class)->wrong(auth()->user(), $this->request($requestId), $stepKey, $reason, $stepText, $comment, $correct)) {
+            $this->dispatch('toast', type: 'error', message: 'Выберите верный шаг и причину или напишите, что не так.');
+
+            return;
+        }
         $this->done();
         $this->dispatch('toast', type: 'success', message: 'Спасибо! Замечание передано РОПу и попадёт в разбор ошибок плана.');
     }

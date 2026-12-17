@@ -64,10 +64,22 @@
                         <button type="button" class="btn btn-sm" x-on:click="open = ! open">Неверно</button>
                         <div x-show="open" x-cloak style="position: absolute; top: 30px; right: 0; z-index: 20; width: min(400px, 90vw); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
                             @include('livewire.plan.partials.wrong-form', [
-                                'wrongSubmit' => '$wire.planWrong('.\Illuminate\Support\Js::from($ps['step_key']).', reason, '.\Illuminate\Support\Js::from($ps['action']).', text)',
+                                'wrongSubmit' => '$wire.planWrong('.\Illuminate\Support\Js::from($ps['step_key']).', reason, '.\Illuminate\Support\Js::from($ps['action']).', text, correct)',
                                 'wrongDone' => 'open = false',
                             ])
                         </div>
+                    </div>
+                </div>
+            @endif
+            {{-- «Ждать клиента», а надо действовать — тоже ошибка шага: кнопка и там, где ход не за нами. --}}
+            @if(! $ps['acts'] && $markKind !== 'wrong')
+                <div x-data="{ open: false }" style="position: relative; align-self: flex-start;" x-on:click.outside="open = false">
+                    <button type="button" class="btn btn-sm btn-ghost" style="color: var(--fg-3);" x-on:click="open = ! open">Шаг неверный</button>
+                    <div x-show="open" x-cloak style="position: absolute; top: 30px; left: 0; z-index: 20; width: min(400px, 90vw); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px;">
+                        @include('livewire.plan.partials.wrong-form', [
+                            'wrongSubmit' => '$wire.planWrong('.\Illuminate\Support\Js::from($ps['step_key']).', reason, '.\Illuminate\Support\Js::from($ps['action']).', text, correct)',
+                            'wrongDone' => 'open = false',
+                        ])
                     </div>
                 </div>
             @endif

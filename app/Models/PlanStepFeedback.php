@@ -19,11 +19,14 @@ class PlanStepFeedback extends Model
 
     protected $table = 'plan_step_feedback';
 
-    protected $fillable = ['request_id', 'user_id', 'step_key', 'verb', 'action', 'basis', 'reason_key', 'comment', 'snapshot', 'status', 'review_note', 'reviewed_at'];
+    protected $fillable = ['request_id', 'user_id', 'step_key', 'verb', 'action', 'basis', 'reason_key', 'correct_verb', 'layer', 'comment', 'snapshot', 'status', 'review_note', 'reviewed_at'];
 
     protected function casts(): array
     {
-        return ['snapshot' => 'array', 'reviewed_at' => 'datetime'];
+        return [
+            'snapshot' => 'array', 'reviewed_at' => 'datetime',
+            'correct_verb' => \App\Enums\StepVerb::class, 'layer' => \App\Enums\StepLayer::class,
+        ];
     }
 
     public function request(): BelongsTo

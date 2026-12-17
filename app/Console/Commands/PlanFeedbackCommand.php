@@ -49,7 +49,8 @@ class PlanFeedbackCommand extends Command
         if ($path = $this->option('json')) {
             file_put_contents($path, json_encode($rows->map(fn (PlanStepFeedback $f) => [
                 'id' => $f->id, 'at' => $f->created_at?->format('Y-m-d H:i'), 'code' => $f->request?->internal_code, 'manager' => $f->user?->name,
-                'step' => $f->action, 'verb' => $f->verb, 'basis' => $f->basis, 'reason' => $f->reason_key, 'comment' => $f->comment,
+                'step' => $f->action, 'verb' => $f->verb, 'basis' => $f->basis, 'reason' => $f->reason_key,
+                'correct' => $f->correct_verb?->value, 'layer' => $f->layer?->value, 'comment' => $f->comment,
                 'status' => $f->status, 'review_note' => $f->review_note, 'snapshot' => $f->snapshot,
             ])->all(), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             $this->info('Выгружено: '.$rows->count().' → '.$path);
@@ -60,6 +61,10 @@ class PlanFeedbackCommand extends Command
         foreach ($rows as $f) {
             $this->line(sprintf('#%d %s · %s · %s', $f->id, $f->created_at?->format('d.m H:i'), $f->request?->internal_code ?? '—', $f->user?->name ?? '—'));
             $this->line('   шаг: '.$f->action.($f->status === PlanStepFeedback::REVIEWED ? '  [разобрано: '.($f->review_note ?? '—').']' : ''));
+            if ($f->correct_verb !== null || $f->reason_key !== null) {
+                $this->line('   верно: '.($f->correct_verb?->label() ?? '—').' · причина: '
+                    .(\App\Enums\StepWrongReason::tryFrom((string) $f->reason_key)?->label() ?? '—').' · слой: '.($f->layer?->label() ?? '—'));
+            }
             $this->line('   менеджер: «'.$f->comment.'»');
         }
         $this->info('Замечаний: '.$rows->count());

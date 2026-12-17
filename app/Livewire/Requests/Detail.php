@@ -3297,10 +3297,14 @@ class Detail extends Component
         $this->dispatch('toast', type: 'success', message: 'Отмечено: позиции проверены.');
     }
 
-    public function planWrong(string $stepKey, string $reason, string $stepText, string $comment = ''): void
+    public function planWrong(string $stepKey, string $reason, string $stepText, string $comment = '', string $correct = ''): void
     {
         abort_unless($this->request->isAccessibleBy(auth()->user()), 403);
-        app(\App\Services\Plan\PlanMarkService::class)->wrong(auth()->user(), $this->request, $stepKey, $reason, $stepText, $comment);
+        if (! app(\App\Services\Plan\PlanMarkService::class)->wrong(auth()->user(), $this->request, $stepKey, $reason, $stepText, $comment, $correct)) {
+            $this->dispatch('toast', type: 'error', message: 'Выберите верный шаг и причину или напишите, что не так.');
+
+            return;
+        }
         unset($this->planStep);
         $this->dispatch('toast', type: 'success', message: 'Спасибо! Замечание передано РОПу и попадёт в разбор ошибок плана.');
     }

@@ -230,7 +230,7 @@
                                 <button type="button" class="btn btn-ghost" style="height: 38px; color: var(--fg-3);" x-on:click="open = ! open">Шаг неверный</button>
                                 <div x-show="open" x-cloak style="{{ $menu }} left: auto; right: 0; width: min(420px, 90vw);">
                                     @include('livewire.plan.partials.wrong-form', [
-                                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text)',
+                                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text, correct)',
                                         'wrongDone' => 'open = false',
                                     ])
                                 </div>
@@ -307,7 +307,7 @@
                 </button>
                 <div x-show="wrongOpen" x-cloak style="border-top: 1px solid var(--border-subtle); background: var(--bg-surface-2);">
                     @include('livewire.plan.partials.wrong-form', [
-                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text)',
+                        'wrongSubmit' => '$wire.wrong('.$now['request_id'].', '.\Illuminate\Support\Js::from($now['step_key']).', reason, '.\Illuminate\Support\Js::from($now['action']).', text, correct)',
                         'wrongDone' => 'sheet = false; wrongOpen = false',
                     ])
                 </div>
