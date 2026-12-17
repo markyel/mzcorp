@@ -8,6 +8,7 @@ use App\Models\Request;
 use App\Models\RequestPicture;
 use App\Services\Request\Picture\RequestNextStepRules;
 use App\Services\Request\Picture\RequestNextStepService;
+use App\Services\Request\Picture\StepOutcomeService;
 use Illuminate\Support\Carbon;
 
 /**
@@ -31,7 +32,7 @@ class PlanStepService
         'Ждать клиента' => 2, 'Ждать поставщика' => 1, 'Ничего не делать' => 0,
     ];
 
-    public function __construct(private readonly RequestNextStepService $describer)
+    public function __construct(private readonly RequestNextStepService $describer, private readonly StepOutcomeService $outcomes)
     {
     }
 
@@ -77,6 +78,7 @@ class PlanStepService
         if (in_array($request->status?->value, ['closed_won', 'closed_lost'], true) || $request->merged_into_id) {
             if ($picture->next_step !== null) {
                 $picture->forceFill(['next_step' => null, 'next_step_key' => null, 'next_step_priority' => 0, 'next_step_at' => $now])->save();
+                $this->outcomes->record($request, null, null);
             }
 
             return;
@@ -118,6 +120,7 @@ class PlanStepService
             $step = $this->describe($picture, $rule) + $step;
         }
         $picture->forceFill(['next_step' => $step, 'next_step_key' => $key, 'next_step_priority' => $priority, 'next_step_at' => $now])->save();
+        $this->outcomes->record($request, $step, $key);
         if (! $describeNow && $step['acts']) { // ожиданию хватает основания правил — модель не зовём
             DescribePlanStepJob::dispatchFor($request->id);
         }

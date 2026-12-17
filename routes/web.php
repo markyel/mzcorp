@@ -315,6 +315,11 @@ Route::middleware('auth')->group(function () {
             return view('analytics.losses');
         })->name('analytics.losses');
 
+        // «Разбор шагов» — вердикты кураторов по советам системы (роли проверяет компонент: РОП, директорат, админ).
+        Route::get('/dashboard/analytics/picture-review', function () {
+            return view('admin.picture-review.index');
+        })->name('analytics.picture-review');
+
         // Foundation Фаза 2: auto-rejection — пересмотр писем, которые AI
         // классифицировал как irrelevant/reclamation/accounting/..., и
         // реоткрытие ошибочно отклонённых как Request. Секретарь отвечает за

@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\StepLayer;
+use App\Enums\StepVerb;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/** Случай на разбор куратору: совет системы по заявке, снимок картины и вердикт (PictureReviewService). */
+class PictureReviewCase extends Model
+{
+    /** Откуда случай — по приоритету очереди. */
+    public const FEEDBACK = 'feedback';
+
+    public const OTHER = 'other';
+
+    public const LOSS = 'loss';
+
+    /** Случайная выборка — только по ней считается доля верных шагов. */
+    public const RANDOM = 'random';
+
+    public const SOURCES = [
+        self::FEEDBACK => 'замечание менеджера', self::OTHER => 'менеджер сделал другое',
+        self::LOSS => 'потеря при нашем ходе', self::RANDOM => 'случайная',
+    ];
+
+    public const RIGHT = 'right';
+
+    public const WRONG = 'wrong';
+
+    /** По данным системы не понять, какой шаг верный: решает то, чего в ней нет (звонок, личная встреча). */
+    public const UNSEEN = 'unseen';
+
+    /** Не разобрали за неделю — место в очереди освобождается, в счёт не идёт. */
+    public const EXPIRED = 'expired';
+
+    public const VERDICTS = [self::RIGHT => 'шаг верный', self::WRONG => 'шаг неверный', self::UNSEEN => 'не понять по данным'];
+
+    protected $fillable = ['request_id', 'source', 'picked_on', 'live_verb', 'step_verb', 'shadow_verb', 'basis', 'recommended_at', 'snapshot', 'feedback_id',
+        'outcome_id', 'verdict', 'correct_verb', 'layer', 'note', 'reviewer_id', 'reviewed_at'];
+
+    protected function casts(): array
+    {
+        return ['picked_on' => 'date', 'recommended_at' => 'datetime', 'reviewed_at' => 'datetime', 'snapshot' => 'array',
+            'step_verb' => StepVerb::class, 'correct_verb' => StepVerb::class, 'layer' => StepLayer::class];
+    }
+
+    public function request(): BelongsTo
+    {
+        return $this->belongsTo(Request::class);
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewer_id');
+    }
+
+    public function feedback(): BelongsTo
+    {
+        return $this->belongsTo(PlanStepFeedback::class, 'feedback_id');
+    }
+
+    public function outcome(): BelongsTo
+    {
+        return $this->belongsTo(RequestStepOutcome::class, 'outcome_id');
+    }
+}

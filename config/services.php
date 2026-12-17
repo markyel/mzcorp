@@ -1600,6 +1600,8 @@ return [
         'debounce_seconds' => (int) env('REQUEST_PICTURE_DEBOUNCE_SECONDS', 10),
         // Разбор переписки моделью (вопросы, утверждения, цепочки) — задачей в очереди heavy при новых письмах.
         'dialog_enabled' => (bool) env('REQUEST_PICTURE_DIALOG_ENABLED', true),
+        // Менеджер не сделал рекомендованное за столько рабочих дней — «ничего за срок» (StepOutcomeService).
+        'outcome_days' => (int) env('REQUEST_PICTURE_OUTCOME_DAYS', 2),
         // Совет «напомнить» — когда прошло столько дней (RequestNextStepRules); оплата — за столько дней до срока счёта.
         'remind_days' => [
             'quote_decision' => (float) env('REQUEST_PICTURE_REMIND_QUOTE_DAYS', 3),
@@ -1616,6 +1618,18 @@ return [
     | письма, решающая модель, правила кода. В тени рядом с картиной: на план не влияет, «чей ход» сверяется командой
     | requests:dialog-compare. На письмо три вызова модели (суть дважды, решение).
     */
+    // Очередь кураторов «Разбор шагов» (PictureReviewQueue): сколько случаев держать, сколько из них случайных, сколько дней ждать.
+    'picture_review' => [
+        'per_day' => (int) env('PICTURE_REVIEW_PER_DAY', 10),
+        'random' => (int) env('PICTURE_REVIEW_RANDOM', 3),
+        'expire_days' => (int) env('PICTURE_REVIEW_EXPIRE_DAYS', 7),
+        'lookback_days' => (int) env('PICTURE_REVIEW_LOOKBACK_DAYS', 4),
+    ],
+    // Действия в системе, которых нет в переписке (RequestSignalRecorder): по ним считаются исходы шагов и работает тень.
+    'request_signals' => [
+        'enabled' => (bool) env('REQUEST_SIGNALS_ENABLED', true),
+        'since' => env('REQUEST_SIGNALS_SINCE', '2026-11-09'),
+    ],
     'request_dialog' => [
         'enabled' => (bool) env('REQUEST_DIALOG_ENABLED', false),
         'since' => env('REQUEST_DIALOG_SINCE', '2026-11-09'),

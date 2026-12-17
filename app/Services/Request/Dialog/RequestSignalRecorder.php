@@ -23,7 +23,8 @@ use Throwable;
  * Не пишем то, что тень выводит из писем сама: решения ИИ по ответам клиента (ai_auto_apply), разбор позиций из
  * ответа (позиции придут сигналом item_added), первичное назначение и открытие карточки.
  *
- * Только заявки в охвате тени (RequestDialogService::covers). Сбой записи сигнала не ломает действие, которое его
+ * Заявки — services.request_signals, отдельно от прежней тени (17.12.2026): по сигналам считаются и исходы шагов
+ * (StepOutcomeService), выключение тени не должно их остановить. Сбой записи сигнала не ломает действие, которое его
  * вызвало.
  */
 class RequestSignalRecorder
@@ -48,7 +49,7 @@ class RequestSignalRecorder
     /** Решения по письмам — тень читает письма сама. */
     private const FROM_LETTERS = ['ai_auto_apply', 'ai_manual_confirm', 'items_parsed_from_reply', 'invoice_requested_cited_quote', 'bot_invoice_request', 'system_initial', 'auto_first_open', 'quote_coverage'];
 
-    /** @var array<int, bool> охват тени по заявке — на время запроса */
+    /** @var array<int, bool> пишем ли сигналы по заявке — на время запроса */
     private static array $covered = [];
 
     public static function stateChange(RequestStateChange $c): void
@@ -167,10 +168,16 @@ class RequestSignalRecorder
         }
     }
 
+    public static function covers(Request $r): bool
+    {
+        return (bool) config('services.request_signals.enabled', true) && ! $r->merged_into_id && $r->created_at !== null
+            && $r->created_at->gte(\Illuminate\Support\Carbon::parse((string) config('services.request_signals.since', '2026-11-09')));
+    }
+
     public static function record(int $requestId, string $kind, ?int $itemId, array $payload, ?int $userId = null, ?string $at = null): void
     {
         try {
-            if (! (self::$covered[$requestId] ??= ($r = Request::query()->find($requestId, ['id', 'created_at', 'merged_into_id'])) !== null && RequestDialogService::covers($r))) {
+            if (! (self::$covered[$requestId] ??= ($r = Request::query()->find($requestId, ['id', 'created_at', 'merged_into_id'])) !== null && self::covers($r))) {
                 return;
             }
             RequestSignal::query()->create([

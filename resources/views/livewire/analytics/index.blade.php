@@ -28,6 +28,9 @@
             <a href="{{ route('analytics.positions') }}" wire:navigate class="text-[12px] text-sky-700 hover:underline font-medium">Топ позиций · продажи/потери →</a>
             <a href="{{ route('analytics.price-changes') }}" wire:navigate class="text-[12px] text-sky-700 hover:underline font-medium ml-3">Изменения цен →</a>
             <a href="{{ route('analytics.losses') }}" wire:navigate class="text-[12px] text-sky-700 hover:underline font-medium ml-3">Потери без КП →</a>
+            @if(auth()->user()?->hasAnyRole(array_column(\App\Livewire\Admin\PictureReview\Index::ROLES, 'value')))
+                <a href="{{ route('analytics.picture-review') }}" wire:navigate class="text-[12px] text-sky-700 hover:underline font-medium ml-3">Разбор шагов →</a>
+            @endif
         </div>
         <div class="px-4 pb-3 flex items-center gap-2 gap-y-2 flex-wrap text-[12px]">
             {{-- Период --}}

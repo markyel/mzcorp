@@ -357,6 +357,20 @@ Schedule::command('iqot:seller-twins')
     ->onOneServer()
     ->runInBackground();
 
+// Чем кончились советы «следующий шаг» — и очередь кураторов на день из них (StepOutcomeService, PictureReviewQueue).
+Schedule::command('plan:step-outcomes --show=0')
+    ->dailyAt('07:35')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+Schedule::command('picture:review-queue')
+    ->dailyAt('07:55')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Аналитика «Потери без КП»: разбор заявок, закрытых потерей без КП и 1С, за 30 дней (правки руководителя остаются).
 Schedule::command('analytics:losses --days=30')
     ->dailyAt('07:50')
