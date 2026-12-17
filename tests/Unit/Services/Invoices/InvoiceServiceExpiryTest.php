@@ -77,4 +77,22 @@ class InvoiceServiceExpiryTest extends TestCase
         $this->assertSame('2026-06-08', $expires->toDateString());
         $this->assertSame(0, $days, 'тот же день — ноль рабочих дней');
     }
+
+    public function test_expiry_comment_for_open_request_says_we_wait_for_payment(): void
+    {
+        $this->assertSame(
+            'Счёт №13045 просрочен. Статус заявки не меняем — ждём оплату.',
+            InvoiceService::expiryComment('13045', false),
+        );
+    }
+
+    public function test_expiry_comment_for_closed_request_does_not_promise_waiting(): void
+    {
+        // MZ2026-04735: заявка закрыта 15.12, наутро счёт помечен просроченным —
+        // в истории закрытой заявки появлялось «ждём оплату».
+        $comment = InvoiceService::expiryComment('12969', true);
+
+        $this->assertStringContainsString('Счёт №12969 просрочен', $comment);
+        $this->assertStringNotContainsString('ждём оплату', $comment);
+    }
 }

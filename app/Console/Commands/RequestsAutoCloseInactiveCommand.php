@@ -15,6 +15,7 @@ use App\Services\Calendar\RussianWorkingDayService;
 use App\Services\Mail\ClientNotificationService;
 use App\Services\Request\RequestStateService;
 use App\Services\Settings\SettingsService;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -30,7 +31,8 @@ use Illuminate\Support\Facades\Log;
  *   - auto_close.quote_days (5): не отреагировал на КП →
  *     closed_lost `no_client_response_to_quote`;
  *   - auto_close.invoice_days (5): счёт не оплачен с даты выставления →
- *     closed_lost `invoice_unpaid`.
+ *     closed_lost `invoice_unpaid`; не раньше, чем истёк срок самого счёта
+ *     (expires_at) — см. invoiceUnpaidDueAt().
  *
  * ГАРД АКТИВНОСТИ: заявка НЕ закрывается, если клиент писал (входящее письмо)
  * в последние N рабочих дней — даже если основной таймер истёк. Это защищает
@@ -229,6 +231,9 @@ class RequestsAutoCloseInactiveCommand extends Command
                 ->where('issued_at', '<', now()->subDays($invoiceDays))
                 ->with('request')
                 ->orderBy('request_id')
+                // По заявке решает САМЫЙ СВЕЖИЙ счёт: перевыставили новый — старый
+                // просроченный не должен закрыть заявку (ниже — один счёт на заявку).
+                ->orderByDesc('issued_at')
                 ->get();
             $seen = [];
             foreach ($invoices as $inv) {
@@ -248,7 +253,8 @@ class RequestsAutoCloseInactiveCommand extends Command
                 if ($req->invoices()->where('status', InvoiceStatus::Paid->value)->exists()) {
                     continue;
                 }
-                if (! $this->dueBusiness($cal, $inv->issued_at, $invoiceDays)
+                if ($inv->issued_at === null
+                    || now()->lessThanOrEqualTo(self::invoiceUnpaidDueAt($cal, $inv->issued_at, $inv->expires_at, $invoiceDays))
                     || $this->clientEngagedRecently($cal, $req, $invoiceDays)
                     || $this->reminderGraceActive($cal, $req, [
                         \App\Enums\ClientNotificationType::InvoiceExpiringSoon->value,
@@ -323,6 +329,33 @@ class RequestsAutoCloseInactiveCommand extends Command
         }
 
         return now()->greaterThanOrEqualTo($cal->addBusinessDays($anchor, $days));
+    }
+
+    /**
+     * Момент, ПОСЛЕ которого счёт считается «не оплачен в срок» (ветка (c)):
+     * позднее из двух — конец N-го рабочего дня после выставления и expires_at
+     * самого счёта.
+     *
+     * dueBusiness() для счёта не годится: addBusinessDays() возвращает НАЧАЛО
+     * N-го рабочего дня, а InvoiceService::computeExpiry() от той же даты берёт
+     * его КОНЕЦ. При invoice_days = сроку счёта (оба 5) заявка закрывалась в
+     * 08:00 последнего дня действия счёта — за 16 часов до expires_at, до
+     * напоминаний об оплате и до рабочего дня менеджера. Разбор 16.12.2026:
+     * MZ2026-04930/04925/04945/04850 (счета от 09.12, срок до 16.12 23:59,
+     * закрыты 16.12 08:00). Срок из документа длиннее порога — ждём его.
+     *
+     * Pure-функция (без БД) — static для тестируемости.
+     */
+    public static function invoiceUnpaidDueAt(
+        RussianWorkingDayService $cal,
+        CarbonInterface $issuedAt,
+        ?CarbonInterface $expiresAt,
+        int $days,
+    ): CarbonImmutable {
+        $due = $cal->addBusinessDays($issuedAt, $days)->endOfDay();
+        $expires = $expiresAt !== null ? CarbonImmutable::instance($expiresAt) : null;
+
+        return $expires !== null && $expires->greaterThan($due) ? $expires : $due;
     }
 
     /**

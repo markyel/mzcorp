@@ -1369,15 +1369,30 @@ class InvoiceService
             'to_status' => $status,
             'by_user_id' => null,
             'event' => 'invoice_expired',
-            'comment' => sprintf(
-                'Счёт №%s просрочен. Статус заявки не меняем — ждём оплату.',
-                $invoice->invoice_number,
+            'comment' => self::expiryComment(
+                (string) $invoice->invoice_number,
+                RequestStatus::tryFrom($status)?->isTerminal() ?? false,
             ),
             'payload' => [
                 'invoice_id' => $invoice->id,
                 'invoice_number' => $invoice->invoice_number,
             ],
         ]);
+    }
+
+    /**
+     * Текст записи о просрочке счёта. У ЗАКРЫТОЙ заявки «ждём оплату» — неправда:
+     * systemCloseLost счета не аннулирует, и наутро после авто-закрытия
+     * invoices:check-expiry дописывал в историю закрытой заявки «Статус заявки
+     * не меняем — ждём оплату» (MZ2026-04735, MZ2026-04239, разбор 16.12.2026).
+     *
+     * Pure-функция — static для тестируемости.
+     */
+    public static function expiryComment(string $invoiceNumber, bool $requestClosed): string
+    {
+        return $requestClosed
+            ? sprintf('Счёт №%s просрочен. Заявка уже закрыта — статус не меняем.', $invoiceNumber)
+            : sprintf('Счёт №%s просрочен. Статус заявки не меняем — ждём оплату.', $invoiceNumber);
     }
 
     /**
