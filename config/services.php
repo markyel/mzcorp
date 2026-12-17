@@ -103,8 +103,10 @@ return [
         'image_model' => env('ROUTERAI_IMAGE_MODEL', 'openai/gpt-image-2'),
         'timeout' => (int) env('ROUTERAI_TIMEOUT', 120),
         // Сколько секунд ждать первого провайдера по задаче (класс, вызвавший модель); не ответил — та же модель у другого
-        // провайдера, остаток общего срока. Обычный короткий ответ — 2–7 с (17.12.2026, 40 писем: медиана 2,7, дольше
-        // всех 6,8), а зависший стоял все 120. Нет в списке — полный срок: разбор КП и счетов пишет длинный ответ.
+        // провайдера. Обычный короткий ответ — 2–7 с (17.12.2026, 40 писем: медиана 2,7, дольше всех 6,8), а зависший
+        // стоял все 120. Нет в списке или больше трёх фото — timeout_first: КП на 20 строк пишется около 40 с, длиннее —
+        // 18 из 4 864 за месяц; письмо с 8 фото другой провайдер разбирает за 10–15 с.
+        'timeout_first' => (int) env('ROUTERAI_TIMEOUT_FIRST', 75),
         'timeouts' => [
             'LetterEssenceService' => 40, 'RequestPictureDialog' => 40, 'RequestPictureDialogSteps' => 40,
             'RequestDialogService' => 40, 'RequestNextStepService' => 40, 'RequestStoryService' => 40,
@@ -201,7 +203,9 @@ return [
             'models' => env('POLZA_AI_MODELS', '{}'),
             'embeddings' => (bool) env('POLZA_AI_EMBEDDINGS', false),
             'min_max_tokens' => (int) env('POLZA_AI_MIN_MAX_TOKENS', 1000),
-            'max_images' => (int) env('POLZA_AI_MAX_IMAGES', 4),
+            // Восемь фото одним запросом polza разбирает за 10–20 с и нумерует верно (проба 17.12.2026); при 4 письмо с 5–8 фото
+            // шло по одной картинке, и номера фото терялись.
+            'max_images' => (int) env('POLZA_AI_MAX_IMAGES', 10),
             // Рассуждения выключены: Qwen 3.6 на polza.ai без этого думал 5,6 с на простой ответ, с ним — 0,5 с.
             'reasoning_off' => (bool) env('POLZA_AI_REASONING_OFF', true),
         ],

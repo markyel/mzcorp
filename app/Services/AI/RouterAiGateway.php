@@ -26,6 +26,9 @@ class RouterAiGateway
 
     private const FAILURES_KEY = 'routerai:failures';
 
+    /** Другому провайдеру даём не меньше: ему может достаться длинное КП или пачка фото. */
+    private const SECOND_SECONDS = 90;
+
     public function enabled(): bool
     {
         return (bool) config('services.routerai.enabled') && trim((string) config('services.routerai.api_key')) !== '';
@@ -185,9 +188,9 @@ class RouterAiGateway
 
     /**
      * Запрос с запасным провайдером. RouterAI принимает запрос сразу, а провайдер модели (Alibaba) иногда держит его в
-     * очереди: тот же короткий вопрос — 3 с или 74 с, а с 14.12.2026 50–80 раз в день — больше 120 с. Задачам с коротким
-     * ответом (services.routerai.timeouts) ждём меньше и повторяем у другого провайдера той же модели; общее ожидание —
-     * прежние 120 с. Туда же — ответ без JSON-объекта там, где его ждут (LlmJson). Не вышло — резерв, как раньше.
+     * очереди: тот же короткий вопрос — 3 с или 74 с, а с 14.12.2026 50–80 раз в день — больше 120 с. Ждём его меньше
+     * (firstTimeout) и повторяем у другого провайдера той же модели. Туда же — ответ без JSON-объекта там, где его ждут
+     * (LlmJson). Не вышло — резерв, как раньше. У модели без другого провайдера — прежний полный срок.
      *
      * @param  array<string, mixed>  $payload  тело chat/completions с НАШИМ названием модели
      * @return array{0: ?Response, 1: ?string}  ответ и причина, почему ответа нет
@@ -196,7 +199,8 @@ class RouterAiGateway
     {
         $caller = AiUsageMeter::caller();
         $total = max(10, (int) config('services.routerai.timeout', 120));
-        $first = self::firstTimeout($caller, (array) ($payload['messages'] ?? []));
+        $other = self::otherProvider(self::routedModel((string) ($payload['model'] ?? ''), $payload));
+        $first = $other === null ? $total : self::firstTimeout($caller, (array) ($payload['messages'] ?? []));
         $started = microtime(true);
 
         $response = null;
@@ -209,7 +213,6 @@ class RouterAiGateway
 
         $slow = $response === null && $first < $total && self::slowAnswer((string) $why);
         $noObject = ! self::shouldFallback($response) && self::withoutObject($response, $payload);
-        $other = self::otherProvider(self::routedModel((string) ($payload['model'] ?? ''), $payload));
         if ((! $slow && ! $noObject) || $other === null) {
             return [$response, $why];
         }
@@ -218,7 +221,7 @@ class RouterAiGateway
         $second = null;
         $secondWhy = null;
         try {
-            $second = $this->post(['provider' => $other] + $payload, max(20, $total - $first));
+            $second = $this->post(['provider' => $other] + $payload, max(self::SECOND_SECONDS, $total - $first));
         } catch (Throwable $e) {
             $secondWhy = mb_substr($e->getMessage(), 0, 200);
         }
@@ -239,13 +242,13 @@ class RouterAiGateway
         return $good ? [$second, null] : [$response, $why];
     }
 
-    /** Сколько ждать первого провайдера: короткие задачи — по настройке, остальные и письма с пачкой фото — полный срок. */
+    /** Сколько ждать первого провайдера: короткие задачи — по настройке, остальные и письма с пачкой фото — timeout_first. */
     public static function firstTimeout(string $caller, array $messages = []): int
     {
         $total = max(10, (int) config('services.routerai.timeout', 120));
         $own = (int) (((array) config('services.routerai.timeouts', []))[$caller] ?? 0);
         if ($own <= 0 || self::imageCount($messages) > 3) {
-            return $total;
+            $own = (int) config('services.routerai.timeout_first', 75);
         }
 
         return min($total, max(10, $own));

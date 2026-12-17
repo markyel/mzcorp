@@ -33,6 +33,7 @@ class RouterAiOtherProviderTest extends TestCase
             'services.routerai.default_model' => 'qwen/qwen3.6-27b',
             'services.routerai.no_fallback' => false,
             'services.routerai.timeout' => 120,
+            'services.routerai.timeout_first' => 75,
             'services.routerai.timeouts' => ['other' => 40, 'MailCategoryClassifier' => 40],
             'services.routerai.other_provider' => ['qwen/qwen3.6-27b' => ['order' => ['deepinfra'], 'ignore' => ['alibaba']]],
             'services.openai.api_key' => 'sk-test',
@@ -126,9 +127,43 @@ class RouterAiOtherProviderTest extends TestCase
         $photo = ['type' => 'image_url', 'image_url' => ['url' => 'data:']];
 
         $this->assertSame(40, RouterAiGateway::firstTimeout('MailCategoryClassifier'));
-        $this->assertSame(120, RouterAiGateway::firstTimeout('OutboundQuoteParsingService'));
+        $this->assertSame(75, RouterAiGateway::firstTimeout('OutboundQuoteParsingService'));
         $this->assertSame(40, RouterAiGateway::firstTimeout('MailCategoryClassifier', [['content' => [$photo, $photo, $photo]]]));
-        $this->assertSame(120, RouterAiGateway::firstTimeout('MailCategoryClassifier', [['content' => [$photo, $photo, $photo, $photo]]]));
+        $this->assertSame(75, RouterAiGateway::firstTimeout('MailCategoryClassifier', [['content' => [$photo, $photo, $photo, $photo]]]));
+    }
+
+    public function test_reserve_gets_photos_in_parts_and_keeps_their_numbers(): void
+    {
+        config([
+            'services.openai.direct' => false,
+            'services.openai.fallback.api_key' => 'reserve', 'services.openai.fallback.base_url' => 'https://reserve.test',
+            'services.openai.fallback.default_model' => 'm', 'services.openai.fallback.max_images' => 2,
+            'services.openai.polza.api_key' => null, 'services.openai.beget.api_key' => null,
+        ]);
+        $sizes = [];
+        Http::fake([
+            'router.test/*' => Http::response('нет', 400),
+            'reserve.test/*' => function ($request) use (&$sizes) {
+                $sizes[] = count(array_filter($request['messages'][0]['content'], fn ($p) => $p['type'] === 'image_url'));
+
+                return Http::response(['model' => 'm', 'choices' => [['message' => ['content' => '{"items":[{"image_index":0}]}']]], 'usage' => []]);
+            },
+        ]);
+        $photo = ['type' => 'image_url', 'image_url' => ['url' => 'data:']];
+
+        $answer = app(OpenAIChatService::class)->chat([['role' => 'user', 'content' => [['type' => 'text', 'text' => 'фото'], $photo, $photo, $photo, $photo, $photo]]], 'gpt-4o', self::JSON);
+
+        $this->assertSame([2, 2, 1], $sizes);
+        $this->assertSame([0, 2, 4], array_column(json_decode($answer['content'], true)['items'], 'image_index'));
+    }
+
+    public function test_model_without_another_provider_gets_the_full_time(): void
+    {
+        config(['services.routerai.other_provider' => []]);
+        $this->router([new ConnectionException(self::SLOW), '{"never":1}']);
+
+        $this->assertSame('{"from":"reserve"}', $this->ask());
+        $this->assertCount(1, $this->providers);
     }
 
     public function test_object_is_found_in_any_wrapping(): void
