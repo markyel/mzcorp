@@ -113,8 +113,10 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
 
-    // Вложенное письмо (.eml) и архив (.zip) раскрываются в вложения письма перед
+    // Вложенное письмо (.eml) и архив (.zip, .rar) раскрываются в вложения письма перед
     // разбором позиций (App\Services\Mail\NestedAttachmentUnpacker).
     'unpack_nested_attachments' => (bool) env('MAIL_UNPACK_NESTED_ATTACHMENTS', true),
+    // Программа для .rar (пакет unrar).
+    'unrar_path' => env('MAIL_UNRAR_PATH', 'unrar'),
 
 ];

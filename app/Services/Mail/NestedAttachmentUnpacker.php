@@ -8,11 +8,13 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\Process\Exception\ProcessStartFailedException;
+use Symfony\Component\Process\Process;
 use Webklex\PHPIMAP\Message as ImapMessage;
 
 /**
  * Вложенные контейнеры письма — пересланное письмо (.eml, message/rfc822) и
- * архив (.zip) — раскрываются в обычные вложения того же письма, чтобы разбор
+ * архив (.zip, .rar) — раскрываются в обычные вложения того же письма, чтобы разбор
  * позиций видел фото и документы внутри. Кейсы 07.11.2026: MZ2026-00205
  * («Фото от Павел.eml» ×2, позиции только на фото внутри), M-2026-21609
  * (zip со скриншотами запроса).
@@ -35,7 +37,7 @@ class NestedAttachmentUnpacker
     private const MAX_TEXT_CHARS = 6000;
 
     /** Что достаём из контейнера: то, что умеет читать разбор позиций, и сами контейнеры. */
-    private const KEEP_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'heic', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'eml', 'zip'];
+    private const KEEP_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'heic', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'eml', 'zip', 'rar'];
 
     /**
      * Вложения письма с раскрытыми контейнерами и текст вложенных писем.
@@ -90,7 +92,7 @@ class NestedAttachmentUnpacker
         return $out->values();
     }
 
-    /** 'eml' | 'zip' | null */
+    /** 'eml' | 'zip' | 'rar' | null */
     public function containerKind(EmailAttachment $att): ?string
     {
         $ext = strtolower(pathinfo((string) $att->filename, PATHINFO_EXTENSION));
@@ -99,6 +101,8 @@ class NestedAttachmentUnpacker
         return match (true) {
             $ext === 'eml' || str_contains($mime, 'message/rfc822') => 'eml',
             $ext === 'zip' || in_array($mime, ['application/zip', 'application/x-zip-compressed'], true) => 'zip',
+            // MZ2026-05923 (17.12.2026): 13 фото позиций пришли в Pictures.rar — заявка завелась без позиций.
+            $ext === 'rar' || in_array($mime, ['application/x-rar', 'application/x-rar-compressed', 'application/vnd.rar'], true) => 'rar',
             default => null,
         };
     }
@@ -117,7 +121,16 @@ class NestedAttachmentUnpacker
 
         $files = [];
         try {
-            $files = $kind === 'eml' ? $this->emlFiles($container) : $this->zipFiles($container);
+            $files = match ($kind) {
+                'eml' => $this->emlFiles($container),
+                'rar' => $this->rarFiles($container),
+                default => $this->zipFiles($container),
+            };
+        } catch (ArchiverMissingException $e) {
+            // Нет программы — не помечаем открытым: поставят, и архив раскроется при повторном разборе.
+            Log::error('NestedAttachmentUnpacker: no program to open the archive', ['attachment_id' => $container->id, 'error' => $e->getMessage()]);
+
+            return $existing;
         } catch (\Throwable $e) {
             Log::warning('NestedAttachmentUnpacker: unpack failed', [
                 'attachment_id' => $container->id,
@@ -129,7 +142,8 @@ class NestedAttachmentUnpacker
         $dir = trim(dirname((string) $container->file_path), './');
         $created = collect();
         foreach (array_slice($files, 0, self::MAX_FILES_PER_CONTAINER) as [$name, $content]) {
-            $name = Str::limit($name, 250, '');
+            // .jfif — обычный JPEG (так сохраняют Windows и браузеры); дальше по цепочке знают только .jpg.
+            $name = Str::limit((string) preg_replace('/\.jfif$/i', '.jpg', $name), 250, '');
             $path = ($dir !== '' ? $dir.'/' : '').Str::random(8).'_'.$this->safeFilename($name);
             Storage::disk($container->disk ?: 'local')->put($path, $content);
             $created->push(EmailAttachment::create([
@@ -209,6 +223,79 @@ class NestedAttachmentUnpacker
         return $files;
     }
 
+    /**
+     * Архив .rar — программой unrar (пакет unrar, config mail.unrar_path): в PHP своего чтения RAR нет. Файлы берём из
+     * потока по одному, на диск ничего не распаковываем: имя из архива не станет путём, а «бомба» упрётся в предел размера.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private function rarFiles(EmailAttachment $att): array
+    {
+        $path = Storage::disk($att->disk ?: 'local')->path((string) $att->file_path);
+        if (! is_file($path)) {
+            return [];
+        }
+        $files = [];
+        foreach (preg_split('/\R/u', $this->unrar(['lb'], $path, null, 1024 * 1024)) ?: [] as $inside) {
+            $name = basename(str_replace('\\', '/', $inside));
+            // «*» и «?» для unrar — маска, такой файл не спросить по имени; папки отсеет расширение.
+            if ($name === '' || strpbrk($inside, '*?') !== false || ! $this->keep($name, 'x')) {
+                continue;
+            }
+            $content = $this->unrar(['p', '-inul'], $path, $inside, self::MAX_FILE_BYTES);
+            if ($this->keep($name, $content)) {
+                $files[] = [$name, $content];
+            }
+            if (count($files) >= self::MAX_FILES_PER_CONTAINER) {
+                break;
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * Вывод unrar; больше предела или ошибка (пароль, битый архив) — пустая строка.
+     *
+     * @param  list<string>  $command
+     */
+    private function unrar(array $command, string $archive, ?string $inside, int $limit): string
+    {
+        // -p- — архив с паролем не спрашивает его, а отказывает; -@ — имя на «@» не список файлов; -cfg- — без настроек.
+        $args = array_merge([(string) config('mail.unrar_path', 'unrar')], $command, ['-p-', '-cfg-', '-@', '--', $archive]);
+        if ($inside !== null) {
+            $args[] = $inside;
+        }
+        $process = new Process($args, sys_get_temp_dir(), ['LC_ALL' => 'C.UTF-8'], null, 60);
+        $out = '';
+        $tooBig = false;
+        try {
+            $process->run(function (string $type, string $chunk) use (&$out, &$tooBig, $limit, $process) {
+                if ($type !== Process::OUT || $tooBig) {
+                    return;
+                }
+                $out .= $chunk;
+                if (strlen($out) > $limit) {
+                    $tooBig = true;
+                    $out = '';
+                    $process->stop(0);
+                }
+            });
+        } catch (ProcessStartFailedException $e) {
+            throw new ArchiverMissingException('unrar: '.$e->getMessage(), 0, $e);
+        }
+        if ($process->getExitCode() === 127) {
+            throw new ArchiverMissingException('unrar not found: '.$args[0]);
+        }
+        if ($tooBig || ! $process->isSuccessful()) {
+            Log::info('NestedAttachmentUnpacker: rar skipped', ['file' => $inside ?? basename($archive), 'exit' => $process->getExitCode(), 'too_big' => $tooBig]);
+
+            return '';
+        }
+
+        return $out;
+    }
+
     /** Новый текст вложенного письма: тело без цитаты, тема и отправитель для контекста. */
     private function emlText(EmailAttachment $att): string
     {
@@ -270,7 +357,7 @@ class NestedAttachmentUnpacker
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($content) ?: '';
         if ($mime === '' || $mime === 'application/octet-stream' || $mime === 'text/plain') {
             $byExt = [
-                'eml' => 'message/rfc822', 'zip' => 'application/zip', 'pdf' => 'application/pdf',
+                'eml' => 'message/rfc822', 'zip' => 'application/zip', 'rar' => 'application/x-rar', 'pdf' => 'application/pdf',
                 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'xls' => 'application/vnd.ms-excel', 'doc' => 'application/msword',
