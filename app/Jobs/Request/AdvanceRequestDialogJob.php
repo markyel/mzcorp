@@ -89,6 +89,9 @@ class AdvanceRequestDialogJob implements ShouldQueue, ShouldBeUniqueUntilProcess
             self::dispatch($this->requestId)->delay(now()->addSeconds(5));
         } elseif ($res['error'] !== null && $this->retry < self::RETRIES) {
             self::dispatch($this->requestId, $this->retry + 1)->delay(now()->addMinutes(15));
+        } else {
+            // Разобрано всё (или повторы кончились) — описания вложений готовы, очередь нового чтения (v4).
+            ReadRequestLettersJob::dispatchFor($this->requestId);
         }
     }
 }

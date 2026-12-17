@@ -65,6 +65,14 @@ class Index extends Component
         $this->dispatch('toast', type: 'success', message: $this->tab === 'queue' && $this->caseId === null ? 'Вердикт записан. Очередь на сегодня разобрана.' : 'Вердикт записан.');
     }
 
+    /** Ответы нового чтения писем: исправления куратора (пусто — всё верно). */
+    public function checkAnswers(int $id, array $changes, array $added, PictureReviewService $service): void
+    {
+        $error = $service->answers(ReviewCase::query()->with('reading')->findOrFail($id), auth()->user(), $changes, $added);
+        unset($this->current, $this->comparison);
+        $this->dispatch('toast', type: $error === null ? 'success' : 'error', message: $error ?? 'Записано. Теперь отметьте шаг, если ещё не отметили.');
+    }
+
     /** @return Collection<int, ReviewCase> неразобранные: по приоритету источника */
     #[Computed]
     public function queue(): Collection
@@ -87,7 +95,7 @@ class Index extends Component
     #[Computed]
     public function current(): ?ReviewCase
     {
-        return $this->caseId ? ReviewCase::query()->with(['request.assignedUser:id,name', 'feedback.user:id,name', 'outcome', 'reviewer:id,name'])->find($this->caseId) : null;
+        return $this->caseId ? ReviewCase::query()->with(['request.assignedUser:id,name', 'feedback.user:id,name', 'outcome', 'reviewer:id,name', 'reading'])->find($this->caseId) : null;
     }
 
     /**
@@ -124,6 +132,13 @@ class Index extends Component
     public function mistakes(): Collection
     {
         return app(PictureReviewService::class)->mistakes();
+    }
+
+    /** @return array{total: int, live: int, reading: int, checked: int, answers: int, wrong: int} */
+    #[Computed]
+    public function comparison(): array
+    {
+        return app(PictureReviewService::class)->comparison();
     }
 
     public function render()

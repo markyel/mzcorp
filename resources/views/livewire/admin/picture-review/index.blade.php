@@ -29,6 +29,18 @@
     </div>
 
     @if($tab === 'stats')
+        @php $cmp = $this->comparison; $share = fn (int $n, int $all) => $all ? round(100 * $n / $all).'%' : '—'; @endphp
+        @if($cmp['total'] || $cmp['checked'])
+            <div class="ds-card">
+                <div class="ds-card-header"><h3>Нынешняя и новая система на одних случаях</h3></div>
+                <div class="ds-card-body" style="display: flex; flex-wrap: wrap; gap: 8px 32px; font-size: 13px; color: var(--fg-2);">
+                    <span>Шаг нынешней системы верен: <b class="mono" style="color: var(--fg-1);">{{ $share($cmp['live'], $cmp['total']) }}</b></span>
+                    <span>Шаг новой верен: <b class="mono" style="color: var(--fg-1);">{{ $share($cmp['reading'], $cmp['total']) }}</b></span>
+                    <span>Ответы новой по письмам верны: <b class="mono" style="color: var(--fg-1);">{{ $share(max(0, $cmp['answers'] - $cmp['wrong']), $cmp['answers']) }}</b></span>
+                    <span style="color: var(--fg-3);">случаев с шагом — {{ $cmp['total'] }}, с проверенным чтением — {{ $cmp['checked'] }}</span>
+                </div>
+            </div>
+        @endif
         <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start;">
             <div class="ds-card" style="flex: 1 1 380px; min-width: 0;">
                 <div class="ds-card-header"><h3>Доля верных шагов по неделям</h3></div>
@@ -120,9 +132,11 @@
                         </div>
                     </div>
 
+                    @includeWhen($case->reading && $case->reading_step, 'livewire.admin.picture-review.reading')
+
                     {{-- Вердикт --}}
                     <div class="ds-card">
-                        <div class="ds-card-header"><h3>Шаг был верным на тот момент?</h3></div>
+                        <div class="ds-card-header"><h3>Шаг «{{ $case->live_verb }}» был верным на тот момент?</h3></div>
                         <div class="ds-card-body" x-data="{ v: @js($case->verdict ?? ''), correct: @js($case->correct_verb?->value ?? ''), layer: @js($case->layer?->value ?? ''), note: @js($case->note ?? '') }"
                              style="display: flex; flex-direction: column; gap: 10px;">
                             <div style="display: flex; flex-wrap: wrap; gap: 8px;">

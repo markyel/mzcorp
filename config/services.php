@@ -1630,6 +1630,12 @@ return [
         'enabled' => (bool) env('REQUEST_SIGNALS_ENABLED', true),
         'since' => env('REQUEST_SIGNALS_SINCE', '2026-11-09'),
     ],
+    // Новое чтение писем v4 (LetterReadingService): закрытые вопросы → шаг по таблице. Работает рядом с боевой картиной.
+    'request_reading' => [
+        'enabled' => (bool) env('REQUEST_READING_ENABLED', false),
+        'since' => env('REQUEST_READING_SINCE', '2026-12-18'),
+        'model' => env('REQUEST_READING_MODEL', 'gpt-4o-mini'),
+    ],
     'request_dialog' => [
         'enabled' => (bool) env('REQUEST_DIALOG_ENABLED', false),
         'since' => env('REQUEST_DIALOG_SINCE', '2026-11-09'),

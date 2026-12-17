@@ -46,6 +46,10 @@ class AnalyzeRequestDialogJob implements ShouldQueue, ShouldBeUniqueUntilProcess
     {
         // Новые письма — и пошаговому разбору в тени (сам проверит, включён ли).
         AdvanceRequestDialogJob::dispatchFor($requestId);
+        // Новое чтение (v4) встаёт за пошаговым разбором; выключен он — сразу.
+        if (! config('services.request_dialog.enabled', false)) {
+            ReadRequestLettersJob::dispatchFor($requestId);
+        }
         if (! config('services.request_picture.dialog_enabled', true)) {
             return;
         }

@@ -7,6 +7,7 @@ use App\Enums\StepVerb;
 use App\Models\PictureReviewCase as ReviewCase;
 use App\Models\PlanStepFeedback;
 use App\Models\User;
+use App\Services\Request\Reading\ReadingQuestions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +41,64 @@ class PictureReviewService
         });
 
         return null;
+    }
+
+    /**
+     * Проверка ответов нового чтения: исправления куратора → верные ответы (эталон контрольного набора). Пустые
+     * исправления — тоже эталон: всё прочитано верно.
+     *
+     * @param  array<string, string>  $changes  ключ вопроса => верный ответ
+     * @param  list<array{kind: string, doc?: ?string, about: string}>  $added  открытое, чего система не заметила
+     * @return string|null  что не так; null — записано
+     */
+    public function answers(ReviewCase $case, User $by, array $changes, array $added = []): ?string
+    {
+        $reading = $case->reading;
+        if ($reading === null) {
+            return 'У этого случая нет нового разбора.';
+        }
+        $questions = collect(ReadingQuestions::list((array) $reading->answers, (array) $reading->facts))->keyBy('key');
+        $changes = collect($changes)->filter(fn ($v, $k) => is_string($v) && isset($questions[$k]['options'][$v]) && $v !== $questions[$k]['value'])->all();
+        $added = array_values(array_filter($added, fn ($t) => is_array($t) && isset(ReadingQuestions::THREADS[$t['kind'] ?? ''])));
+        if (array_filter($added, fn ($t) => trim((string) ($t['about'] ?? '')) === '') !== []) {
+            return 'Напишите, что именно система не заметила.';
+        }
+        $case->forceFill([
+            'corrections' => ['changes' => $changes, 'added' => $added, 'by' => $by->id, 'at' => now()->toDateTimeString()],
+            'gold_answers' => ReadingQuestions::apply((array) $reading->answers, $changes, $added),
+        ])->save();
+
+        return null;
+    }
+
+    /**
+     * Оба способа на одних и тех же вердиктах: нынешний шаг и новый разбор. Только случайные случаи с новым разбором.
+     *
+     * @return array{total: int, live: int, reading: int, checked: int, answers: int, wrong: int}
+     */
+    public function comparison(): array
+    {
+        return self::compare(ReviewCase::query()->where('source', ReviewCase::RANDOM)->whereNotNull('reading_id')->with('reading:id,facts,answers')->get());
+    }
+
+    /** @param  iterable<ReviewCase>  $cases */
+    public static function compare(iterable $cases): array
+    {
+        $out = ['total' => 0, 'live' => 0, 'reading' => 0, 'checked' => 0, 'answers' => 0, 'wrong' => 0];
+        foreach ($cases as $c) {
+            if (($right = $c->rightVerb()) !== null) {
+                $out['total']++;
+                $out['live'] += (int) ($c->step_verb === $right);
+                $out['reading'] += (int) ($c->reading_verb === $right);
+            }
+            if ($c->corrections !== null && $c->reading !== null) {
+                $out['checked']++;
+                $out['answers'] += count(ReadingQuestions::list((array) $c->reading->answers, (array) $c->reading->facts));
+                $out['wrong'] += count((array) ($c->corrections['changes'] ?? [])) + count((array) ($c->corrections['added'] ?? []));
+            }
+        }
+
+        return $out;
     }
 
     public static function missing(string $verdict, ?StepVerb $correct, ?StepLayer $layer, ?StepVerb $was): ?string

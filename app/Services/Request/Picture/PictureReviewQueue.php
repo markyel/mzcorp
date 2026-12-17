@@ -7,8 +7,11 @@ use App\Enums\StepOutcome;
 use App\Enums\StepVerb;
 use App\Models\PictureReviewCase as ReviewCase;
 use App\Models\PlanStepFeedback;
+use App\Models\Request;
 use App\Models\RequestPicture;
+use App\Models\RequestReading;
 use App\Models\RequestStepOutcome;
+use App\Services\Request\Reading\LetterReadingService;
 use Illuminate\Support\Collection;
 
 /**
@@ -18,6 +21,8 @@ use Illuminate\Support\Collection;
  */
 class PictureReviewQueue
 {
+    public function __construct(private readonly LetterReadingService $reading) {}
+
     /** @return int сколько случаев добавлено */
     public function fill(): int
     {
@@ -120,6 +125,27 @@ class PictureReviewQueue
             $pic = RequestPicture::query()->where('request_id', $c['request_id'])->first(['picture', 'next_step']);
             $c['snapshot'] = $pic ? PlanStepFeedback::snapshotOf((array) $pic->picture, ['verb' => $c['live_verb'], 'basis' => $c['basis']]) : null;
         }
-        ReviewCase::query()->create($c + ['picked_on' => today(), 'step_verb' => StepVerb::fromLive($c['live_verb'])]);
+        ReviewCase::query()->create($c + $this->readingFor($c) + ['picked_on' => today(), 'step_verb' => StepVerb::fromLive($c['live_verb'])]);
+    }
+
+    /**
+     * Новый разбор к случаю. Случайному читаем письма сейчас, если ещё не читали: совет у него тоже нынешний, по нему
+     * сравниваются оба способа. Остальным — чтение, которое было на момент совета: позднее видит уже, чем кончилось.
+     */
+    private function readingFor(array $c): array
+    {
+        if (! config('services.request_reading.enabled', false)) {
+            return [];
+        }
+        if ($c['source'] !== ReviewCase::RANDOM) {
+            $reading = RequestReading::query()->where('request_id', $c['request_id'])->whereNotNull('answers')->where('created_at', '<=', $c['recommended_at'])->latest('id')->first();
+            $step = $reading?->step;
+        } else {
+            $request = Request::query()->find($c['request_id']);
+            $reading = $request !== null ? $this->reading->read($request) : null;
+            $step = $reading !== null ? $this->reading->stepNow($request, $reading) : null;
+        }
+
+        return $reading === null || $step === null ? [] : ['reading_id' => $reading->id, 'reading_step' => $step, 'reading_verb' => StepVerb::fromLive($step['verb'])];
     }
 }

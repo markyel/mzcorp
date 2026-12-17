@@ -86,7 +86,8 @@ enum StepVerb: string
         $verb = trim((string) $verb);
 
         return match ($verb) {
-            'Исправить счёт' => self::FixDocument,
+            'Исправить счёт', 'Исправить документ' => self::FixDocument,
+            'Выбрать поставщика' => self::ChooseSupplier,
             'Решить: дубли позиций' => self::CheckItems,
             'Предложить замену' => self::Reply,
             'Переслать поставщику ответ клиента' => self::ReplySupplier,

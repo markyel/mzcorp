@@ -38,11 +38,12 @@ class PictureReviewCase extends Model
     public const VERDICTS = [self::RIGHT => 'шаг верный', self::WRONG => 'шаг неверный', self::UNSEEN => 'не понять по данным'];
 
     protected $fillable = ['request_id', 'source', 'picked_on', 'live_verb', 'step_verb', 'shadow_verb', 'basis', 'recommended_at', 'snapshot', 'feedback_id',
-        'outcome_id', 'verdict', 'correct_verb', 'layer', 'note', 'reviewer_id', 'reviewed_at'];
+        'outcome_id', 'reading_id', 'reading_verb', 'reading_step', 'corrections', 'gold_answers', 'verdict', 'correct_verb', 'layer', 'note', 'reviewer_id', 'reviewed_at'];
 
     protected function casts(): array
     {
         return ['picked_on' => 'date', 'recommended_at' => 'datetime', 'reviewed_at' => 'datetime', 'snapshot' => 'array',
+            'reading_verb' => StepVerb::class, 'reading_step' => 'array', 'corrections' => 'array', 'gold_answers' => 'array',
             'step_verb' => StepVerb::class, 'correct_verb' => StepVerb::class, 'layer' => StepLayer::class];
     }
 
@@ -59,6 +60,22 @@ class PictureReviewCase extends Model
     public function feedback(): BelongsTo
     {
         return $this->belongsTo(PlanStepFeedback::class, 'feedback_id');
+    }
+
+    /** Новое чтение писем (v4), которое куратор проверяет вместе с шагом. */
+    public function reading(): BelongsTo
+    {
+        return $this->belongsTo(RequestReading::class, 'reading_id');
+    }
+
+    /** Верный шаг по вердикту; null — вердикта нет или «не понять по данным». */
+    public function rightVerb(): ?StepVerb
+    {
+        return match ($this->verdict) {
+            self::RIGHT => $this->step_verb,
+            self::WRONG => $this->correct_verb,
+            default => null,
+        };
     }
 
     public function outcome(): BelongsTo
