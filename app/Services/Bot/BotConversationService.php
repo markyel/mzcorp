@@ -36,6 +36,12 @@ class BotConversationService
     /** Режим «Ответить» без сообщений клиента столько минут — разговор по заявке закончен. */
     public const REPLY_IDLE_MINUTES = 30;
 
+    /** Не ответил на «новая заявка или к этой?» — столько минут ждём и передаём менеджеру этой заявки сами. */
+    public const NEED_WAIT_MINUTES = 15;
+
+    /** Ответил «к этой заявке» — столько минут не переспрашиваем. */
+    private const SAME_REQUEST_MINUTES = 120;
+
     /** Сколько символов непонятого события площадки хранить в журнале. */
     private const RAW_MAX_CHARS = 16000;
 
@@ -292,7 +298,11 @@ class BotConversationService
         // к заявке, то ли запрос цены (меню обещает «пришлите артикул — покажу цену»): спрашиваем.
         if ($text !== '' && ! str_starts_with($text, '/')
             && ($ongoing = $this->ongoingConversation($chat)) !== null) {
-            BotPriceService::onlySkus($text) ? $this->askSkuIntent($chat, $ongoing, $text) : $this->passToManager($chat, $ongoing, $text);
+            match (true) {
+                BotPriceService::onlySkus($text) => $this->askSkuIntent($chat, $ongoing, $text),
+                $this->maybeNewNeed($chat, $ongoing, $text) => $this->askNewOrSame($chat, $ongoing, $text),
+                default => $this->passToManager($chat, $ongoing, $text),
+            };
 
             return;
         }
@@ -354,6 +364,8 @@ class BotConversationService
             'reply' => $this->startReply($chat, (int) $arg),
             'tomgr' => $this->savedTextToManager($chat, (int) $arg),
             'tomgrf' => $this->savedTextToManager($chat, (int) $arg, force: true),
+            'neednew' => $this->needToNewRequest($chat),
+            'needsame' => $this->needToSameRequest($chat),
             'skuprice' => $this->priceFromSavedText($chat),
             'list' => $this->listRequests($chat),
             'kp' => $this->resendDocument($chat, (int) $arg, invoice: false),
@@ -730,7 +742,17 @@ class BotConversationService
 
         // Идёт разговор с менеджером по заявке — фото и файлы ему же, как и текст (без «Куда отправить?»).
         if ($awaiting !== 'draft' && ($ongoing = $this->ongoingConversation($chat)) !== null) {
+            $names = array_map(fn (array $f) => (string) ($f['name'] ?? 'фото'), $u->files);
+            $ask = $this->maybeNewNeed($chat, $ongoing, $u->text, $names);
             [$stored, $notes] = $this->downloadAll($chat, $u->files, 'bot-thread');
+            if ($ask) {
+                if ($notes !== []) {
+                    $this->say($chat, implode("\n", $notes));
+                }
+                $this->askNewOrSame($chat, $ongoing, $u->text, $stored, silent: $sameAlbum);
+
+                return;
+            }
             $this->thread->fromClient($chat, $ongoing, $u->text, $stored);
             $chat->stateSet('active_request_id', $ongoing->id);
             $chat->save();
@@ -921,6 +943,102 @@ class BotConversationService
         return $recent ? $this->ownRequest($chat, $activeId) : null;
     }
 
+    /* ─────────── КП уже отправлено: к этой заявке или новая? ─────────── */
+
+    /** @param  list<string>  $fileNames */
+    private function maybeNewNeed(MessengerChat $chat, \App\Models\Request $request, string $text, array $fileNames = []): bool
+    {
+        // Вопрос уже задан, ответа ещё нет — следующее фото или текст туда же: «фото», потом «такую плату, 3 шт».
+        if ((int) $chat->stateGet('need.request_id', 0) === (int) $request->id) {
+            return true;
+        }
+        $same = (array) $chat->stateGet('same_request', []);
+        if ((int) ($same['id'] ?? 0) === (int) $request->id
+            && (int) ($same['at'] ?? 0) > now()->subMinutes(self::SAME_REQUEST_MINUTES)->getTimestamp()) {
+            return false;
+        }
+
+        return BotNewNeed::shouldAsk($chat, $request, $text, $fileNames);
+    }
+
+    /** @param  list<array<string, mixed>>  $files  сохранённые файлы */
+    private function askNewOrSame(MessengerChat $chat, \App\Models\Request $request, string $text, array $files = [], bool $silent = false): void
+    {
+        $need = (array) $chat->stateGet('need', []);
+        $chat->stateSet('need', [
+            'request_id' => (int) $request->id,
+            'at' => time(),
+            'text' => mb_substr(trim(((string) ($need['text'] ?? ''))."\n".trim($text)), 0, 4000),
+            'files' => array_merge((array) ($need['files'] ?? []), array_values($files)),
+        ]);
+        $chat->save();
+        if ($silent) {
+            return;
+        }
+        $this->say($chat, 'По заявке <b>'.e((string) $request->internal_code).'</b> предложение уже отправлено. Это новая заявка или дополнение к ней?', [
+            [['text' => '📝 Новая заявка', 'data' => 'neednew']],
+            [['text' => '💬 К заявке '.$request->internal_code, 'data' => 'needsame']],
+        ]);
+    }
+
+    /** «Новая заявка» — присланное ложится в черновик, клиент дополняет и отправляет. */
+    private function needToNewRequest(MessengerChat $chat): void
+    {
+        $need = (array) $chat->stateGet('need', []);
+        if ($need === []) {
+            $this->startDraft($chat);
+
+            return;
+        }
+        $chat->stateForget('need', 'same_request');
+        $chat->stateSet('last_text', (string) ($need['text'] ?? ''));
+        $chat->stateSet('pending_files', (array) ($need['files'] ?? []));
+        $this->draftFromSavedText($chat);
+    }
+
+    /** «К этой заявке» — менеджеру, и дальше какое-то время не переспрашиваем. */
+    private function needToSameRequest(MessengerChat $chat, bool $answered = true): bool
+    {
+        $need = (array) $chat->stateGet('need', []);
+        $request = $this->ownRequest($chat, (int) ($need['request_id'] ?? 0));
+        $chat->stateForget('need');
+        $chat->save();
+        $text = (string) ($need['text'] ?? '');
+        $files = (array) ($need['files'] ?? []);
+        if ($request === null || ($text === '' && $files === [])) {
+            $answered && $this->menu($chat);
+
+            return false;
+        }
+        if ($answered) {
+            $chat->stateSet('same_request', ['id' => (int) $request->id, 'at' => time()]);
+        } else {
+            $text = trim($text."\n[Бот: клиент не ответил, новая это заявка или дополнение к этой]");
+        }
+        $this->passToManager($chat, $request, $text, $files);
+
+        return true;
+    }
+
+    /** Вопрос «новая или к этой?» остался без ответа — сообщение не теряем, отдаём менеджеру заявки. */
+    public function forwardUnanswered(): int
+    {
+        $n = 0;
+        foreach (MessengerChat::query()->whereNotNull('state->need')->get() as $chat) {
+            if ((int) $chat->stateGet('need.at', 0) > now()->subMinutes(self::NEED_WAIT_MINUTES)->getTimestamp()) {
+                continue;
+            }
+            $this->messenger = $this->messengers->for($chat->channel);
+            try {
+                $n += $this->needToSameRequest($chat, answered: false) ? 1 : 0;
+            } catch (\Throwable $e) {
+                Log::error('BotConversation: unanswered need not forwarded', ['chat_id' => $chat->id, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $n;
+    }
+
     /* ─────────────────────── Переписка по заявке ─────────────────────── */
 
     /** Заявка этого клиента: из чата или с его подтверждённого e-mail (BotThreadService::clientRequests). */
@@ -1076,10 +1194,14 @@ class BotConversationService
         $chat->stateSet('last_text', mb_substr($text, 0, 4000));
         $chat->stateForget('pending_files');
         $chat->save();
-        $this->say($chat, 'Это к заявке <b>'.e((string) $request->internal_code).'</b> или узнать цену?', [
-            [['text' => '💬 Дописать в '.$request->internal_code, 'data' => 'tomgr:'.$request->id]],
-            [['text' => '💰 Узнать цену', 'data' => 'skuprice']],
-        ]);
+        // КП уже отправлено — артикулы скорее новая заявка: она первой.
+        $new = BotNewNeed::quoteIsOut($request) ? [[['text' => '📝 Новая заявка', 'data' => 'draft_text']]] : [];
+        $this->say($chat, $new !== []
+            ? 'По заявке <b>'.e((string) $request->internal_code).'</b> предложение уже отправлено. Это новая заявка, дополнение к ней или узнать цену?'
+            : 'Это к заявке <b>'.e((string) $request->internal_code).'</b> или узнать цену?', array_merge($new, [
+                [['text' => '💬 Дописать в '.$request->internal_code, 'data' => 'tomgr:'.$request->id]],
+                [['text' => '💰 Узнать цену', 'data' => 'skuprice']],
+            ]));
     }
 
     /**
@@ -1213,6 +1335,10 @@ class BotConversationService
         }
         $request = $this->requests->submit($chat);
         $chat->stateForget('draft', 'draft_files', 'last_media_group');
+        // Дальше разговор о новой заявке: «Куда отправить?» предложит её первой, а не прежнюю с КП.
+        if ($request->id) {
+            $chat->stateSet('active_request_id', (int) $request->id);
+        }
         $chat->save();
         $this->say($chat, '✅ Заявка <b>'.e((string) $request->internal_code).'</b> принята. '
             .'Менеджер подготовит предложение и пришлёт его на '.e((string) $chat->email).'.', self::MENU);

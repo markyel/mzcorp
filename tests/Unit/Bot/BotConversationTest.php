@@ -463,6 +463,107 @@ class BotConversationTest extends TestCase
         $this->assertStringContainsString('Добавили в заявку <b>M-2026-50003</b>: M22754', $this->send('', 'tomgrf:'.$rid));
     }
 
+    /** Чат 555, MZ2026-05887 (17.12.2026): после КП на шкив клиент прислал платы — ушли в ту же заявку без вопроса. */
+    private function chatAfterQuote(string $managerText): array
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        [$chat, $rid] = $this->chatInConversation();
+        \Illuminate\Support\Facades\DB::table('requests')->where('id', $rid)->update(['status' => 'quoted']);
+        \App\Models\MessengerMessage::query()->where('request_id', $rid)->update(['text' => $managerText]);
+        $passed = new \ArrayObject;
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->andReturnUsing(function ($c, $r, $text, $files = []) use ($passed) {
+            $passed[] = [$r->id, $text, count($files)];
+        });
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+
+        return [$chat, $rid, $passed];
+    }
+
+    private function sendPhoto(string $caption = ''): string
+    {
+        $this->messenger->sent = [];
+        app(BotConversationService::class)->handle(new BotUpdate(MessengerChannel::Telegram, (string) ++$this->updateNo, '77', '77',
+            text: $caption, files: [['kind' => 'photo', 'ref' => 'p'.$this->updateNo, 'name' => null, 'mime' => 'image/jpeg', 'size' => 1000]]));
+
+        return implode("\n", array_column($this->messenger->sent, 'html'));
+    }
+
+    public function test_after_the_quote_a_new_need_asks_and_becomes_a_new_request(): void
+    {
+        [$chat, $rid, $passed] = $this->chatAfterQuote('Добрый день, прошу прощения, первоначально неверно была указана цена.');
+
+        $this->assertStringContainsString('Передали менеджеру', $this->send('Спасибо отправил на согласование'));
+        $this->assertStringContainsString('Это новая заявка или дополнение к ней?', $this->sendPhoto());
+        // Следом текст к фото — в то же самое, вопрос повторяется.
+        $this->assertStringContainsString('Это новая заявка', $this->send('Посмотри пожалуйста такую плату нужно 3 шт'));
+        $this->assertSame(['neednew', 'needsame'], collect($this->messenger->lastButtons())->flatten(1)->pluck('data')->all());
+        $this->assertCount(1, $passed);
+
+        $draft = $this->send('', 'neednew');
+        $this->assertStringContainsString('такую плату нужно 3 шт', $draft);
+        $this->assertStringContainsString('Файлов: 1', $draft);
+
+        $requests = Mockery::mock(BotRequestService::class);
+        $requests->shouldReceive('submit')->once()->andReturnUsing(fn () => (new Request)->forceFill(['id' => 900, 'internal_code' => 'MZ2026-09000']));
+        $this->app->instance(BotRequestService::class, $requests);
+        $chat->refresh()->stateSet('profile_asked', true);
+        $chat->save();
+        $this->assertStringContainsString('MZ2026-09000', $this->send('', 'send'));
+        $this->assertSame(900, (int) $chat->refresh()->stateGet('active_request_id'));
+        $this->assertCount(1, $passed);
+    }
+
+    public function test_after_the_quote_the_client_keeps_writing_to_the_same_request(): void
+    {
+        [, $rid, $passed] = $this->chatAfterQuote('Отправили КП.');
+
+        $this->assertStringContainsString('Это новая заявка', $this->sendPhoto('Нужна такая же'));
+        $this->assertStringContainsString('Передали менеджеру', $this->send('', 'needsame'));
+        $this->assertSame([[$rid, 'Нужна такая же', 1]], $passed->getArrayCopy());
+        // Ответил один раз — дальше не переспрашиваем.
+        $this->assertStringContainsString('Передали менеджеру', $this->sendPhoto());
+        $this->assertCount(2, $passed);
+    }
+
+    public function test_after_the_quote_an_answer_to_the_manager_and_a_payment_are_not_questioned(): void
+    {
+        [, , $passed] = $this->chatAfterQuote('Прошу фото ее тыльной стороны и уточните какой лифт.');
+
+        $this->assertStringContainsString('Передали менеджеру', $this->sendPhoto());
+        $this->assertStringContainsString('Передали менеджеру', $this->send('Или такую'));
+        $this->assertCount(2, $passed);
+
+        $this->assertFalse(\App\Services\Bot\BotNewNeed::looksLike('выставляйте счет, нужно 2 шт'));
+        $this->assertFalse(\App\Services\Bot\BotNewNeed::looksLike('', ['Карточка Акварель.doc']));
+        $this->assertTrue(\App\Services\Bot\BotNewNeed::looksLike('Посмотри пожалуйста такую плату нужно 3 шт'));
+        $this->assertFalse(\App\Services\Bot\BotNewNeed::isQuestion('Добрый день, прошу прощения, цена была неверной.'));
+    }
+
+    public function test_an_unanswered_question_goes_to_the_manager(): void
+    {
+        [$chat, $rid, $passed] = $this->chatAfterQuote('Отправили КП.');
+        $this->sendPhoto('Нужна такая плата');
+
+        $this->assertSame(0, app(BotConversationService::class)->forwardUnanswered());
+        $this->travel(16)->minutes();
+        $this->assertSame(1, app(BotConversationService::class)->forwardUnanswered());
+        $this->assertSame(0, app(BotConversationService::class)->forwardUnanswered());
+
+        $this->assertSame([$rid, 1], [$passed[0][0], $passed[0][2]]);
+        $this->assertStringContainsString('клиент не ответил', $passed[0][1]);
+        $this->assertNull($chat->refresh()->stateGet('need'));
+    }
+
+    public function test_articles_after_the_quote_offer_a_new_request_first(): void
+    {
+        $this->chatAfterQuote('Отправили КП.');
+
+        $this->assertStringContainsString('Это новая заявка', $this->send('M06258'));
+        $this->assertSame('draft_text', collect($this->messenger->lastButtons())->flatten(1)->first()['data']);
+        $this->assertStringContainsString('M06258', $this->send('', 'draft_text'));
+    }
+
     private function itemTables(): void
     {
         \App\Models\RequestItem::flushEventListeners();
