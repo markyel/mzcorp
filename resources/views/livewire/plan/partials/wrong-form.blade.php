@@ -1,7 +1,8 @@
 {{-- «Шаг неверный»: каким шаг должен быть (StepVerb) и почему (StepWrongReason) — закрытый выбор; слова — по желанию, а
      если выбрано не всё или причина «другое» — обязательно. Копится в PlanStepFeedback со снимком картины и уходит РОПу
      (PlanMarkService::wrong). Ожидает $wrongSubmit — JS-вызов Livewire с переменными reason, text, correct (например
-     «$wire.wrong(12, 'key', reason, 'Подготовить КП', text, correct)»), $wrongDone — JS после отправки (закрыть меню). --}}
+     «$wire.wrong(12, 'key', reason, 'Подготовить КП', text, correct)»), $wrongDone — JS после отправки (закрыть меню).
+     :style — объектом: строка в Alpine стирает собственный style кнопки, и рамки пропадали (17.12.2026). --}}
 <div x-data="{ reason: '', text: '', correct: '', get ready() { return this.text.trim().length >= 5 || (this.correct !== '' && this.reason !== '' && this.reason !== 'other') } }"
      style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-width: 0;">
     <label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--fg-1);">
@@ -21,7 +22,7 @@
     <div style="display: flex; flex-wrap: wrap; gap: 6px;">
         @foreach(\App\Enums\StepWrongReason::cases() as $case)
             <button type="button" x-on:click="reason = reason === @js($case->value) ? '' : @js($case->value)"
-                    :style="reason === @js($case->value) ? 'background: var(--sky-50); border-color: var(--sky-500); color: var(--sky-700);' : ''"
+                    :style="reason === @js($case->value) ? { background: 'var(--sky-50)', borderColor: 'var(--sky-500)', color: 'var(--sky-700)' } : {}"
                     style="padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-surface); font-size: 12.5px; color: var(--fg-2); cursor: pointer;">{{ \Illuminate\Support\Str::ucfirst($case->label()) }}</button>
         @endforeach
     </div>
