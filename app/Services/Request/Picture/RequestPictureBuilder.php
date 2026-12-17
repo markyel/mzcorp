@@ -633,6 +633,30 @@ class RequestPictureBuilder
     }
 
     /**
+     * Менеджер занялся заявкой дальше проверки позиций: написал клиенту сам (не автописьмо и не уведомление бота) или
+     * запросил цены. Номер 1С — событием onec_number_set.
+     *
+     * @param  list<array<string, mixed>>  $letters
+     * @param  list<array<string, mixed>>  $suppliers
+     */
+    public static function movedOn(string $createdAt, array $letters, array $suppliers): bool
+    {
+        foreach ($letters as $l) {
+            if (($l['who'] ?? '') === 'we_client' && ($l['request'] ?? null) === null && (string) ($l['at'] ?? '') > $createdAt
+                && ! str_ends_with((string) ($l['snippet'] ?? ''), '[notify]')) {
+                return true;
+            }
+        }
+        foreach ($suppliers as $s) {
+            if ((string) ($s['asked_at'] ?? '') > $createdAt) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Отказали все спрошенные, а подходящие поставщики кончились — «не можем предложить» (решение заказчика 17.12.2026).
      * Молчат — не отказ; подходящих система не знает — тоже не «кончились».
      *
@@ -680,10 +704,12 @@ class RequestPictureBuilder
 
         // Новая заявка: сначала менеджер проверяет состав и подбор (что заведено из письма, к каким карточкам каталога
         // привязано) — от этого зависят КП, цены и вся картина (решение заказчика 01.12.2026, особенно запросы с
-        // M-артикулами). Снимается кнопкой «Позиции проверены» (событие items_checked) или первым КП / счётом.
+        // M-артикулами). Снимается кнопкой «Позиции проверены» (событие items_checked), первым КП / счётом — или когда
+        // менеджер уже пошёл дальше (movedOn): кнопку почти не жмут, и совет висел поверх сделанного (114 из 139, 17.12.2026).
         $checkSince = Carbon::parse((string) config('services.request_picture.check_items_since', '2026-12-01 16:09'));
         if ($documents === [] && $r->created_at !== null && $r->created_at->gte($checkSince)
-            && ! DB::table('request_state_changes')->where('request_id', $r->id)->where('event', 'items_checked')->exists()) {
+            && ! DB::table('request_state_changes')->where('request_id', $r->id)->whereIn('event', ['items_checked', 'onec_number_set'])->exists()
+            && ! self::movedOn((string) self::at($r->created_at), $letters, $suppliers)) {
             $active = array_values(array_filter($positions, fn ($p) => $p['active']));
             $out[] = ['key' => 'check', 'who' => self::WHO_WE, 'to' => self::WHO_CLIENT,
                 'what' => $active !== [] ? 'проверить позиции и подбор: '.$nums($active) : 'завести позиции: из письма не заведено ни одной',

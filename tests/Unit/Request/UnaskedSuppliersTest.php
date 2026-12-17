@@ -57,6 +57,18 @@ class UnaskedSuppliersTest extends TestCase
         $this->assertFalse(RequestPictureBuilder::nobodyLeft($declined, ['known' => false, 'left' => 0]));
     }
 
+    public function test_the_check_of_items_is_over_when_the_manager_moved_on(): void
+    {
+        $l = fn (string $who, string $at, string $text = 'Пришлите фото', ?string $request = null) => ['who' => $who, 'at' => $at, 'snippet' => $text, 'request' => $request];
+        $moved = fn (array $letters, array $suppliers = []) => RequestPictureBuilder::movedOn('2026-12-17 10:00', $letters, $suppliers);
+
+        $this->assertFalse($moved([$l('client', '2026-12-17 10:00'), $l('auto', '2026-12-17 10:01', 'принято в работу'), $l('client', '2026-12-17 11:00')]));
+        $this->assertTrue($moved([$l('we_client', '2026-12-17 10:30')]));
+        $this->assertTrue($moved([], [['who' => 'QuoteParts [QP-1]', 'asked_at' => '2026-12-17 10:30']]));
+        // Уведомление бота, письмо из связанной заявки и написанное до создания — не действие по этой.
+        $this->assertFalse($moved([$l('we_client', '2026-12-17 10:30', 'КП готово [notify]'), $l('we_client', '2026-12-17 10:30', 'КП', 'MZ2026-00001'), $l('we_client', '2026-12-16 09:00')]));
+    }
+
     public function test_the_step_asks_more_while_there_is_someone_and_closes_when_there_is_not(): void
     {
         $now = Carbon::parse('2026-12-17 12:00');
