@@ -475,10 +475,11 @@ final class LinkedThreadHandler implements InboundRoutingHandler
         if (! $mailbox || $mailbox->type !== MailboxType::Personal) {
             return;
         }
-        // Клиент ответил лично менеджеру, который ИСПОЛНЯЛ ОБЯЗАННОСТИ по заявке
-        // (делегирование на время отсутствия основного). Это не выбор клиента
-        // сменить менеджера — сделку ведёт основной, письмо ему доставляется
-        // (кейс M-2026-16890). См. InboundReplyLinker::markDelegatedThread.
+        // Клиент ответил лично менеджеру, который вёл заявку раньше или ИСПОЛНЯЛ
+        // ОБЯЗАННОСТИ по ней (делегирование на время отсутствия основного). Это не
+        // выбор клиента сменить менеджера — сделку ведёт нынешний, письмо ему
+        // доставляется (кейсы M-2026-16890, MZ2026-04570).
+        // См. InboundReplyLinker::markDelegatedThread.
         if (! empty(($message->detected_artifacts ?? [])['delegated_thread'])) {
             return;
         }
@@ -497,8 +498,8 @@ final class LinkedThreadHandler implements InboundRoutingHandler
         if ($owner->archived_at !== null) {
             return;
         }
-        if ($owner->unavailable_until !== null && $owner->unavailable_until->isFuture()) {
-            // В долгом отпуске — не вешаем заявку на него, оставляем текущего.
+        if ($owner->intake_paused || ($owner->unavailable_until !== null && $owner->unavailable_until->isFuture())) {
+            // Ещё не приступил или в долгом отпуске — не вешаем заявку на него, оставляем текущего.
             return;
         }
 

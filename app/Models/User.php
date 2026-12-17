@@ -58,6 +58,8 @@ class User extends Authenticatable
         'unavailable_until',
         'unavailable_reason',
         'unavailable_auto_delegate',
+        // Ещё не приступил: заявки не приходят, пока руководитель не включит приём (ManagerUnavailabilityService::markAvailable).
+        'intake_paused',
         // Плановая нагрузка в %; 100 — норма, 50 — в 2 раза меньше, 200 — в 2 раза больше.
         // См. App\Services\Request\AssignmentService::pickWeightedLeastLoadedManager.
         'load_weight',
@@ -116,6 +118,7 @@ class User extends Authenticatable
             'unavailable_from' => 'datetime',
             'unavailable_until' => 'datetime',
             'unavailable_auto_delegate' => 'boolean',
+            'intake_paused' => 'boolean',
             'load_weight' => 'integer',
             'max_complexity_level' => \App\Enums\ComplexityLevel::class,
             'only_internal_sku_requests' => 'boolean',
@@ -214,6 +217,7 @@ class User extends Authenticatable
      *
      * Доступен iff:
      *   - archived_at IS NULL (не в архиве);
+     *   - intake_paused = false (приступил к работе);
      *   - unavailable_until IS NULL (никогда не помечался) ИЛИ
      *     unavailable_until <= now() (вернулся) ИЛИ
      *     unavailable_from > now() (запланировано, но ещё не наступило).
@@ -223,6 +227,7 @@ class User extends Authenticatable
     public function scopeAvailable(Builder $query): Builder
     {
         return $query->whereNull('archived_at')
+            ->where('intake_paused', false)
             ->where(function ($q) {
                 $q->whereNull('unavailable_until')
                     ->orWhere('unavailable_until', '<=', now())
@@ -234,11 +239,14 @@ class User extends Authenticatable
     }
 
     /**
-     * Сейчас в окне отсутствия (период идёт).
+     * Сейчас в окне отсутствия (период идёт) или ещё не приступил к работе.
      * `from IS NULL OR from <= now` AND `until > now`.
      */
     public function isUnavailable(): bool
     {
+        if ($this->intake_paused) {
+            return true;
+        }
         if ($this->unavailable_until === null || $this->unavailable_until->isPast()) {
             return false;
         }
@@ -247,6 +255,16 @@ class User extends Authenticatable
         }
 
         return true;
+    }
+
+    /** Почему заявку ведёт коллега — для записи о делегировании. */
+    public function absenceText(): string
+    {
+        if ($this->intake_paused) {
+            return $this->name.' ещё не приступил(а) к работе';
+        }
+
+        return sprintf('Отсутствие %s (%s) до %s', $this->name, $this->unavailable_reason ?: 'нет причины', $this->unavailable_until?->format('d.m.Y') ?: '—');
     }
 
     /**

@@ -202,6 +202,11 @@ class Editor extends Component
             if ($this->password !== '') {
                 $user->password = $this->password; // hash через cast
             }
+            // Роль менеджера дали тому, кто заявок не вёл, — приём включает руководитель, как у нового.
+            $startsHandling = in_array($this->role, RoleEnum::requestHandlerRoles(), true) && ! $user->hasAnyRole(RoleEnum::requestHandlerRoles());
+            if ($startsHandling) {
+                $user->intake_paused = true;
+            }
             $user->save();
             $user->syncRoles([$this->role]);
 
@@ -219,10 +224,13 @@ class Editor extends Component
             'only_internal_sku_requests' => $this->onlyInternalSku,
             'work_start' => $this->workStart !== '' ? $this->workStart : null,
             'work_end' => $this->workEnd !== '' ? $this->workEnd : null,
+            // Заявки — не с момента создания учётки, а когда человек выйдет: 17.12.2026 новый менеджер получил пять за 10 минут.
+            'intake_paused' => $handles = in_array($this->role, RoleEnum::requestHandlerRoles(), true),
         ]);
         $user->assignRole($this->role);
 
-        session()->flash('status', "Менеджер «{$user->name}» создан. Подключите личный ящик ниже.");
+        session()->flash('status', "«{$user->name}» — учётка создана. Подключите личный ящик ниже."
+            .($handles ? ' Заявки пока не приходят: когда сотрудник выйдет, нажмите «Начать приём заявок» в списке менеджеров.' : ''));
 
         // Редирект на edit, чтобы РОП сразу мог привязать ящик в том же сценарии.
         return $this->redirect(route('managers.edit', $user), navigate: true);

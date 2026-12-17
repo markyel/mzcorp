@@ -111,6 +111,10 @@
                         <td class="px-4 py-2">
                             @if($isArchived)
                                 <span class="chip chip-paused"><span class="dot"></span>в архиве</span>
+                            @elseif($u->intake_paused)
+                                <span class="chip chip-info" title="Заявки не приходят, пока не нажать «Начать приём заявок»">
+                                    <span class="dot"></span>ещё не приступил
+                                </span>
                             @elseif($u->isUnavailable())
                                 <span class="chip chip-warn" title="{{ $u->unavailable_reason }}">
                                     <span class="dot"></span>недоступен до {{ $u->unavailable_until->format('d.m.Y') }}
@@ -132,7 +136,11 @@
                                             class="btn btn-sm">Восстановить</button>
                                 @else
                                     @if($u->hasAnyRole(\App\Enums\Role::requestHandlerRoles()))
-                                        @if($u->isUnavailable() || $u->isUnavailabilityPlanned())
+                                        @if($u->intake_paused)
+                                            <button type="button" wire:click="markAvailable({{ $u->id }})"
+                                                    wire:confirm="«{{ $u->name }}» начнёт получать заявки прямо сейчас. Включить приём?"
+                                                    class="btn btn-sm btn-primary">Начать приём заявок</button>
+                                        @elseif($u->isUnavailable() || $u->isUnavailabilityPlanned())
                                             <button type="button" wire:click="markAvailable({{ $u->id }})"
                                                     wire:confirm="Снять «недоступен» / отменить план с «{{ $u->name }}» прямо сейчас? Менеджер снова попадёт в round-robin, активные delegation'ы закроются."
                                                     class="btn btn-sm">{{ $u->isUnavailable() ? 'Доступен' : 'Отменить план' }}</button>

@@ -1014,17 +1014,22 @@ class InboundReplyLinker
     }
 
     /**
-     * Заявка в пуле владельца ящика только через делегирование: письмо
-     * привязывается к заявке, но её не переподчиняем исполнявшему
-     * (LinkedThreadHandler), а основному менеджеру доставляем копию
-     * (MailDeliverToManagerService). Метка detected_artifacts.delegated_thread.
+     * Клиент ответил лично тому, кто вёл заявку раньше (её передали другому) или
+     * исполнял обязанности на время отсутствия: письмо привязывается к заявке,
+     * но саму заявку ему не возвращаем (LinkedThreadHandler), а нынешнему
+     * менеджеру доставляем копию (MailDeliverToManagerService).
+     * Метка detected_artifacts.delegated_thread.
+     *
+     * Прежний ответственный — с 17.12.2026: ответ на старое письмо не выбор
+     * клиента. До этого 7 из 26 возвратов отменяли решение руководителя, а
+     * MZ2026-04570 за четыре минуты трижды сменила менеджера.
      */
     private function markDelegatedThread(EmailMessage $message, Request $request, ?int $ownerScopeUserId): void
     {
         if ($ownerScopeUserId === null
+            || $request->assigned_user_id === null
             || (int) $request->assigned_user_id === $ownerScopeUserId
-            || \App\Models\RequestAssignment::query()->where('request_id', $request->id)->where('user_id', $ownerScopeUserId)->exists()
-            || ! $this->wasActingFor($request, $ownerScopeUserId)) {
+            || ! $this->isRequestInScope($request, $ownerScopeUserId)) {
             return;
         }
         $artifacts = (array) ($message->detected_artifacts ?? []);
@@ -1034,7 +1039,7 @@ class InboundReplyLinker
             'acting_user_id' => $ownerScopeUserId,
         ];
         $message->forceFill(['detected_artifacts' => $artifacts])->save();
-        Log::info('InboundReplyLinker: reply to the acting manager of a delegation — linked, stays with the assigned manager', [
+        Log::info('InboundReplyLinker: reply to a former or acting manager — linked, stays with the assigned manager', [
             'email_message_id' => $message->id,
             'request_id' => $request->id,
             'assigned_user_id' => $request->assigned_user_id,

@@ -41,7 +41,7 @@ class SharedMailService
     public function unavailableManagerIds(): array
     {
         return User::role(Role::requestHandlerRoles())
-            ->get(['id', 'archived_at', 'unavailable_from', 'unavailable_until'])
+            ->get(['id', 'archived_at', 'unavailable_from', 'unavailable_until', 'intake_paused'])
             ->filter(fn (User $u) => $u->isUnavailable())
             ->pluck('id')
             ->map(fn ($id) => (int) $id)

@@ -98,7 +98,7 @@ class ManagerUnavailabilityService
     }
 
     /**
-     * Снять «недоступен» + закрыть active delegations.
+     * Снять «недоступен» и «ещё не приступил» + закрыть active delegations.
      * Коллеги-acting'и больше не видят заявок этого менеджера.
      */
     public function markAvailable(User $user, ?User $byUser = null): User
@@ -110,6 +110,7 @@ class ManagerUnavailabilityService
                 'unavailable_until' => null,
                 'unavailable_reason' => null,
                 'unavailable_auto_delegate' => false,
+                'intake_paused' => false,
             ])->save();
 
             // Закрываем все active delegations где original_user_id = $user.
@@ -163,12 +164,7 @@ class ManagerUnavailabilityService
             return ['delegated' => 0, 'skipped' => 0];
         }
 
-        $reasonText = sprintf(
-            'Отсутствие %s (%s) до %s',
-            $unavailable->name,
-            $unavailable->unavailable_reason ?: 'нет причины',
-            $unavailable->unavailable_until?->format('d.m.Y') ?: '—',
-        );
+        $reasonText = $unavailable->absenceText();
 
         // Простой round-robin: считаем сколько delegations уже досталось
         // каждому acting'у, отдаём наименее загруженному.
@@ -356,12 +352,7 @@ class ManagerUnavailabilityService
 
         $actingId = self::pickActing($available);
 
-        $reasonText = sprintf(
-            'Отсутствие %s (%s) до %s',
-            $unavailable->name,
-            $unavailable->unavailable_reason ?: 'нет причины',
-            $unavailable->unavailable_until?->format('d.m.Y') ?: '—',
-        );
+        $reasonText = $unavailable->absenceText();
 
         DB::transaction(function () use ($req, $unavailable, $actingId, $byUser, $reasonText) {
             RequestDelegation::create([

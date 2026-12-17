@@ -35,6 +35,11 @@
              Для secretary / director / admin поле бессмысленно: они не попадают
              в pool auto-assign'а (см. Role::requestHandlerRoles). --}}
         @if(in_array($role, ['manager', 'head_of_sales'], true))
+            @if(! $userId)
+                <div class="text-[12px] text-fg-2 pt-2 border-t border-border-subtle">
+                    Заявки новому сотруднику сразу не приходят. Когда он выйдет на работу, нажмите «Начать приём заявок» в списке менеджеров.
+                </div>
+            @endif
             <div class="grid grid-cols-2 gap-3 pt-2 border-t border-border-subtle">
                 <div>
                     <label class="block text-[12px] uppercase tracking-wider text-fg-3 font-semibold mb-1">
