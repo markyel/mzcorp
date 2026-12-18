@@ -6,6 +6,7 @@ use App\Models\EmailMessage;
 use App\Models\Request;
 use App\Models\RequestSignal;
 use App\Services\Mail\CitedOutboundQuoteRouter;
+use App\Services\Mail\EmailTextCleanerService;
 use App\Services\Request\Picture\RequestPictureBuilder;
 use Illuminate\Support\Facades\DB;
 
@@ -149,6 +150,19 @@ class RequestFacts
         $ids = array_values(array_filter(array_column($letters, 'id'), 'is_int'));
 
         return EmailMessage::withHistory()->withoutRawSource()->whereIn('id', $ids)->get()
-            ->mapWithKeys(fn (EmailMessage $m) => [$m->id => mb_substr(trim((string) preg_replace('/[ \t]+/u', ' ', $this->router->ownBodyText($m))), 0, self::LETTER_CHARS)])->all();
+            ->mapWithKeys(fn (EmailMessage $m) => [$m->id => mb_substr(trim((string) preg_replace('/[ \t]+/u', ' ', self::withoutSignatures($this->router->ownBodyText($m)))), 0, self::LETTER_CHARS)])->all();
+    }
+
+    /**
+     * Подпись — шум: реквизиты, телефоны, приписки бухгалтерии. MZ2026-06137: «Просьба направить нам Приглашение на обмен
+     * ЭДО» из подписи модель прочла как просьбу клиента и выбрала «Ответить клиенту». Режем подпись в каждом куске письма
+     * отдельно: пересланное письмо под подписью (шапка «От кого:», «-------- Пересылаемое») — часть просьбы, его оставляем.
+     */
+    public static function withoutSignatures(string $text): string
+    {
+        $cleaner = new EmailTextCleanerService;
+        $parts = preg_split('/^(?=[ \t]*(?:-{2,}[ \t]*(?:Пересылаемое|Пересланное|Перенаправленное|Forwarded|Original)|(?:От кого|From)[ \t]*:))/imu', $text) ?: [$text];
+
+        return trim(implode("\n\n", array_filter(array_map(fn (string $p) => $cleaner->removeSignature($p), $parts), fn (string $p) => $p !== '')));
     }
 }
