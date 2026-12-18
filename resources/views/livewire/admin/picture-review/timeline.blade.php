@@ -9,7 +9,7 @@
     $parties = ['client' => ['Клиент', 'var(--sky-700)'], 'other' => ['Другой адрес', 'var(--sky-700)'], 'we_client' => ['Мы → клиенту', 'var(--fg-1)'],
         'we_supplier' => ['Мы → поставщику', '#8a5a00'], 'supplier' => ['Поставщик', '#8a5a00'], 'auto' => ['Автоответ', 'var(--fg-3)']];
     $marks = [
-        'open' => ['+', '#b45309'], 'close' => ['✓', '#15803d'], 'pos' => ['•', 'var(--fg-2)'], 'decision' => ['•', 'var(--fg-2)'],
+        'open' => ['+', '#b45309'], 'close' => ['✓', '#15803d'], 'lost' => ['?', '#b45309'], 'pos' => ['•', 'var(--fg-2)'], 'decision' => ['•', 'var(--fg-2)'],
     ];
     $hm = fn (string $at) => substr($at, 11, 5);
     $day = fn (string $at) => \Illuminate\Support\Carbon::parse($at)->format('d.m');
@@ -115,7 +115,7 @@
                             @forelse($row['changes'] as $c)
                                 <div style="display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 4px; margin-top: 4px; font-size: 13.5px;">
                                     <b style="color: {{ $marks[$c['mark']][1] }};">{{ $marks[$c['mark']][0] }}</b>
-                                    <span style="color: var(--fg-1); overflow-wrap: anywhere;">{{ $c['text'] }}@if($c['quote'])<span style="display: block; font-size: 12.5px; color: var(--fg-3);">«{{ \Illuminate\Support\Str::limit($c['quote'], 200) }}»</span>@endif</span>
+                                    <span style="color: {{ $c['mark'] === 'lost' ? '#b45309' : 'var(--fg-1)' }}; overflow-wrap: anywhere;">{{ $c['text'] }}@if($c['quote'])<span style="display: block; font-size: 12.5px; color: var(--fg-3);">«{{ \Illuminate\Support\Str::limit($c['quote'], 200) }}»</span>@endif</span>
                                 </div>
                             @empty
                                 <div style="font-size: 13px; color: var(--fg-3); margin-top: 3px;">нового не увидела</div>

@@ -31,6 +31,10 @@ class ReviewTimeline
     public const AFTER = ['client' => 'письма клиента', 'other' => 'письма клиента (другой адрес)', 'we_client' => 'нашего письма клиенту',
         'we_supplier' => 'нашего запроса поставщику', 'supplier' => 'ответа поставщика'];
 
+    /** Чем закрыта нить. */
+    public const BY = ['client' => 'письмом клиента', 'other' => 'письмом клиента', 'we_client' => 'нашим письмом', 'we_supplier' => 'нашим запросом поставщику',
+        'supplier' => 'письмом поставщика', 'auto' => 'автоответом'];
+
     /** Почему клиент не просит позицию (LetterReadingPrompt, why_not); {dup} — название основной позиции. */
     public const WHY_NOT = ['дубль' => 'не отдельная просьба: повтор «{dup}»', 'часть комплекта' => 'отдельно не считаем: входит в комплект с «{dup}»',
         'вариант клиента' => 'вариант той же детали, основная — «{dup}»', 'подбор системы' => 'клиент не называл — подобрала система',
@@ -91,8 +95,9 @@ class ReviewTimeline
                 $docs[substr($e['at'], 0, 16)] = $e['type'] === 'kp' ? 'КП' : 'счёт';
             }
         }
-        $rows = $causes = [];
+        $rows = $causes = $sent = [];
         foreach ($letters as $l) {
+            $sent[$l['id'] ?? ''] = ['at' => (string) $l['at'], 'who' => $l['who'] ?? null];
             $rows[] = $row = ['type' => 'letter', 'key' => substr((string) $l['at'], 0, 16).' 0', 'at' => (string) $l['at'], 'letter' => $l, 'doc' => $docs[substr((string) $l['at'], 0, 16)] ?? null];
             ($l['who'] ?? null) !== 'auto' && $causes[] = $row + ['after' => (self::AFTER[$l['who'] ?? ''] ?? 'письма').' '.substr((string) $l['at'], 11, 5)];
         }
@@ -114,7 +119,7 @@ class ReviewTimeline
             $names = array_column((array) ($p['facts']['positions'] ?? []), 'name', 'n');
             $rows[] = ['type' => 'point', 'key' => $cause !== null ? $cause['key'].'~' : substr($p['at'], 0, 16).' 2', 'at' => $p['at'], 'after' => $cause['after'] ?? null,
                 'id' => $p['id'], 'step' => $p['step'], 'answers' => $p['answers'], 'facts' => $p['facts'] ?? [],
-                'changes' => self::changes($prev['answers'] ?? null, $p['answers'], $names), 'same' => $prev !== null && ($prev['step']['verb'] ?? null) === ($p['step']['verb'] ?? null)];
+                'changes' => self::changes($prev['answers'] ?? null, $p['answers'], $names, $sent), 'same' => $prev !== null && ($prev['step']['verb'] ?? null) === ($p['step']['verb'] ?? null)];
             $prev = $p;
         }
         usort($rows, fn ($a, $b) => strcmp($a['key'], $b['key']));
@@ -136,10 +141,14 @@ class ReviewTimeline
      * чуть иначе — поэтому нить узнаём по виду и письму, где она открылась, а уже закрытые к моменту появления не
      * показываем: это пересказ старого.
      *
+     * Нить, пропавшая из ответа без отметки «закрыта», — не «закрыто»: модель её потеряла или молча сочла отвеченной.
+     * Такую показываем отдельно (lost), чтобы куратор проверил.
+     *
      * @param  array<int|string, string>  $names  номер позиции => название (facts.positions)
-     * @return list<array{mark: string, text: string, quote: ?string}>  mark: open / close / pos / decision
+     * @param  array<int|string, array{at: string, who: ?string}>  $letters  письмо => когда и чьё: чем закрыта нить
+     * @return list<array{mark: string, text: string, quote: ?string}>  mark: open / close / lost / pos / decision
      */
-    public static function changes(?array $prev, array $cur, array $names = []): array
+    public static function changes(?array $prev, array $cur, array $names = [], array $letters = []): array
     {
         $out = [];
         $key = fn (array $t) => ($t['kind'] ?? '').'|'.($t['opened'] ?? '');
@@ -188,8 +197,12 @@ class ReviewTimeline
         }
         foreach ($open as $k => $t) {
             $after = $now[$k] ?? null;
-            if ($after === null || ! empty($after['closed'])) {
-                $out[] = ['mark' => 'close', 'text' => $kind($t).': '.($t['about'] ?? '').' — '.($after['closed']['how'] ?? 'больше не видит'), 'quote' => $after['closed']['quote'] ?? null];
+            if ($after === null) {
+                $out[] = ['mark' => 'lost', 'text' => $kind($t).': '.($t['about'] ?? '').' — пропал без объяснения: система больше его не упоминает, проверьте', 'quote' => null];
+            } elseif (! empty($after['closed'])) {
+                $by = $letters[$after['closed']['by'] ?? ''] ?? null;
+                $out[] = ['mark' => 'close', 'text' => $kind($t).': '.($t['about'] ?? '').' — закрыто: '.(trim((string) ($after['closed']['how'] ?? '')) ?: 'да')
+                    .($by !== null ? ' ('.(self::BY[$by['who'] ?? ''] ?? 'письмом').' '.substr($by['at'], 11, 5).')' : ''), 'quote' => $after['closed']['quote'] ?? null];
             }
         }
 

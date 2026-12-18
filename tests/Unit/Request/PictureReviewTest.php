@@ -62,8 +62,23 @@ class PictureReviewTest extends TestCase
         $third['threads'] = [['closed' => ['how' => 'отвечено']] + $q, ['kind' => 'просьба к заказу', 'about' => 'самовывоз', 'opened' => 5, 'closed' => ['how' => 'отвечено']]];
         $c = ReviewTimeline::changes($second, $third);
         $this->assertSame(['close'], array_column($c, 'mark'));
-        $this->assertStringEndsWith('— отвечено', $c[0]['text']);
+        $this->assertStringEndsWith('— закрыто: отвечено', $c[0]['text']);
         $this->assertSame([], ReviewTimeline::changes($third, $third));
+    }
+
+    public function test_a_closed_thread_names_its_letter_and_a_vanished_one_is_flagged(): void
+    {
+        // MZ2026-06137: наш вопрос о фото закрыт письмом клиента 11:33; вопрос клиента о фильтре просто пропал.
+        $ours = ['kind' => 'наш вопрос', 'about' => 'фото фильтра', 'opened' => 3431530, 'closed' => null];
+        $theirs = ['kind' => 'вопрос клиента', 'about' => 'наличие фильтра', 'opened' => 3432100, 'closed' => null];
+        $before = ['threads' => [$ours, $theirs]];
+        $after = ['threads' => [['closed' => ['by' => 3433324, 'how' => 'отвечено']] + $ours]];
+
+        $c = ReviewTimeline::changes($before, $after, [], [3433324 => ['at' => '2026-12-18 11:33', 'who' => 'client']]);
+
+        $this->assertSame(['close', 'lost'], array_column($c, 'mark'));
+        $this->assertSame('мы спросили: фото фильтра — закрыто: отвечено (письмом клиента 11:33)', $c[0]['text']);
+        $this->assertStringStartsWith('клиент спросил: наличие фильтра — пропал без объяснения', $c[1]['text']);
     }
 
     public function test_rows_put_a_point_after_letters_of_its_minute_and_mark_documents(): void
