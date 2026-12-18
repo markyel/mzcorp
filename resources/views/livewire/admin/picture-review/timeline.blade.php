@@ -1,4 +1,4 @@
-{{-- Лента разбора: переписка по порядку, после каждого письма — что новая система увидела нового и какой шаг выбрала.
+{{-- Лента разбора: вся переписка по порядку, под письмом, после которого система перечитала заявку, — что она поняла нового и какой шаг выбрала.
      Молчание куратора у точки — «верно»; ошибку отмечает кнопкой у точки. Совет нынешней системы здесь не показываем. --}}
 @php
     use App\Enums\StepVerb;
@@ -7,7 +7,7 @@
     use App\Services\Request\Reading\ReadingQuestions;
 
     $parties = ['client' => ['Клиент', 'var(--sky-700)'], 'other' => ['Другой адрес', 'var(--sky-700)'], 'we_client' => ['Мы → клиенту', 'var(--fg-1)'],
-        'we_supplier' => ['Мы → поставщику', '#8a5a00'], 'supplier' => ['Поставщик', '#8a5a00'], 'auto' => ['Наше письмо', 'var(--fg-3)']];
+        'we_supplier' => ['Мы → поставщику', '#8a5a00'], 'supplier' => ['Поставщик', '#8a5a00'], 'auto' => ['Автоответ', 'var(--fg-3)']];
     $marks = [
         'open' => ['+', '#b45309'], 'close' => ['✓', '#15803d'], 'pos' => ['•', 'var(--fg-2)'], 'decision' => ['•', 'var(--fg-2)'],
     ];
@@ -46,7 +46,7 @@
             @if($case->feedback)
                 <div style="padding: 8px 10px; border-radius: 8px; background: #fdf0d5; color: #6b4600;">Менеджер {{ $case->feedback->user?->name }} отметил шаг неверным: {{ $case->feedback->comment }}</div>
             @endif
-            <span style="color: var(--fg-3);">Ниже — переписка по порядку. После каждого письма система перечитывала заявку: что увидела нового и какой шаг выбрала. Пройдите сверху вниз; где ошиблась — нажмите «ошибка» у этой точки. Верные точки трогать не нужно.</span>
+            <span style="color: var(--fg-3);">Ниже — вся переписка по заявке. Под письмом, после которого система заново прочла заявку, — что она поняла нового и какой шаг выбрала. Пройдите сверху вниз; где ошиблась — нажмите «ошибка» у этой точки. Верные точки трогать не нужно.</span>
         </div>
     </div>
 
@@ -63,10 +63,29 @@
                         <span class="mono" style="font-size: 12px; color: var(--fg-3); padding-top: 1px;">{{ $hm($row['at']) }}</span>
                         <div style="min-width: 0;">
                             <div style="font-size: 12px;"><b style="color: {{ $color }};">{{ $who }}</b>@if(($l['channel'] ?? null) && $l['channel'] !== 'почта') · {{ $l['channel'] }}@endif @if($row['doc'])<span class="chip chip-info">{{ $row['doc'] }}</span>@endif</div>
+                            @php
+                                $own = $l['own'] ?? null;
+                                $body = $own !== null ? preg_replace("/\n{3,}/u", "\n\n", trim($own['text'])) : ReviewTimeline::text((string) $l['snippet']);
+                                $short = \Illuminate\Support\Str::limit($body, 600);
+                            @endphp
                             @if($l['who'] === 'auto')
-                                <div style="font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere;">{{ ReviewTimeline::text((string) ($l['snippet'] ?: $l['subject']), 160) }}</div>
+                                <div style="font-size: 12.5px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ \Illuminate\Support\Str::limit(preg_replace('/\s+/u', ' ', $body ?: (string) $l['subject']), 140) }}</div>
                             @else
-                                <div style="font-size: 13.5px; color: var(--fg-1); line-height: 1.5; overflow-wrap: anywhere;">{{ ReviewTimeline::text((string) $l['snippet']) ?: '(без текста)' }}</div>
+                                <div x-data="{ more: false, sig: false }">
+                                    <div x-show="! more" style="font-size: 13.5px; color: var(--fg-1); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line;">{{ $short ?: '(без текста)' }}</div>
+                                    @if($short !== $body)
+                                        <div x-show="more" x-cloak style="font-size: 13.5px; color: var(--fg-1); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line;">{{ $body }}</div>
+                                    @endif
+                                    @if($short !== $body || ($own['cut'] ?? '') !== '')
+                                        <div style="display: flex; gap: 12px; margin-top: 3px;">
+                                            @if($short !== $body)<button type="button" x-on:click="more = ! more" x-text="more ? 'свернуть' : 'весь текст'" style="background: none; border: 0; padding: 0; font-size: 12px; color: var(--fg-3); cursor: pointer;"></button>@endif
+                                            @if(($own['cut'] ?? '') !== '')<button type="button" x-on:click="sig = ! sig" x-text="sig ? 'скрыть подпись' : 'подпись — система её не читает'" style="background: none; border: 0; padding: 0; font-size: 12px; color: var(--fg-3); cursor: pointer;"></button>@endif
+                                        </div>
+                                        @if(($own['cut'] ?? '') !== '')
+                                            <div x-show="sig" x-cloak style="margin-top: 4px; padding: 6px 9px; border-left: 2px solid var(--border-strong); font-size: 12px; color: var(--fg-3); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line;">{{ \Illuminate\Support\Str::limit(preg_replace("/\n{2,}/u", "\n", trim($own['cut'])), 1500) }}</div>
+                                        @endif
+                                    @endif
+                                </div>
                             @endif
                             @if($l['attachments']->isNotEmpty())
                                 <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;">
@@ -88,7 +107,7 @@
                         <div :style="wrong[{{ $id }}] ? { borderColor: '#d97706', background: '#fffaf0' } : {}"
                              style="border: 1px solid var(--border-subtle); border-left: 3px solid var(--sky-500); border-radius: 8px; padding: 9px 12px; background: var(--bg-surface-2, #f7f9fb); min-width: 0;">
                             <div style="display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline;">
-                                <span style="font-size: 11.5px; color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em;">система перечитала · {{ $hm($row['at']) }}</span>
+                                <span style="font-size: 12.5px; color: var(--fg-3);">{{ $row['after'] ? 'После '.$row['after'].' система поняла' : 'Система прочла заявку '.$hm($row['at']) }}</span>
                                 <span class="flex-1"></span>
                                 <button type="button" x-show="! wrong[{{ $id }}]" x-on:click="wrong[{{ $id }}] = { step: '', what: '', note: '' }" class="text-sky-700 hover:underline" style="background: none; border: 0; padding: 0; font-size: 12.5px; cursor: pointer;">ошибка</button>
                                 <button type="button" x-show="wrong[{{ $id }}]" x-cloak x-on:click="wrong[{{ $id }}] = null" style="background: none; border: 0; padding: 0; font-size: 12.5px; color: var(--fg-3); cursor: pointer;">отмена</button>
@@ -139,9 +158,6 @@
                     </div>
                 @endif
             @endforeach
-            @if($tl['later'] > 0)
-                <div style="font-size: 12.5px; color: var(--fg-3); padding: 8px 0; border-top: 1px solid var(--border-subtle);">Дальше ещё писем: {{ $tl['later'] }} — на оценку не влияют, их видно в карточке заявки.</div>
-            @endif
 
             <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border-subtle);">
                 <textarea x-model="note" rows="2" maxlength="2000" placeholder="Заметка по заявке, если нужна" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13.5px; background-color: var(--bg-surface); color: var(--fg-1);"></textarea>

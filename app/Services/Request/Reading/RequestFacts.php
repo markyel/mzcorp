@@ -160,9 +160,39 @@ class RequestFacts
      */
     public static function withoutSignatures(string $text): string
     {
+        return self::splitSignatures($text)['text'];
+    }
+
+    /**
+     * Письмо без подписей и сами срезанные подписи — их показывает куратору лента разбора (ReviewTimeline).
+     *
+     * @return array{text: string, cut: string}
+     */
+    public static function splitSignatures(string $text): array
+    {
         $cleaner = new EmailTextCleanerService;
         $parts = preg_split('/^(?=[ \t]*(?:-{2,}[ \t]*(?:Пересылаемое|Пересланное|Перенаправленное|Forwarded|Original)|(?:От кого|From)[ \t]*:))/imu', $text) ?: [$text];
+        $kept = $cut = [];
+        foreach ($parts as $p) {
+            $raw = $cleaner->removeSignature($p);
+            $k = self::tidy($raw);
+            $k !== '' && $kept[] = $k;
+            // Срезанное — хвост куска; строку «--» перед товарными строками removeSignature пропускает, сравниваем без неё.
+            $whole = trim((string) preg_replace('/^[ \t]*--[ \t]*\r?\n/mu', '', $p));
+            $head = trim((string) preg_replace('/^[ \t]*--[ \t]*\r?\n/mu', '', $raw));
+            $tail = str_starts_with($whole, $head) ? trim(substr($whole, strlen($head))) : '';
+            $tail !== '' && $cut[] = self::tidy($tail);
+        }
 
-        return trim(implode("\n\n", array_filter(array_map(fn (string $p) => $cleaner->removeSignature($p), $parts), fn (string $p) => $p !== '')));
+        return ['text' => trim(implode("\n\n", $kept)), 'cut' => implode("\n\n", $cut)];
+    }
+
+    /** Пустые строки из неразрывных пробелов и висящий разделитель подписи «--» в конце. */
+    private static function tidy(string $text): string
+    {
+        $t = (string) preg_replace('/^[\h\x{00A0}]+$/mu', '', str_replace("\r", '', $text));
+        $t = (string) preg_replace('/\n[\h\x{00A0}]*-{2,}[\h\x{00A0}]*$/u', '', rtrim($t));
+
+        return trim((string) preg_replace('/\n{3,}/u', "\n\n", $t));
     }
 }

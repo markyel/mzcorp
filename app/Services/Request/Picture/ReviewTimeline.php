@@ -3,16 +3,18 @@
 namespace App\Services\Request\Picture;
 
 use App\Models\EmailAttachment;
+use App\Models\EmailMessage;
 use App\Models\PictureReviewCase as ReviewCase;
 use App\Models\RequestPicture;
 use App\Models\RequestReading;
+use App\Services\Mail\EmailTextCleanerService;
+use App\Services\Request\Reading\RequestFacts;
 use App\Services\RequestItemParsingService;
 use Illuminate\Support\Collection;
 
 /**
- * Лента разбора для куратора (решение заказчика 18.12.2026): переписка и действия менеджера по порядку, после каждого
- * перечитывания — что новая система увидела нового и какой шаг выбрала. Только до момента случая: что было потом, на
- * оценку не влияет. Данные заявки не меняет.
+ * Лента разбора для куратора (решение заказчика 18.12.2026): вся переписка и действия менеджера по порядку, под письмом,
+ * после которого система перечитала заявку, — что она поняла нового и какой шаг выбрала. Данные заявки не меняет.
  */
 class ReviewTimeline
 {
@@ -25,44 +27,56 @@ class ReviewTimeline
         'наше обещание' => 'мы пообещали', 'наш вопрос' => 'мы спросили', 'обещание клиента' => 'клиент пообещал', 'вопрос поставщика' => 'поставщик спросил',
         'ожидание от поставщика' => 'ждём от поставщика', 'просьба к заказу' => 'просьба к заказу'];
 
-    public function __construct(private readonly StepOutcomeService $outcomes) {}
+    /** После чего система перечитала заявку — словами куратора. */
+    public const AFTER = ['client' => 'письма клиента', 'other' => 'письма клиента (другой адрес)', 'we_client' => 'нашего письма клиенту',
+        'we_supplier' => 'нашего запроса поставщику', 'supplier' => 'ответа поставщика'];
 
-    /** @return Collection<int, RequestReading> перечитывания заявки до момента случая — точки ленты */
+    /** Почему клиент не просит позицию (LetterReadingPrompt, why_not); {dup} — название основной позиции. */
+    public const WHY_NOT = ['дубль' => 'не отдельная просьба: повтор «{dup}»', 'часть комплекта' => 'отдельно не считаем: входит в комплект с «{dup}»',
+        'вариант клиента' => 'вариант той же детали, основная — «{dup}»', 'подбор системы' => 'клиент не называл — подобрала система',
+        'образец' => 'клиент назвал как образец', 'контекст' => 'названо к слову, не просьба', 'наша строка' => 'наша строка (аналог, доставка)',
+        'из ответа поставщика' => 'из ответа поставщика, клиент не просил', 'строка прайса' => 'строка прайса, клиент не просил', 'не товар' => 'не товар',
+        'разобрано ошибочно' => 'в письмах такой детали нет', 'из другой заявки' => 'из другой заявки'];
+
+    public function __construct(private readonly StepOutcomeService $outcomes, private readonly EmailTextCleanerService $cleaner) {}
+
+    /** @return Collection<int, RequestReading> все прочтения заявки — точки ленты */
     public static function readingsOf(ReviewCase $case): Collection
     {
-        return RequestReading::query()->where('request_id', $case->request_id)->whereNotNull('answers')->whereNotNull('step')
-            ->when($case->reading_id, fn ($q) => $q->where('id', '<=', $case->reading_id))->orderBy('id')->get();
+        return RequestReading::query()->where('request_id', $case->request_id)->whereNotNull('answers')->whereNotNull('step')->orderBy('id')->get();
     }
 
     /**
-     * @return array{rows: list<array>, later: int, positions: list<array>}
+     * @return array{rows: list<array>, positions: list<array>}
      */
     public function build(ReviewCase $case): array
     {
         $readings = self::readingsOf($case);
-        $until = RequestPictureBuilder::at($case->recommended_at ?? now());
         $picture = (array) (RequestPicture::query()->where('request_id', $case->request_id)->first(['picture'])?->picture ?? []);
         $letters = array_values(array_filter((array) ($picture['letters'] ?? []), fn ($l) => ($l['request'] ?? null) === null));
-        $shown = array_values(array_filter($letters, fn ($l) => strcmp((string) ($l['at'] ?? ''), (string) $until) <= 0));
-        $files = EmailAttachment::query()->whereIn('email_message_id', array_values(array_filter(array_column($shown, 'id'), 'is_int')))->orderBy('id')->get()
+        $ids = array_values(array_filter(array_column($letters, 'id'), 'is_int'));
+        $files = EmailAttachment::query()->whereIn('email_message_id', $ids)->orderBy('id')->get()
             ->reject(fn (EmailAttachment $a) => EmailAttachment::isSignatureImage($a) || RequestItemParsingService::isOwnEmbeddedImage($a))->groupBy('email_message_id');
+        // Текст письма — тот же, что читает система (RequestFacts): без цитат и без подписи; подпись — отдельно, свёрнутой.
+        $texts = EmailMessage::withHistory()->withoutRawSource()->whereIn('id', $ids)->get()
+            ->mapWithKeys(fn (EmailMessage $m) => [$m->id => RequestFacts::splitSignatures($this->cleaner->clientOwnText($m))])->all();
         $from = ($case->request?->created_at ?? $readings->first()?->created_at ?? now())->copy()->subMinutes(5);
-        $events = $case->recommended_at ? $this->outcomes->events($case->request_id, $from, $case->recommended_at) : [];
 
         return [
             'rows' => self::rows(
-                array_map(fn ($l) => $l + ['attachments' => is_int($l['id'] ?? null) ? ($files[$l['id']] ?? collect()) : collect()], $shown),
-                $events,
+                array_map(fn ($l) => $l + ['attachments' => is_int($l['id'] ?? null) ? ($files[$l['id']] ?? collect()) : collect(),
+                    'own' => $texts[$l['id'] ?? ''] ?? null], $letters),
+                $this->outcomes->events($case->request_id, $from, now()),
                 $readings->map(fn (RequestReading $r) => ['id' => $r->id, 'at' => $r->created_at->format('Y-m-d H:i:s'), 'step' => (array) $r->step, 'answers' => (array) $r->answers, 'facts' => (array) $r->facts])->all(),
             ),
-            'later' => count($letters) - count($shown),
             'positions' => array_values(array_filter((array) ($readings->last()?->facts['positions'] ?? []), fn ($p) => $p['active'] ?? true)),
         ];
     }
 
     /**
-     * Лента по времени: письма, действия менеджера без письма, точки перечитывания. Точка стоит после писем той же минуты:
-     * её читали уже с ними.
+     * Лента по времени: письма, действия менеджера без письма, точки перечитывания. Точка стоит сразу под письмом или
+     * действием, после которого система перечитала заявку (последнее до неё, кроме автописьма): перечитывание ждёт
+     * описаний вложений, и автоответ успевает лечь между письмом клиента и точкой — сам он перечитывания не вызывает.
      *
      * @param  list<array<string, mixed>>  $letters  письма картины
      * @param  list<array{at: string, by: string, type: string}>  $events  StepOutcomeService::events()
@@ -77,19 +91,30 @@ class ReviewTimeline
                 $docs[substr($e['at'], 0, 16)] = $e['type'] === 'kp' ? 'КП' : 'счёт';
             }
         }
-        $rows = [];
+        $rows = $causes = [];
         foreach ($letters as $l) {
-            $rows[] = ['type' => 'letter', 'key' => substr((string) $l['at'], 0, 16).' 0', 'at' => (string) $l['at'], 'letter' => $l, 'doc' => $docs[substr((string) $l['at'], 0, 16)] ?? null];
+            $rows[] = $row = ['type' => 'letter', 'key' => substr((string) $l['at'], 0, 16).' 0', 'at' => (string) $l['at'], 'letter' => $l, 'doc' => $docs[substr((string) $l['at'], 0, 16)] ?? null];
+            ($l['who'] ?? null) !== 'auto' && $causes[] = $row + ['after' => (self::AFTER[$l['who'] ?? ''] ?? 'письма').' '.substr((string) $l['at'], 11, 5)];
         }
         foreach ($events as $e) {
             if (isset(self::ACTIONS[$e['type']])) {
-                $rows[] = ['type' => 'action', 'key' => substr($e['at'], 0, 16).' 1', 'at' => $e['at'], 'text' => self::ACTIONS[$e['type']], 'by' => $e['by']];
+                $rows[] = $row = ['type' => 'action', 'key' => substr($e['at'], 0, 16).' 1', 'at' => $e['at'], 'text' => self::ACTIONS[$e['type']], 'by' => $e['by']];
+                $causes[] = $row + ['after' => '«'.($e['by'] === 'manager' ? 'менеджер ' : '').self::ACTIONS[$e['type']].'» '.substr($e['at'], 11, 5)];
             }
         }
+        usort($causes, fn ($a, $b) => strcmp($a['key'], $b['key']));
         $prev = null;
         foreach ($points as $p) {
-            $rows[] = ['type' => 'point', 'key' => substr($p['at'], 0, 16).' 2', 'at' => $p['at'], 'id' => $p['id'], 'step' => $p['step'], 'answers' => $p['answers'], 'facts' => $p['facts'] ?? [],
-                'changes' => self::changes($prev['answers'] ?? null, $p['answers']), 'same' => $prev !== null && ($prev['step']['verb'] ?? null) === ($p['step']['verb'] ?? null)];
+            $cause = null;
+            foreach ($causes as $c) {
+                if (strcmp(substr($c['at'], 0, 16), substr($p['at'], 0, 16)) <= 0) {
+                    $cause = $c;
+                }
+            }
+            $names = array_column((array) ($p['facts']['positions'] ?? []), 'name', 'n');
+            $rows[] = ['type' => 'point', 'key' => $cause !== null ? $cause['key'].'~' : substr($p['at'], 0, 16).' 2', 'at' => $p['at'], 'after' => $cause['after'] ?? null,
+                'id' => $p['id'], 'step' => $p['step'], 'answers' => $p['answers'], 'facts' => $p['facts'] ?? [],
+                'changes' => self::changes($prev['answers'] ?? null, $p['answers'], $names), 'same' => $prev !== null && ($prev['step']['verb'] ?? null) === ($p['step']['verb'] ?? null)];
             $prev = $p;
         }
         usort($rows, fn ($a, $b) => strcmp($a['key'], $b['key']));
@@ -111,13 +136,15 @@ class ReviewTimeline
      * чуть иначе — поэтому нить узнаём по виду и письму, где она открылась, а уже закрытые к моменту появления не
      * показываем: это пересказ старого.
      *
+     * @param  array<int|string, string>  $names  номер позиции => название (facts.positions)
      * @return list<array{mark: string, text: string, quote: ?string}>  mark: open / close / pos / decision
      */
-    public static function changes(?array $prev, array $cur): array
+    public static function changes(?array $prev, array $cur, array $names = []): array
     {
         $out = [];
         $key = fn (array $t) => ($t['kind'] ?? '').'|'.($t['opened'] ?? '');
         $kind = fn (array $t) => self::KINDS[$t['kind'] ?? ''] ?? (string) ($t['kind'] ?? '');
+        $name = fn ($n) => isset($names[$n]) && trim((string) $names[$n]) !== '' ? \Illuminate\Support\Str::limit(trim((string) $names[$n]), 70) : 'позиция '.$n;
 
         $was = [];
         foreach ((array) ($prev['positions'] ?? []) as $p) {
@@ -126,13 +153,17 @@ class ReviewTimeline
         foreach ((array) ($cur['positions'] ?? []) as $p) {
             $before = $was[(int) ($p['n'] ?? 0)] ?? null;
             if ($prev === null || ($before['asked'] ?? null) !== ($p['asked'] ?? null)) {
-                $why = trim((string) ($p['why_not'] ?? '')).(! empty($p['dup_of']) ? ' поз. '.$p['dup_of'] : '');
-                $out[] = ['mark' => 'pos', 'text' => 'позиция '.$p['n'].': '.match ($p['asked'] ?? null) {
-                    'да' => 'клиент просит', 'нет' => 'не просит'.($why !== '' ? ' — '.$why : ''), default => 'не видно, просит ли',
+                $why = trim((string) ($p['why_not'] ?? ''));
+                $dup = ! empty($p['dup_of']) ? $name($p['dup_of']) : null;
+                $no = isset(self::WHY_NOT[$why]) && ($dup !== null || ! str_contains(self::WHY_NOT[$why], '{dup}'))
+                    ? str_replace('{dup}', (string) $dup, self::WHY_NOT[$why])
+                    : 'клиент не просит'.($why !== '' ? ': '.$why : '').($dup !== null ? ' («'.$dup.'»)' : '');
+                $out[] = ['mark' => 'pos', 'text' => $name($p['n'] ?? 0).' — '.match ($p['asked'] ?? null) {
+                    'да' => 'клиент просит', 'нет' => $no, default => 'не видно, просит ли клиент',
                 }, 'quote' => $p['quote'] ?? null];
             }
             if (! empty($p['ended']) && empty($before['ended'])) {
-                $out[] = ['mark' => 'close', 'text' => 'позиция '.$p['n'].': просьба снята — '.($p['ended']['how'] ?? ''), 'quote' => $p['ended']['quote'] ?? null];
+                $out[] = ['mark' => 'close', 'text' => $name($p['n'] ?? 0).' — просьба снята: '.($p['ended']['how'] ?? ''), 'quote' => $p['ended']['quote'] ?? null];
             }
         }
         foreach ((array) ($cur['missing'] ?? []) as $m) {

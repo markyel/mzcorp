@@ -79,6 +79,33 @@ class PictureReviewTest extends TestCase
         $this->assertSame([false, true], [$rows[2]['same'], $rows[4]['same']]);
     }
 
+    public function test_a_point_stands_under_the_letter_that_caused_it_not_under_the_autoreply(): void
+    {
+        // MZ2026-06137: письмо клиента 10:38, автоответ 10:39, перечитывание 10:40 (ждало описаний фото).
+        $rows = ReviewTimeline::rows(
+            [['id' => 1, 'at' => '2026-12-18 10:38', 'who' => 'client', 'snippet' => 'Нужна стоимость'], ['id' => 2, 'at' => '2026-12-18 10:39', 'who' => 'auto', 'snippet' => 'Номер вашей заявки']],
+            [],
+            [['id' => 10, 'at' => '2026-12-18 10:40:02', 'step' => ['verb' => 'Запросить цену у поставщиков'], 'answers' => []]],
+        );
+
+        $this->assertSame(['letter', 'point', 'letter'], array_column($rows, 'type'));
+        $this->assertSame('письма клиента 10:38', $rows[1]['after']);
+    }
+
+    public function test_positions_are_named_and_reasons_are_spelled_out(): void
+    {
+        $names = [1 => 'Пускатель Siemens 3RH1122-2BF40', 2 => 'Фильтр к пускателю', 3 => 'Плата RS-14'];
+        $answers = ['positions' => [['n' => 1, 'asked' => 'да'], ['n' => 2, 'asked' => 'нет', 'why_not' => 'часть комплекта', 'dup_of' => 1], ['n' => 3, 'asked' => 'не видно']]];
+
+        $this->assertSame([
+            'Пускатель Siemens 3RH1122-2BF40 — клиент просит',
+            'Фильтр к пускателю — отдельно не считаем: входит в комплект с «Пускатель Siemens 3RH1122-2BF40»',
+            'Плата RS-14 — не видно, просит ли клиент',
+        ], array_column(ReviewTimeline::changes(null, $answers, $names), 'text'));
+        // Без названий и с незнакомой причиной — всё равно понятно.
+        $this->assertSame(['позиция 4 — клиент не просит: что-то новое'], array_column(ReviewTimeline::changes(null, ['positions' => [['n' => 4, 'asked' => 'нет', 'why_not' => 'что-то новое']]]), 'text'));
+    }
+
     public function test_letter_text_drops_the_signature(): void
     {
         $this->assertSame('Добрый день! КП во вложении', ReviewTimeline::text('Добрый день! КП во вложении -- С уважением / With best regards, Андрей'));

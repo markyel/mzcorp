@@ -21,6 +21,10 @@ class ReadingSignatureTest extends TestCase
         $this->assertStringContainsString('Плата RS-14 - 1шт', $clean);
         $this->assertStringNotContainsString('Приглашение', $clean);
         $this->assertStringNotContainsString('С уважением', $clean);
+        // Срезанное лента показывает куратору свёрнутым — оно должно быть целиком.
+        $cut = RequestFacts::splitSignatures($text)['cut'];
+        $this->assertStringStartsWith('С уважением,', $cut);
+        $this->assertStringEndsWith('Приглашение на обмен электронными документами.', $cut);
     }
 
     public function test_a_forwarded_request_below_the_signature_stays(): void
@@ -36,6 +40,14 @@ class ReadingSignatureTest extends TestCase
         $this->assertStringContainsString('Прошу Вас сделать коммерческое предложение на ремонт лифта', $clean);
         $this->assertStringNotContainsString('Начальник участка', $clean);
         $this->assertStringNotContainsString('8-900-111-11-11', $clean);
+    }
+
+    public function test_blank_lines_and_a_dangling_separator_are_tidied(): void
+    {
+        $nb = "\u{00A0}";
+        $this->assertSame("Пришлите фото", RequestFacts::withoutSignatures("Пришлите фото\n\n--\nС уважением / With best regards, Дмитрий"));
+        $this->assertSame("Фото прилагаю.", RequestFacts::withoutSignatures("Фото прилагаю.\n{$nb}\n {$nb}\n\n{$nb}\n--{$nb}\nС уважением,\nИван\nТел. 1"));
+        $this->assertSame('Цена 10 -- 12 тыс', RequestFacts::withoutSignatures('Цена 10 -- 12 тыс'));
     }
 
     public function test_a_short_letter_is_left_alone(): void
