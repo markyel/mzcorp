@@ -368,12 +368,17 @@ class MessagePersister
             return $value;
         }
 
-        $decoded = @iconv_mime_decode($value, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
+        // Метка US-ASCII, а внутри UTF-8 (Яндекс, MZ2026-06137): iconv и mbstring
+        // заменяют каждую русскую букву на «?». Такие слова — только ручным
+        // разбором ниже, safeConvertToUtf8 сам распознает настоящую кодировку.
+        $asciiLabelled = preg_match('/=\?(?:us-)?ascii\?/i', $value) === 1;
+
+        $decoded = $asciiLabelled ? null : @iconv_mime_decode($value, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
         if (is_string($decoded) && $decoded !== '' && ! str_contains($decoded, '=?')) {
             return $decoded;
         }
 
-        $decoded = @mb_decode_mimeheader($value);
+        $decoded = $asciiLabelled ? null : @mb_decode_mimeheader($value);
         if (is_string($decoded) && $decoded !== '' && ! str_contains($decoded, '=?')) {
             return $decoded;
         }
@@ -443,6 +448,12 @@ class MessagePersister
             'cp1251' => 'Windows-1251',
         ];
         $charset = $aliases[strtolower(trim($charset))] ?? $charset;
+
+        // ASCII-метка над не-ASCII байтами — метка врёт; mb_convert_encoding дал бы «?».
+        $asciiLabel = in_array(strtolower(trim($charset)), ['us-ascii', 'ascii'], true);
+        if ($asciiLabel && ! mb_check_encoding($bytes, 'ASCII')) {
+            $charset = mb_check_encoding($bytes, 'UTF-8') ? 'UTF-8' : 'Windows-1251';
+        }
 
         try {
             $out = mb_convert_encoding($bytes, 'UTF-8', $charset);
