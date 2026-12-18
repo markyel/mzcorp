@@ -3,20 +3,18 @@
 namespace App\Livewire\Admin\PictureReview;
 
 use App\Enums\Role as RoleEnum;
-use App\Models\EmailAttachment;
 use App\Models\PictureReviewCase as ReviewCase;
-use App\Models\RequestPicture;
 use App\Services\Request\Picture\PictureReviewService;
-use App\Services\Request\Picture\StepOutcomeService;
+use App\Services\Request\Picture\ReviewTimeline;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * «Разбор шагов» — раздел кураторов (РОП, директорат, админ; решение заказчика 17.12.2026): очередь случаев на день, по
- * каждому — что посоветовала система, что было в переписке и что сделал менеджер; вердикт куратора — эталон. Там же доля
- * верных шагов по неделям и частые ошибки. Данные заявок раздел не меняет.
+ * «Разбор шагов» — раздел кураторов (РОП, директорат, админ; решение заказчика 17.12.2026): очередь заявок на день, по
+ * каждой — лента (18.12.2026): переписка по порядку и после каждого письма, что новая система увидела и какой шаг выбрала;
+ * куратор отмечает ошибку у точки. Там же доля верных шагов по неделям и частые ошибки. Данные заявок раздел не меняет.
  */
 class Index extends Component
 {
@@ -49,28 +47,20 @@ class Index extends Component
         $this->caseId = $id;
     }
 
-    public function decide(int $id, string $verdict, string $correct, string $layer, string $note, PictureReviewService $service): void
+    /** Разбор ленты: отметки у точек (пусто — всё верно) или «по данным не понять». */
+    public function record(int $id, array $marks, bool $unseen, string $note, PictureReviewService $service): void
     {
-        $case = ReviewCase::query()->findOrFail($id);
-        $error = $service->verdict($case, auth()->user(), $verdict, $correct, $layer, $note);
+        $error = $service->record(ReviewCase::query()->with('request:id,created_at')->findOrFail($id), auth()->user(), $marks, $unseen, $note);
         if ($error !== null) {
             $this->dispatch('toast', type: 'error', message: $error);
 
             return;
         }
-        unset($this->queue, $this->reviewed, $this->current);
+        unset($this->queue, $this->reviewed, $this->current, $this->timeline, $this->comparison);
         if ($this->tab === 'queue') {
             $this->caseId = $this->queue->first()?->id;
         }
-        $this->dispatch('toast', type: 'success', message: $this->tab === 'queue' && $this->caseId === null ? 'Вердикт записан. Очередь на сегодня разобрана.' : 'Вердикт записан.');
-    }
-
-    /** Ответы нового чтения писем: исправления куратора (пусто — всё верно). */
-    public function checkAnswers(int $id, array $changes, array $added, PictureReviewService $service): void
-    {
-        $error = $service->answers(ReviewCase::query()->with('reading')->findOrFail($id), auth()->user(), $changes, $added);
-        unset($this->current, $this->comparison);
-        $this->dispatch('toast', type: $error === null ? 'success' : 'error', message: $error ?? 'Записано. Теперь отметьте шаг, если ещё не отметили.');
+        $this->dispatch('toast', type: 'success', message: $this->tab === 'queue' && $this->caseId === null ? 'Записано. Очередь на сегодня разобрана.' : 'Записано.');
     }
 
     /** @return Collection<int, ReviewCase> неразобранные: по приоритету источника */
@@ -95,31 +85,14 @@ class Index extends Component
     #[Computed]
     public function current(): ?ReviewCase
     {
-        return $this->caseId ? ReviewCase::query()->with(['request.assignedUser:id,name', 'feedback.user:id,name', 'outcome', 'reviewer:id,name', 'reading'])->find($this->caseId) : null;
+        return $this->caseId ? ReviewCase::query()->with(['request.assignedUser:id,name', 'feedback.user:id,name', 'reviewer:id,name'])->find($this->caseId) : null;
     }
 
-    /**
-     * Заявка случая: лента писем с вложениями, позиции, что сделано после совета.
-     *
-     * @return array{letters: list<array>, positions: list<array>, after: list<array>}|null
-     */
+    /** @return array{rows: list<array>, later: int, positions: list<array>}|null лента случая */
     #[Computed]
-    public function details(): ?array
+    public function timeline(): ?array
     {
-        $case = $this->current;
-        if ($case === null) {
-            return null;
-        }
-        $picture = (array) (RequestPicture::query()->where('request_id', $case->request_id)->first(['picture'])?->picture ?? []);
-        $letters = array_values(array_filter((array) ($picture['letters'] ?? []), fn ($l) => ($l['request'] ?? null) === null));
-        $files = EmailAttachment::query()->whereIn('email_message_id', array_values(array_filter(array_column($letters, 'id'), 'is_int')))->orderBy('id')->get()
-            ->reject(fn (EmailAttachment $a) => EmailAttachment::isSignatureImage($a) || \App\Services\RequestItemParsingService::isOwnEmbeddedImage($a))->groupBy('email_message_id');
-
-        return [
-            'letters' => array_map(fn ($l) => $l + ['attachments' => is_int($l['id'] ?? null) ? ($files[$l['id']] ?? collect()) : collect()], $letters),
-            'positions' => (array) ($picture['positions'] ?? []),
-            'after' => $case->recommended_at ? app(StepOutcomeService::class)->events($case->request_id, $case->recommended_at, now()) : [],
-        ];
+        return $this->current ? app(ReviewTimeline::class)->build($this->current) : null;
     }
 
     #[Computed]
@@ -134,7 +107,7 @@ class Index extends Component
         return app(PictureReviewService::class)->mistakes();
     }
 
-    /** @return array{total: int, live: int, reading: int, checked: int, answers: int, wrong: int} */
+    /** @return array{cases: int, total: int, reading: int, understood: int, live_total: int, live: int} */
     #[Computed]
     public function comparison(): array
     {

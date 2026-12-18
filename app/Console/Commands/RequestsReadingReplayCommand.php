@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\StepVerb;
 use App\Models\PictureReviewCase as ReviewCase;
+use App\Models\RequestReading;
 use App\Prompts\Request\LetterReadingPrompt;
 use App\Services\Request\Reading\LetterReadingService;
 use App\Services\Request\Reading\ReadingQuestions;
@@ -92,16 +93,29 @@ class RequestsReadingReplayCommand extends Command
     {
         $verb = StepVerb::fromLive($table->decide($c['facts'], $answers)['verb']);
 
-        return ReadingQuestions::score($answers, $c['gold'], $c['facts']) + ['step' => $right === null ? [0, 0] : [(int) ($verb === $right), 1]];
+        // У точек кураторов эталон — шаг: ответы по отдельности куратор не размечает.
+        $answersScore = $c['gold'] !== null ? ReadingQuestions::score($answers, $c['gold'], $c['facts']) : ['positions' => [0, 0], 'decision' => [0, 0], 'threads' => [0, 0]];
+
+        return $answersScore + ['step' => $right === null ? [0, 0] : [(int) ($verb === $right), 1]];
     }
 
-    /** @return list<array{code: string, input: string, facts: array, before: array, gold: array, right: ?StepVerb}> */
+    /** @return list<array{code: string, input: string, facts: array, before: array, gold: ?array, right: ?StepVerb}> */
     private function cases(): array
     {
-        // Верный шаг куратор назвал на момент совета, а факты чтения сняты раньше: сверяем с шагом по верным ответам.
-        $out = ReviewCase::query()->whereNotNull('gold_answers')->whereHas('reading')->with(['reading', 'request:id,internal_code'])->orderBy('id')->get()
-            ->map(fn (ReviewCase $c) => ['code' => (string) $c->request?->internal_code, 'input' => (string) $c->reading->input, 'facts' => (array) $c->reading->facts,
-                'before' => (array) $c->reading->answers, 'gold' => (array) $c->gold_answers, 'right' => null])->all();
+        // Точки лент, разобранных кураторами: верный шаг на момент чтения (молчание у точки — шаг системы верен).
+        $out = [];
+        $cases = ReviewCase::query()->whereIn('verdict', [ReviewCase::RIGHT, ReviewCase::WRONG])->whereNotNull('points')->with('request:id,internal_code')->orderBy('id')->get();
+        $readings = RequestReading::query()->whereIn('id', $cases->flatMap(fn (ReviewCase $c) => array_column((array) $c->points, 'reading')))->get()->keyBy('id');
+        foreach ($cases as $c) {
+            foreach ((array) $c->points as $p) {
+                $r = $readings[$p['reading']] ?? null;
+                $right = StepVerb::tryFrom((string) ($p['right'] ?? $p['verb']));
+                if ($r !== null && $right !== null) {
+                    $out[] = ['code' => $c->request?->internal_code.' '.$r->created_at->format('d.m H:i'), 'input' => (string) $r->input, 'facts' => (array) $r->facts,
+                        'before' => (array) $r->answers, 'gold' => null, 'right' => $right];
+                }
+            }
+        }
         if ($this->option('corpus')) {
             foreach (glob(storage_path('app/reading-corpus/*.json')) ?: [] as $file) {
                 $c = json_decode((string) file_get_contents($file), true);

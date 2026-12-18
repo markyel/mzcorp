@@ -46,10 +46,11 @@ class RequestStepTable
             $ours[] = ['order' => $order, 'verb' => $verb, 'about' => (string) $about];
         };
 
-        // Нити: чужой заявки хода не дают; просьбы к заказу до оплаты — тоже.
+        // Нити: чужой заявки хода не дают; просьбы к заказу до оплаты — тоже. Вопрос клиента ждёт ответа всегда, и о
+        // самовывозе тоже («а офис по юр. адресу?», MZ2026-06107, разбор 18.12.2026).
         $open = array_values(array_filter((array) ($soft['threads'] ?? []), fn ($t) => empty($t['closed']) && empty($t['from_request']) && empty($t['foreign'])));
-        $isExtra = fn (array $t) => ($t['kind'] ?? '') === 'просьба к заказу' || ($t['doc'] ?? null) === 'отгрузка'
-            || (in_array($t['kind'] ?? '', ['вопрос клиента', 'просьба о документе'], true) && ! in_array($t['doc'] ?? null, ['счёт', 'КП'], true)
+        $isExtra = fn (array $t) => ($t['kind'] ?? '') === 'просьба к заказу' || (($t['doc'] ?? null) === 'отгрузка' && ($t['kind'] ?? '') !== 'вопрос клиента')
+            || (($t['kind'] ?? '') === 'просьба о документе' && ! in_array($t['doc'] ?? null, ['счёт', 'КП'], true)
                 && preg_match(self::ORDER_EXTRA, (string) ($t['about'] ?? '')) === 1);
         $extra = array_values(array_filter($open, $isExtra));
         $kind = fn (string $k) => array_values(array_filter($open, fn ($t) => ($t['kind'] ?? '') === $k && ! $isExtra($t)));

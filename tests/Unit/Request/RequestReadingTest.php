@@ -4,9 +4,6 @@ namespace Tests\Unit\Request;
 
 use App\Console\Commands\RequestsReadingReplayCommand;
 use App\Enums\StepVerb;
-use App\Models\PictureReviewCase as ReviewCase;
-use App\Models\RequestReading;
-use App\Services\Request\Picture\PictureReviewService;
 use App\Services\Request\Reading\LetterReadingService;
 use App\Services\Request\Reading\ReadingQuestions;
 use App\Services\Request\Reading\RequestStepTable;
@@ -44,6 +41,18 @@ class RequestReadingTest extends TestCase
         $this->assertContains('Подготовить КП', $s['also']);
         // Закрытая нить и нить чужой заявки хода не дают.
         $this->assertSame('Подготовить КП', $this->step($this->hard(), $this->soft(['threads' => [['closed' => ['by' => 3]] + $q, ['from_request' => 'MZ2026-00001'] + $q]]))['verb']);
+    }
+
+    public function test_a_client_question_about_pickup_still_needs_an_answer(): void
+    {
+        $kp = ['documents' => [['type' => 'счёт', 'number' => '13452', 'at' => '2026-12-16 12:00', 'expires' => '2026-12-25 23:59', 'paid' => false]]];
+        $t = fn (string $kind, ?string $doc = null) => $this->soft(['threads' => [['kind' => $kind, 'doc' => $doc, 'about' => 'адрес офиса для самовывоза', 'opened' => 2, 'closed' => null]]]);
+        // Вопрос — ответить (MZ2026-06107); просьба к заказу до оплаты по-прежнему хода не даёт.
+        $this->assertSame('Ответить клиенту', $this->step($this->hard($kp), $t('вопрос клиента'))['verb']);
+        $this->assertSame('Ответить клиенту', $this->step($this->hard($kp), $t('вопрос клиента', 'отгрузка'))['verb']);
+        $s = $this->step($this->hard($kp), $t('просьба к заказу'));
+        $this->assertNotSame('Ответить клиенту', $s['verb']);
+        $this->assertSame(['адрес офиса для самовывоза'], $s['postsale']);
     }
 
     public function test_a_first_price_request_is_led_by_the_positions_not_by_a_thread(): void
@@ -109,22 +118,6 @@ class RequestReadingTest extends TestCase
         $this->assertSame([1], array_column($clean['positions'], 'n'));
         $this->assertSame([], $clean['threads']);
         $this->assertSame('не видно', $clean['decision']['value']);
-    }
-
-    public function test_both_ways_are_compared_on_the_same_verdicts(): void
-    {
-        $c = function (string $verdict, StepVerb $live, StepVerb $new, ?StepVerb $correct = null, ?array $corrections = null) {
-            $case = new ReviewCase(['verdict' => $verdict, 'step_verb' => $live, 'reading_verb' => $new, 'correct_verb' => $correct, 'corrections' => $corrections]);
-
-            return $case->setRelation('reading', new RequestReading(['facts' => $this->hard(), 'answers' => $this->soft()]));
-        };
-        $r = PictureReviewService::compare([
-            $c('right', StepVerb::Quote, StepVerb::Quote, null, ['changes' => [], 'added' => []]),
-            $c('wrong', StepVerb::WaitClient, StepVerb::Reply, StepVerb::Reply, ['changes' => ['decision' => 'принял'], 'added' => []]),
-            $c('unseen', StepVerb::Quote, StepVerb::Quote),
-        ]);
-
-        $this->assertSame(['total' => 2, 'live' => 1, 'reading' => 2, 'checked' => 2, 'answers' => 6, 'wrong' => 1], $r);
     }
 
     public function test_a_change_that_loses_a_step_is_not_released(): void

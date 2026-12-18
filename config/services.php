@@ -1624,6 +1624,10 @@ return [
         'random' => (int) env('PICTURE_REVIEW_RANDOM', 3),
         'expire_days' => (int) env('PICTURE_REVIEW_EXPIRE_DAYS', 7),
         'lookback_days' => (int) env('PICTURE_REVIEW_LOOKBACK_DAYS', 4),
+        // Не больше стольких случаев из одного источника (расхождения, «не видно», «сделал другое»).
+        'per_source' => (int) env('PICTURE_REVIEW_PER_SOURCE', 4),
+        // Нынешняя картина пересобирается следом за чтением: её совет берём на столько минут позже.
+        'live_lag_minutes' => (int) env('PICTURE_REVIEW_LIVE_LAG_MINUTES', 3),
     ],
     // Действия в системе, которых нет в переписке (RequestSignalRecorder): по ним считаются исходы шагов и работает тень.
     'request_signals' => [
