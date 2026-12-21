@@ -203,16 +203,12 @@
         <div class="ds-card-body text-[12.5px]">
             <table class="w-full">
                 <thead><tr class="text-left text-fg-3 text-[12px]">
-                    <th class="py-1 pr-2">Адрес</th><th class="pr-2">Имя</th><th class="pr-2">Телефон</th>
+                    <th class="py-1 pr-2">Адрес</th><th class="pr-2">Язык</th><th class="pr-2">Имя</th><th class="pr-2">Телефон</th>
                     @foreach(\App\Livewire\Suppliers\SupplierCard::TOPICS as $t => $label)<th class="pr-1 text-center font-normal" title="{{ $label }}">{{ mb_substr($label, 0, 10) }}</th>@endforeach
                     <th></th>
                 </tr></thead>
                 <tbody>
-                @php
-                    // Предпочтительный язык человека — тот, что он выбрал в кабинете (из копии QuoteParts).
-                    $langName = ['ru' => 'русский', 'en' => 'английский', 'zh_CN' => 'китайский'];
-                    $personLang = collect($p['contacts'] ?? [])->mapWithKeys(fn ($c) => [mb_strtolower((string) ($c['email'] ?? '')) => $c['locale'] ?? null])->all();
-                @endphp
+                @php $langName = ['ru' => 'русский', 'en' => 'английский', 'zh_CN' => 'китайский']; @endphp
                 @foreach($contacts as $i => $c)
                     {{-- Ключ — позиция и адрес: поля привязаны к номеру строки, и после ↑/↓ строка рисуется
                          заново со значениями нового номера (по одному адресу браузер переносил строку
@@ -220,9 +216,12 @@
                     <tr class="border-t border-border" wire:key="c-{{ $i }}-{{ $c['email'] }}">
                         <td class="py-1 pr-2 mono text-[12px]">
                             {{ $c['email'] }}
-                            @if($pl = $personLang[mb_strtolower($c['email'])] ?? null)
-                                <div class="text-[11px] text-fg-4" style="font-family: inherit" title="Предпочтительный язык человека (выбрал в кабинете)">язык: {{ $langName[$pl] ?? $pl }}</div>
-                            @endif
+                        </td>
+                        <td class="pr-2">
+                            <select wire:model="contacts.{{ $i }}.locale" class="{{ $in }}" style="min-width:110px" @disabled($this->supplierOwnsCard)
+                                    title="{{ $this->supplierOwnsCard ? 'Человек сам выбирает язык в кабинете. Чтобы писать на другом — «Язык писем» в профиле' : 'На этом языке уходят письма, если в профиле не выбран «Язык писем»' }}">
+                                @foreach($langName as $code => $label)<option value="{{ $code }}">{{ $label }}</option>@endforeach
+                            </select>
                         </td>
                         <td class="pr-2"><input type="text" wire:model="contacts.{{ $i }}.name" class="{{ $in }}"></td>
                         <td class="pr-2"><input type="text" wire:model="contacts.{{ $i }}.phone" class="{{ $in }}" style="max-width:150px"></td>

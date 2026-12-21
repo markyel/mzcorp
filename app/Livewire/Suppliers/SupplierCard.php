@@ -113,6 +113,7 @@ class SupplierCard extends Component
         $this->validityDays = (string) ($t['offer_validity_days'] ?? '');
         $this->packaging = (bool) ($t['packaging_included'] ?? false);
 
+        $languages = self::contactLanguages($p);
         $this->contacts = Supplier::query()->where('supplier_organization_id', $this->org->id)->whereNotNull('email')
             ->orderByRaw('contact_position nulls last')->orderBy('id')->get()
             ->map(fn (Supplier $s) => [
@@ -120,7 +121,45 @@ class SupplierCard extends Component
                 'name' => (string) ($s->contact_person ?? ''),
                 'phone' => (string) ($s->phone ?? ''),
                 'topics' => array_values((array) ($s->contact_topics ?: [])),
+                'locale' => $languages[mb_strtolower((string) $s->email)] ?? ($s->language === 'en' ? 'en' : 'ru'),
             ])->all();
+    }
+
+    /**
+     * Язык каждого контакта по копии QuoteParts: на нём уходят письма, если «Язык писем» не выбран.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, string>
+     */
+    public static function contactLanguages(array $payload): array
+    {
+        return collect((array) ($payload['contacts'] ?? []))
+            ->filter(fn ($c) => ! empty($c['email']) && ! empty($c['locale']))
+            ->mapWithKeys(fn ($c) => [mb_strtolower((string) $c['email']) => (string) $c['locale']])->all();
+    }
+
+    /**
+     * Контакты для QuoteParts. Язык — только изменённый в карточке: неизменённый не отправляем,
+     * чтобы не вернуть прежний поверх выбранного поставщиком в кабинете.
+     *
+     * @param  iterable<int, array<string, mixed>>  $rows
+     * @param  array<string, string>  $languages  что известно QuoteParts сейчас
+     * @return list<array<string, mixed>>
+     */
+    public static function contactsPayload(iterable $rows, array $languages): array
+    {
+        return collect($rows)->values()->take(30)->map(function ($c, $i) use ($languages) {
+            $locale = in_array($c['locale'] ?? null, ['ru', 'en', 'zh_CN'], true) ? $c['locale'] : null;
+
+            return array_filter([
+                'email' => $c['email'],
+                'name' => trim($c['name']) ?: null,
+                'phone' => trim($c['phone']) ?: null,
+                'topics' => array_values($c['topics']),
+                'position' => $i + 1,
+                'locale' => $locale !== ($languages[mb_strtolower($c['email'])] ?? null) ? $locale : null,
+            ], fn ($v) => $v !== null);
+        })->all();
     }
 
     /** Поставщик сам ведёт карточку и согласованные условия, раз работает в кабинете. */
@@ -158,7 +197,11 @@ class SupplierCard extends Component
         if (! $this->supplierOwnsCard) {
             $payload += ['company_name' => trim($this->companyName), 'country' => $this->country !== '' ? strtoupper($this->country) : null, 'locale' => $this->locale];
         }
-        $this->push(fn (QuotePartsClient $qp) => $qp->updateSupplier($this->org->qp_key, $payload), 'Профиль сохранён.');
+        if ($this->push(fn (QuotePartsClient $qp) => $qp->updateSupplier($this->org->qp_key, $payload), 'Профиль сохранён.')) {
+            // Вслед за языком компании QuoteParts меняет язык её контактов — показываем новый.
+            $languages = self::contactLanguages((array) $this->org->qp_payload);
+            $this->contacts = array_map(fn ($c) => ['locale' => $languages[mb_strtolower($c['email'])] ?? $c['locale'] ?? 'ru'] + $c, $this->contacts);
+        }
     }
 
     public function saveTerms(): void
@@ -196,7 +239,7 @@ class SupplierCard extends Component
 
             return;
         }
-        $this->contacts[] = ['email' => $email, 'name' => '', 'phone' => '', 'topics' => ['quoting']];
+        $this->contacts[] = ['email' => $email, 'name' => '', 'phone' => '', 'topics' => ['quoting'], 'locale' => $this->locale];
         $this->newEmail = '';
     }
 
@@ -234,13 +277,8 @@ class SupplierCard extends Component
             return;
         }
         $ok = $this->push(fn (QuotePartsClient $qp) => $qp->setContacts($this->org->qp_key, [
-            'contacts' => $rows->take(30)->map(fn ($c, $i) => array_filter([
-                'email' => $c['email'],
-                'name' => trim($c['name']) ?: null,
-                'phone' => trim($c['phone']) ?: null,
-                'topics' => array_values($c['topics']),
-                'position' => $i + 1,
-            ], fn ($v) => $v !== null))->all(),
+            // Кто работает в кабинете, выбирает язык сам — его не трогаем.
+            'contacts' => self::contactsPayload($this->supplierOwnsCard ? $rows->map(fn ($c) => ['locale' => null] + $c) : $rows, self::contactLanguages((array) $this->org->qp_payload)),
         ]), 'Контакты сохранены.');
         if ($ok) {
             // Удалённые из контактов адреса — больше не адреса этого поставщика.
@@ -268,7 +306,7 @@ class SupplierCard extends Component
             $email = mb_strtolower(trim($c['email']));
             $row = Supplier::query()->where('supplier_organization_id', $this->org->id)->whereRaw('lower(email) = ?', [$email])->first()
                 ?? new Supplier(['email' => $email, 'domain' => \Illuminate\Support\Str::after($email, '@'), 'supplier_organization_id' => $this->org->id, 'created_by_user_id' => auth()->id()]);
-            $row->fill(['contact_person' => trim($c['name']) ?: null, 'phone' => trim($c['phone']) ?: null]);
+            $row->fill(['contact_person' => trim($c['name']) ?: null, 'phone' => trim($c['phone']) ?: null, 'language' => ($c['locale'] ?? 'ru') === 'ru' ? 'ru' : 'en']);
             $row->forceFill(['source' => $row->source ?? 'manual', 'contact_topics' => array_values($c['topics']), 'contact_position' => $i + 1])->save();
         }
 
