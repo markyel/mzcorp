@@ -189,7 +189,9 @@
         @php
             // Строка запроса QuoteParts этого поставщика: переписка (наше письмо видно до ответа) и «Повторить запрос».
             // В карточке заявки позиция с T-кодом показана под M-артикулом (PriceOffers::requestAliases).
-            $pr = $this->allPending->first(fn ($p) => ($p['sku'] === $it['sku'] || ($this->requestAliases[$p['sku']]['sku'] ?? null) === $it['sku']) && $p['supplier'] === $w);
+            // Запросов несколько — тот, где цена ждёт проверки.
+            $pr = $this->allPending->filter(fn ($p) => ($p['sku'] === $it['sku'] || ($this->requestAliases[$p['sku']]['sku'] ?? null) === $it['sku']) && $p['supplier'] === $w)
+                ->sortBy(fn ($p) => empty($p['candidates']) ? 1 : 0)->first();
         @endphp
         <div wire:key="po-w-{{ $it['sku'] }}-{{ $loop->index }}" class="pa-offer {{ $pr && $declineDialog === $pr['id'] ? 'is-open' : '' }}">
             <div class="pa-grid pa-row">
@@ -206,7 +208,7 @@
                         @endif
                     </div>
                     @if($pp && filled($pp['note']))<span class="pa-meta">«{{ $pp['note'] }}»</span>@endif
-                    @if($it['requested_at'])<span class="pa-meta">запрос {{ $it['requested_at']->timezone($tz)->format('d.m H:i') }}</span>@endif
+                    @if($asked = $pr['at'] ?? $it['requested_at'])<span class="pa-meta">запрос {{ $asked->timezone($tz)->format('d.m H:i') }}</span>@endif
                     @if($pr)
                         <button type="button" wire:click="openDeclineDialog('{{ $pr['id'] }}')" class="pa-link">{{ $declineDialog === $pr['id'] ? '▾' : '▸' }} переписка{{ $pr['letters'] ? ' ('.$pr['letters'].')' : '' }}</button>
                     @endif

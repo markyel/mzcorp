@@ -1420,13 +1420,31 @@ class PriceOffers extends Component
             'wait_until' => $st ? app(PriceRefreshReadiness::class)->waitUntil($st['requested_at']) : null,
             'rfqs' => $st['rfqs'] ?? [],
             // Спросили, а он ни цены, ни отказа: строка «ждём ответ».
-            'waiting' => $st ? array_values(array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
-                array_diff($st['asked'], $st['offered'], $st['declined'], $offerKeys, $mail['offered'] ?? [], $mail['declined'] ?? []))) : [],
+            'waiting' => $st ? self::waitingSuppliers(
+                array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
+                    array_diff($st['asked'], $st['offered'], $st['declined'], $offerKeys, $mail['offered'] ?? [], $mail['declined'] ?? [])),
+                $this->allPending->whereIn('sku', array_filter([$sku, $alias])),
+            ) : [],
             'postponed' => $postponed[$sku] ?? ($alias !== null ? ($postponed[$alias] ?? []) : []),
             // Спросили у части группы — подсказка «дослать остальным» (только каталожной позиции).
             'group_gaps' => $it['cid'] !== null ? $this->groupGaps(array_values(array_unique(array_merge($st['asked'] ?? [], $mail['asked'] ?? [])))) : [],
             'detailed' => true,
         ]);
+    }
+
+    /**
+     * Строки «ждём ответ» позиции: кто молчит, и кто ответил ценой «на проверке» — даже если на прежний запрос он
+     * уже отвечал (EVE, QP-Z4G52J, 21.12.2026: «0.66/pcs» без валюты не было видно нигде — поставщик считался ответившим).
+     *
+     * @param  iterable<string>  $silent
+     * @param  iterable<array<string, mixed>>  $pending  строки allPending позиции
+     * @return list<string>
+     */
+    public static function waitingSuppliers(iterable $silent, iterable $pending): array
+    {
+        return collect($silent)
+            ->merge(collect($pending)->filter(fn ($r) => ! empty($r['candidates']))->pluck('supplier'))
+            ->unique()->values()->all();
     }
 
     /**
