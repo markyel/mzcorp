@@ -8,6 +8,7 @@ use App\Services\Mail\Routing\Handlers\CitedQuoteLinkHandler;
 use App\Services\Mail\Routing\Handlers\ClosedWonThreadHandler;
 use App\Services\Mail\Routing\Handlers\CreateRequestHandler;
 use App\Services\Mail\Routing\Handlers\CrossMailboxCopyHandler;
+use App\Services\Mail\Routing\Handlers\DuplicateLetterHandler;
 use App\Services\Mail\Routing\Handlers\ForwardedToManagerHandler;
 use App\Services\Mail\Routing\Handlers\LinkedThreadHandler;
 use App\Services\Mail\Routing\Handlers\LinkToRequestHandler;
@@ -62,6 +63,8 @@ final class RoutingPipeline
         ClosedWonThreadHandler::class,
         PostSaleOrderHandler::class,
         LinkedThreadHandler::class,
+        // Клиент прислал то же письмо ещё раз (двойная отправка, напоминание) — в его открытую заявку (MZ2026-06560).
+        DuplicateLetterHandler::class,
         // Перед созданием заявки: если клиент прислал обратно наше КП, у нас
         // есть точный адрес — заявка, по которой этот документ выдан. Работа
         // продолжается в ней, а не начинается заново (M-2026-15434/15464).

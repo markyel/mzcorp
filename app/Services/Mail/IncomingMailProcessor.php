@@ -43,6 +43,7 @@ class IncomingMailProcessor
         private readonly ForwardedRequestParser $forwarded,
         private readonly RequestOrganizationResolver $orgResolver,
         private readonly SupplierInquiryService $supplierInquiries,
+        private readonly NoReplySenderResolver $noReply,
     ) {}
 
     public function processIfRequest(EmailMessage $message): ?Request
@@ -286,6 +287,18 @@ class IncomingMailProcessor
                 'client_email' => $parsed['email'],
                 'client_name' => $parsed['name'] ?: $message->from_name,
             ];
+        }
+
+        // Письмо из CRM клиента с no-reply@ — настоящий адрес в Reply-To (MZ2026-06560).
+        $real = $this->noReply->realSender($message);
+        if ($real !== null) {
+            Log::info('IncomingMailProcessor: no-reply sender, client from Reply-To', [
+                'email_message_id' => $message->id,
+                'from_email' => $message->from_email,
+                'client_email' => $real['email'],
+            ]);
+
+            return ['client_email' => $real['email'], 'client_name' => $real['name']];
         }
 
         return $default;

@@ -25,6 +25,7 @@ class EmailDraftService
         private readonly OutgoingMailboxResolver $resolver,
         private readonly WebFormSubmissionParser $webForm,
         private readonly ForwardedRequestParser $forwarded,
+        private readonly NoReplySenderResolver $noReply,
     ) {}
 
     /**
@@ -449,9 +450,11 @@ class EmailDraftService
     {
         $excludeEmails = $this->ourEmails($fromMailbox);
 
+        // С no-reply@ (CRM клиента) отвечаем на Reply-To, как почтовая программа (MZ2026-06560).
+        $real = $replyTo->direction === MailDirection::Inbound ? $this->noReply->realSender($replyTo) : null;
         $to = [[
-            'email' => $replyTo->from_email,
-            'name' => (string) ($replyTo->from_name ?? ''),
+            'email' => $real['email'] ?? $replyTo->from_email,
+            'name' => (string) ($real['name'] ?? $replyTo->from_name ?? ''),
         ]];
 
         $cc = [];

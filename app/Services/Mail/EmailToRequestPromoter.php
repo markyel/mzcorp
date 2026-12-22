@@ -35,6 +35,7 @@ class EmailToRequestPromoter
         private readonly RequestOrganizationResolver $orgResolver,
         private readonly ForwardedRequestParser $forwarded,
         private readonly WebFormSubmissionParser $webForm,
+        private readonly NoReplySenderResolver $noReply,
     ) {}
 
     /**
@@ -121,6 +122,7 @@ class EmailToRequestPromoter
      * Три случая, и From годится только в третьем:
      *   · заявка с сайта (order@) — покупатель указан в теле формы;
      *   · пересланное письмо (noreply@) — отправитель в блоке пересылки;
+     *   · письмо из CRM клиента с no-reply@ — адрес в Reply-To;
      *   · обычное письмо — From.
      *
      * Веб-форму здесь разбирать ОБЯЗАТЕЛЬНО, хотя автоматический путь
@@ -155,6 +157,12 @@ class EmailToRequestPromoter
                     'client_name' => $parsed['name'] ?: $email->from_name,
                 ];
             }
+        }
+
+        // Письмо из CRM клиента с no-reply@ — настоящий адрес в Reply-To (MZ2026-06560).
+        $real = $this->noReply->realSender($email);
+        if ($real !== null) {
+            return ['client_email' => $real['email'], 'client_name' => $real['name']];
         }
 
         return [

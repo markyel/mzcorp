@@ -90,6 +90,12 @@ html,body{margin:0;padding:0;background:var(--bg-app);font-family:var(--font-san
 .group-label{font:600 10.5px/1 var(--font-sans);color:var(--fg-3);text-transform:uppercase;letter-spacing:.04em;padding:12px 18px 8px;border-top:1px solid var(--border-subtle)}
 .empty{padding:28px 18px;text-align:center;color:var(--fg-3)}
 @media (max-width:720px){.app{grid-template-columns:1fr}.rail{display:none}.main{padding:16px}.q td.k,.q td.m{display:none}}
+.hint { margin: 10px 0 0; font-size: 12.5px; color: var(--fg-3, #6b7280); }
+.thread { margin-top: 14px; border-top: 1px solid var(--border, #e5e7eb); padding-top: 10px; }
+.thread summary { cursor: pointer; font-size: 13px; color: var(--fg-2, #374151); font-weight: 500; }
+.thread .tm { font-size: 12.5px; line-height: 1.45; margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--surface-2, #f3f4f6); }
+.thread .tm.in { border-left: 3px solid #0ea5e9; } .thread .tm.out { border-left: 3px solid #10b981; } .thread .tm.sup { border-left: 3px solid #f59e0b; }
+.thread .tm b { font-weight: 600; } .thread .f { color: var(--fg-3, #6b7280); }
 </style>
 </head>
 <body>
@@ -121,7 +127,7 @@ const rub = v => Math.round(v).toLocaleString('ru-RU').replace(/\u00a0|,/g, ' ')
 const dt = s => { const d = new Date(s); return d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}) + ' ' + d.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'}); };
 const ago = h => h < 1 ? Math.max(1, Math.round(h * 60)) + ' мин' : h < 23.5 ? Math.round(h) + ' ч' : Math.max(1, Math.round(h / 24)) + ' дн.';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const KIND = {issue_invoice: 'счёт', fix_invoice: 'счёт', reply: 'ответ клиенту', post_sale: 'после счёта', new_request: 'новая заявка', prepare_quote: 'КП',
+const KIND0 = {issue_invoice: 'счёт', fix_invoice: 'счёт', reply: 'ответ клиенту', post_sale: 'после счёта', new_request: 'новая заявка', prepare_quote: 'КП',
   update_quote: 'цены поставщиков', payment_reminder: 'оплата', follow_quote: 'КП без ответа', call_quote: 'КП без ответа', clarification_reminder: 'уточнение', possible_new_request: 'новая заявка?'};
 
 function pay(cs) {
@@ -157,8 +163,21 @@ DATA.steps.forEach(s => { if (s.ai) { s.ai.action = cleanAction(s.ai.action); s.
 
 // Порядок: сначала шаги с делом, затем «прочитать и снять отметку».
 const steps = DATA.steps.filter(s => s.ai && s.ai.action).sort((a, b) => (b.ai.needs_action !== false) - (a.ai.needs_action !== false) || b.score - a.score);
-const state = {done: new Set(), postponed: {}, wrong: {}, current: null};
-const open = () => steps.filter(s => !state.done.has(s.code) && !state.wrong[s.code]);
+const state = {done: new Set(), waiting: {}, offline: {}, postponed: {}, wrong: {}, current: null};
+const open = () => steps.filter(s => !state.done.has(s.code) && !state.wrong[s.code] && !state.waiting[s.code] && !state.offline[s.code]);
+// Главная кнопка — само действие; шаг закрывается сам, когда система увидит результат (в макете — уходит в «Ждут подтверждения»).
+const ACT = {'Ответить': ['Написать ответ', 'mail', 'наше письмо клиенту'], 'Выставить счёт': ['Выставить счёт', 'file-plus', 'выставленный счёт'],
+  'Исправить счёт': ['Исправить счёт', 'file-pen', 'новый счёт'], 'Подготовить отгрузку': ['Открыть заявку для отгрузки', 'truck', 'смену статуса на отгрузку или письмо клиенту'],
+  'Подготовить КП': ['Открыть позиции и КП', 'file-text', 'КП, отправленное клиенту'], 'Пересобрать КП': ['Открыть цены поставщиков', 'refresh-cw', 'новое КП клиенту'],
+  'Переслать поставщику': ['Написать поставщику', 'forward', 'письмо поставщику'], 'Напомнить о КП': ['Написать напоминание', 'bell', 'наше письмо клиенту'],
+  'Позвонить по КП': ['Позвонил — отметить', 'phone', 'отметку о звонке'], 'Напомнить об оплате': ['Написать напоминание', 'bell', 'письмо клиенту или оплату'],
+  'Напомнить про уточнение': ['Написать напоминание', 'bell', 'наше письмо клиенту'], 'Ждать поставщика': ['Открыть запросы поставщикам', 'hourglass', 'ответ поставщика'],
+  'Прочитать и снять отметку': ['Снять отметку', 'check', 'эту кнопку'], 'Решить: новая заявка или дополнение': ['Открыть письмо', 'git-branch', 'решение по письму']};
+const act = s => ACT[s.ai.verb] || ['Открыть заявку', 'external-link', 'действие в заявке'];
+function doIt(code) { const s = steps.find(x => x.code === code); state.waiting[code] = act(s)[2]; state.current = null; render(); if (s.ai.verb !== 'Прочитать и снять отметку') window.open(URL_BASE + s.id, '_blank'); }
+function offline(code, v) { state.offline[code] = v; state.current = null; render(); }
+const thread = s => !(s.thread && s.thread.length) ? '' : '<details class="thread"><summary>Переписка · ' + s.thread.length + ' писем · поставщики: ' + esc(s.suppliers) + '</summary>'
+  + s.thread.map(t => '<div class="tm ' + (t.who.startsWith('клиент') ? 'in' : t.who.startsWith('мы') || t.who.startsWith('авто') ? 'out' : 'sup') + '"><b>' + esc(t.at) + ' · ' + esc(t.who) + '</b> ' + esc(t.text || '(без текста)') + (t.files ? ' <span class="f">📎 ' + esc(t.files) + '</span>' : '') + '</div>').join('') + '</details>';
 const ordered = () => { const o = open(); return o.filter(s => !state.postponed[s.code]).concat(o.filter(s => state.postponed[s.code])); };
 
 function menu(id, label, icon, head, items) {
@@ -176,24 +195,26 @@ function pick(code) { state.current = code; render(); window.scrollTo({top: 0, b
 function render() {
   const list = ordered();
   const cur = list.find(s => s.code === state.current) || list[0];
-  const total = steps.length, passed = state.done.size + Object.keys(state.wrong).length;
+  const total = steps.length, passed = state.done.size + Object.keys(state.wrong).length + Object.keys(state.waiting).length + Object.keys(state.offline).length;
   document.getElementById('plbl').textContent = passed + ' из ' + total;
   document.getElementById('pbar').style.width = (total ? passed / total * 100 : 0) + '%';
 
   document.getElementById('now').innerHTML = !cur ? '<div class="card"><div class="empty">Все шаги пройдены. Хорошая работа.</div></div>'
-    : '<div class="card now"><div class="ch"><h3>Шаг ' + (list.indexOf(cur) + 1) + ' из ' + list.length + '</h3><span class="badge">' + KIND[cur.kind] + '</span>'
+    : '<div class="card now"><div class="ch"><h3>Шаг ' + (list.indexOf(cur) + 1) + ' из ' + list.length + '</h3><span class="badge">' + esc(cur.ai.verb || KIND0[cur.kind]) + '</span>'
       + (state.postponed[cur.code] ? '<span class="chip paused">отложено ' + state.postponed[cur.code] + '</span>' : '')
-      + (cur.ai.needs_action === false ? '<span class="chip neutral">делать нечего</span>' : '') + '<span class="spacer"></span><span class="small">приоритет ' + Math.round(cur.score) + '</span></div>'
+      + (cur.ai.needs_action === false ? '<span class="chip neutral">' + (cur.ai.verb === 'Ждать поставщика' ? 'ход за поставщиком' : 'делать нечего') + '</span>' : '') + '<span class="spacer"></span><span class="small">приоритет ' + Math.round(cur.score) + '</span></div>'
       + '<div class="body"><p class="act">' + esc(cur.ai.action) + '</p>'
       + '<div class="who"><a class="code" href="' + URL_BASE + cur.id + '" target="_blank">' + esc(cur.code) + '</a><span>' + esc(cur.client) + '</span></div>'
       + '<p class="comment">' + esc(cur.ai.comment) + '</p>'
       + '<div class="facts">' + chips(cur) + '</div>'
       + '<div class="actions">'
-      + '<button class="btn primary" onclick="done(\'' + cur.code + '\')"><i data-lucide="check"></i>Готово — следующий шаг</button>'
-      + '<a class="btn" href="' + URL_BASE + cur.id + '" target="_blank"><i data-lucide="external-link"></i>Открыть заявку</a>'
+      + '<button class="btn primary" onclick="doIt(\'' + cur.code + '\')"><i data-lucide="' + act(cur)[1] + '"></i>' + act(cur)[0] + '</button>'
+      + menu(cur.code, 'Сделал вне системы', 'phone-call', 'Шаг скроется до следующего события', [["offline('" + cur.code + "','позвонил')", 'Позвонил'], ["offline('" + cur.code + "','написал в мессенджер')", 'Написал в мессенджер'], ["offline('" + cur.code + "','сделал иначе')", 'Другое']])
       + menu(cur.code, 'Отложить', 'clock', 'Понизить приоритет', [["postpone('" + cur.code + "','на 1 час')", 'На 1 час'], ["postpone('" + cur.code + "','до завтра')", 'До завтра 9:00'], ["postpone('" + cur.code + "','на 3 дня')", 'На 3 дня'], ["postpone('" + cur.code + "','в конец')", 'В конец списка']])
       + menu(cur.code, 'Неверно', 'circle-alert', 'Что не так — уйдёт РОПу', [["wrong('" + cur.code + "','статус заявки неверный')", 'Статус заявки неверный'], ["wrong('" + cur.code + "','данные неверные')", 'Сумма, клиент или письмо неверные'], ["wrong('" + cur.code + "','шаг не нужен')", 'Этот шаг не нужен']])
-      + '</div></div></div>';
+      + '</div><p class="hint">Шаг закроется сам, когда система увидит ' + act(cur)[2] + '.</p>'
+      + (cur.ai.why_verb && cur.ai.rule_verb !== cur.ai.verb ? '<p class="hint">Правила предлагали «' + esc(cur.ai.rule_verb) + '», ИИ сменил: ' + esc(cur.ai.why_verb) + '</p>' : '')
+      + thread(cur) + '</div></div>';
 
   const rest = list.filter(s => s !== cur);
   const row = (s, i) => '<tr class="' + (s.ai.needs_action === false ? 'dim' : '') + '" onclick="pick(\'' + s.code + '\')"><td class="n">' + (i + 2) + '</td>'
@@ -204,13 +225,16 @@ function render() {
   const act = rest.filter(s => s.ai.needs_action !== false), idle = rest.filter(s => s.ai.needs_action === false);
   document.getElementById('queue').innerHTML = !rest.length ? '' : '<div class="card"><div class="ch"><h3>Дальше</h3><span class="badge">' + rest.length + '</span><span class="spacer"></span><span class="small">клик по строке — сделать этот шаг сейчас</span></div>'
     + '<table class="q">' + act.map((s, i) => row(s, i)).join('') + '</table>'
-    + (idle.length ? '<div class="group-label">Делать нечего — прочитать и снять отметку · ' + idle.length + '</div><table class="q">' + idle.map((s, i) => row(s, act.length + i)).join('') + '</table>' : '')
+    + (idle.length ? '<div class="group-label">Делать нечего — снять отметку или ждать поставщика · ' + idle.length + '</div><table class="q">' + idle.map((s, i) => row(s, act.length + i)).join('') + '</table>' : '')
     + '</div>';
 
   const wr = Object.entries(state.wrong);
+  const wt = Object.entries(state.waiting).concat(Object.entries(state.offline).map(([c, v]) => [c, 'отмечено: ' + v]));
   document.getElementById('side').innerHTML = '<div class="card"><div class="ch"><h3>Похоже, уже сделано</h3><span class="badge">' + DATA.stale.length + '</span><span class="spacer"></span><span class="small">отметка «клиент ответил» висит, хотя ответ ушёл</span></div><table class="q">'
     + DATA.stale.map(s => '<tr><td class="a"><div class="t">Снять отметку: ответ уже отправлен</div><div class="c">Клиент писал ' + dt(s.in) + ', ответ ушёл ' + dt(s.out) + ' — «' + esc(s.out_subject) + '».</div></td>'
       + '<td class="k"><a class="code" href="' + URL_BASE + s.id + '" target="_blank">' + esc(s.code) + '</a></td><td class="m">' + esc(s.client) + '</td></tr>').join('') + '</table></div>'
+    + (wt.length ? '<div class="card"><div class="ch"><h3>Ждут подтверждения системой</h3><span class="badge">' + wt.length + '</span><span class="spacer"></span><span class="small">в рабочей версии шаг закроется сам, когда появится результат</span></div><table class="q">'
+      + wt.map(([code, why]) => '<tr><td class="a"><div class="t">' + esc(code) + '</div><div class="c">ждём: ' + esc(why) + '</div></td></tr>').join('') + '</table></div>' : '')
     + (wr.length ? '<div class="card"><div class="ch"><h3>Отмечено как неверное</h3><span class="badge">' + wr.length + '</span><span class="spacer"></span><span class="small">уйдёт РОПу на разбор</span></div><table class="q">'
       + wr.map(([code, why]) => '<tr><td class="a"><div class="t">' + esc(code) + '</div><div class="c">' + esc(why) + '</div></td></tr>').join('') + '</table></div>' : '');
   lucide.createIcons();

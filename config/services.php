@@ -956,6 +956,30 @@ return [
         )),
 
         /*
+        | Отправители «не отвечайте на это письмо»: письмо клиента приходит через
+        | CRM/рассылку (Битрикс24 и т.п.) с адреса no-reply@…, а настоящий адрес
+        | клиента — в заголовке Reply-To. NoReplySenderResolver берёт его как
+        | адрес клиента заявки и адрес ответа (кейс MZ2026-06560, 22.12.2026:
+        | ответ ушёл бы на no-reply@b24-…bitrix24.ru). Сравнивается локальная
+        | часть адреса до «@», без учёта регистра.
+        |
+        | Список через запятую: MAIL_NO_REPLY_LOCAL_PARTS=noreply,no-reply
+        */
+        'no_reply_local_parts' => array_filter(array_map(
+            fn ($v) => mb_strtolower(trim($v)),
+            explode(',', (string) env('MAIL_NO_REPLY_LOCAL_PARTS', 'noreply,no-reply,no_reply,donotreply,do-not-reply,do_not_reply'))
+        )),
+
+        /*
+        | Повтор письма клиента (DuplicateLetterHandler): то же письмо от того же
+        | отправителя — тот же текст и те же вложения — пока его заявка открыта,
+        | идёт в эту заявку, а не создаёт вторую. Окно — сколько часов назад
+        | могло прийти первое письмо (клиенты повторяют и через сутки, не
+        | дождавшись ответа). 0 = выключено.
+        */
+        'duplicate_letter_window_hours' => (int) env('MAIL_DUPLICATE_LETTER_WINDOW_HOURS', 168),
+
+        /*
         | Empty-content guard в IncomingMailProcessor. Если очищенное тело
         | inbound-письма короче порога И нет attachments — Request не
         | создаётся (письмо переписывается в category=irrelevant). Кейс:
