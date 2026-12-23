@@ -15,7 +15,6 @@ use App\Models\User;
 use App\Services\Catalog\CatalogSearchService;
 use App\Services\Procurement\PriceMonitorService;
 use App\Services\Procurement\PriceRefreshCandidates;
-use App\Services\QuoteParts\QuotePartsPilot;
 use App\Services\QuoteParts\QuotePartsRfqService;
 use App\Services\Supplier\SupplierInquiryLifecycleService;
 use App\Services\Supplier\SupplierItemTranslator;
@@ -121,6 +120,10 @@ class Index extends Component
             ]),
             403,
         );
+        // Старые ссылки и уведомления вели на вкладку прайсов сюда — она переехала в QuoteParts.
+        if ($this->tab === 'pricelists') {
+            $this->redirectRoute('quoteparts.index', array_filter(['tab' => 'pricelists', 'pl' => request()->query('pl')]));
+        }
         $this->qpReplyBy = now()->addDays(7)->toDateString();    }
 
     /** После отправки запроса поставщикам — перечитать списки раздела (ComposesSupplierPriceRequest). */
@@ -253,73 +256,15 @@ class Index extends Component
     }
 
 
-    /* ----------------------- Прайсы поставщиков (QuoteParts) ----------------------- */
-
-    /** Открытый прайс во вкладке «Прайсы поставщиков». */
-    #[Url(as: 'pl')]
-    public ?int $openPriceList = null;
-
-    /** @var array<int|string, string> строка прайса => M-артикул, если это другая наша позиция */
-    public array $priceRowCode = [];
-
-    #[Computed]
-    public function quotePartsPriceLists(): array
-    {
-        if ($this->tab !== 'pricelists' || ! QuotePartsPilot::canConverse(auth()->user())) {
-            return [];
-        }
-        try {
-            $lists = app(\App\Services\QuoteParts\QuotePartsClient::class)->priceLists();
-            $names = app(QuotePartsRfqService::class)->supplierNames([(object) ['snapshot' => ['suppliers' => array_map(fn ($l) => ['external_id' => $l['supplier'] ?? null], $lists)]]]);
-
-            return array_map(fn ($l) => $l + ['supplier_name' => $names[$l['supplier'] ?? ''] ?? null], $lists);
-        } catch (Throwable $e) {
-            return [['error' => mb_substr($e->getMessage(), 0, 200)]];
-        }
-    }
-
-    #[Computed]
-    public function quotePartsPriceList(): ?array
-    {
-        if ($this->tab !== 'pricelists' || $this->openPriceList === null || ! QuotePartsPilot::canConverse(auth()->user())) {
-            return null;
-        }
-        try {
-            return app(\App\Services\QuoteParts\QuotePartsClient::class)->priceList($this->openPriceList);
-        } catch (Throwable) {
-            return null;
-        }
-    }
-
-    public function acceptPriceRow(int $rowId, \App\Services\QuoteParts\QuotePartsPriceService $prices): void
-    {
-        $code = trim((string) ($this->priceRowCode[$rowId] ?? '')) ?: null;
-        try {
-            $prices->accept((int) $this->openPriceList, $rowId, $code ? strtoupper($code) : null, auth()->user());
-        } catch (Throwable $e) {
-            $this->dispatch('toast', type: 'error', message: mb_substr($e->getMessage(), 0, 300));
-
-            return;
-        }
-        unset($this->quotePartsPriceList, $this->quotePartsPriceLists, $this->priceRowCode[$rowId]);
-        $this->dispatch('toast', type: 'success', message: 'Цена принята — оффер записан.');
-    }
-
-    public function rejectPriceRow(int $rowId, \App\Services\QuoteParts\QuotePartsPriceService $prices): void
-    {
-        try {
-            $prices->reject((int) $this->openPriceList, $rowId, auth()->user());
-        } catch (Throwable $e) {
-            $this->dispatch('toast', type: 'error', message: mb_substr($e->getMessage(), 0, 300));
-
-            return;
-        }
-        unset($this->quotePartsPriceList, $this->quotePartsPriceLists);
-    }
-
     public function setTab(string $t): void
     {
-        $tabs = ['requests', 'refresh', 'offers', 'monitor', 'exports', ...(QuotePartsPilot::canConverse(auth()->user()) ? ['pricelists'] : [])];
+        // «Прайсы поставщиков» с 23.12.2026 — вкладка раздела QuoteParts; здесь осталась кнопка-переход.
+        if ($t === 'pricelists') {
+            $this->redirectRoute('quoteparts.index', ['tab' => 'pricelists'], navigate: true);
+
+            return;
+        }
+        $tabs = ['requests', 'refresh', 'offers', 'monitor', 'exports'];
         $this->tab = in_array($t, $tabs, true) ? $t : 'requests';
         $this->perPage = self::PER_PAGE;
     }

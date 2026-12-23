@@ -7,6 +7,8 @@
             'pool' => ['В QuoteParts', array_sum($counts), ($counts['error'] ?? 0) > 0 ? 'ошибка '.$counts['error'] : (($counts['paused'] ?? 0) > 0 ? 'пауза '.$counts['paused'] : null), ($counts['error'] ?? 0) > 0 ? 'red' : 'attn'],
             'suppliers' => ['Поставщики', $this->invitedGroupsCount, null, null],
             'offers' => ['Актуализация цен', $this->freshOffersCount, null, null],
+            // Прайсы, которые поставщики загрузили в кабинете (до 23.12.2026 — вкладка «Снабжения»).
+            ...(\App\Services\QuoteParts\QuotePartsPilot::canConverse(auth()->user()) ? ['pricelists' => ['Прайсы поставщиков', null, null, null]] : []),
             'results' => ['Результаты', null, null, null],
             'questions' => ['Вопросы поставщиков', null, $this->openQuestionsCount > 0 ? $this->openQuestionsCount : null, 'red'],
             'letters' => ['Письма без запроса', null, $this->lettersCount ?: null, 'red'],
@@ -418,6 +420,10 @@
 
     @if($tab === 'offers')
         <livewire:quote-parts.price-offers />
+    @endif
+
+    @if($tab === 'pricelists')
+        <livewire:quote-parts.price-lists />
     @endif
 
     @if($tab === 'results')

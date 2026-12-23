@@ -104,7 +104,7 @@
                                 // «Поставщики», из «Снабжения» — «Актуализация цен» / «Вопросы поставщиков» по номеру запроса.
                                 'quoteparts_reply', 'quoteparts_ready' => \App\Models\QuotePartsRfq::authorUrl($data['request_id'] ?? null, $data['tag'] ?? null, 'offers'),
                                 'quoteparts_question' => \App\Models\QuotePartsRfq::authorUrl($data['request_id'] ?? null, $data['tag'] ?? null, 'question'),
-                                'quoteparts_price_list' => route('procurement.index', ['tab' => 'pricelists', 'pl' => $data['price_list_id'] ?? null]),
+                                'quoteparts_price_list' => route('quoteparts.index', ['tab' => 'pricelists', 'pl' => $data['price_list_id'] ?? null]),
                                 'quoteparts_letter' => route('quoteparts.index', ['tab' => 'letters']),
                                 'quoteparts_conversation' => ($data['topic'] ?? '') === 'support' ? route('quoteparts.index', ['tab' => 'support']) : (! empty($data['supplier_id']) ? route('suppliers.registry-edit', $data['supplier_id']) : route('procurement.index')),
                                 'organization_link_pending' => isset($data['link_request_id']) ? route('clients.link-requests.show', $data['link_request_id']) : '#',

@@ -49,7 +49,7 @@ class Index extends Component
 
     public function setTab(string $tab): void
     {
-        $this->tab = in_array($tab, ['candidates', 'pool', 'suppliers', 'offers', 'results', 'questions', 'letters', 'support', 'prices', 'groups', 'pilot'], true) ? $tab : 'offers';
+        $this->tab = in_array($tab, ['candidates', 'pool', 'suppliers', 'offers', 'pricelists', 'results', 'questions', 'letters', 'support', 'prices', 'groups', 'pilot'], true) ? $tab : 'offers';
         $this->perPage = self::PER_PAGE;
         $this->resetPage('sp');
     }
