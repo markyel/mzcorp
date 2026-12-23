@@ -88,12 +88,12 @@ Schedule::command('requests:recover-unassigned')
     ->onOneServer();
 
 // Регулярный pull MDB-каталога с public URL (mylift.ru/getxfile.php).
-// Источник обновляется ~2 раза в день. Расписание заказчика: первый
-// pull в 11:00, дальше каждые 4 часа → 11, 15, 19, 23, 03, 07 MSK.
+// С 23.12.2026 — каждый час (решение заказчика; раньше каждые 4 часа с 11:00 MSK):
+// новая позиция из 1С доходит за час, а не за четыре.
 // Команда сама HEAD-checks Last-Modified + SHA-256 — при unchanged-snapshot
 // выходит rapid'но без import'а, не нагружает БД на каждый прогон.
 Schedule::command('catalog:sync-from-url')
-    ->cron('0 3,7,11,15,19,23 * * *')
+    ->hourly()
     ->timezone('Europe/Moscow')
     ->withoutOverlapping()
     ->onOneServer()
@@ -101,13 +101,13 @@ Schedule::command('catalog:sync-from-url')
 
 // Embeddings новых/изменившихся каталожных позиций. Инкрементально —
 // проверяет hash против catalog_item_embeddings и эмбеддит только дельту.
-// Запускаем через 5 минут после каждого slot'а catalog:sync-from-url,
+// Запускаем через 5 минут после каждого (ежечасного) catalog:sync-from-url,
 // чтобы только что импортированные SKU оказывались в vector-индексе.
 // Без этого vector-поиск на свежих позициях не работает (см. 2026-05-21
 // кейс M33763: добавлен вчера, embedding ОТСУТСТВУЕТ, найти можно было
 // только через code/trgm, не через семантику).
 Schedule::command('catalog:embed')
-    ->cron('5 3,7,11,15,19,23 * * *')
+    ->hourlyAt(5)
     ->timezone('Europe/Moscow')
     ->withoutOverlapping()
     ->onOneServer()
@@ -688,7 +688,7 @@ Schedule::job(new \App\Jobs\CalendarGift\RecheckCalendarGiftSubscriptionsJob((st
     ->timezone('Europe/Moscow')
     ->onOneServer();
 
-// QuoteParts: досылка пула после загрузок каталога (их 6 в день) — только позиции,
+// QuoteParts: досылка пула после загрузок каталога (ежечасных) — только позиции,
 // у которых изменилась передаваемая часть карточки или закупки; заодно подтягиваются
 // статусы позиций, по которым в QuoteParts приняли решение. Без ключа API — пропуск.
 Schedule::job(new \App\Jobs\QuoteParts\SyncQuotePartsPoolJob)
