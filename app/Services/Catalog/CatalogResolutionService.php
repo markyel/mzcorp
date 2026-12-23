@@ -63,7 +63,9 @@ class CatalogResolutionService
             return false;
         }
 
-        $this->applyCatalogToItem($item, $catalog, promoteStatus: true, matchMethod: 'A_internal_sku');
+        if (! $this->applyCatalogToItem($item, $catalog, promoteStatus: true, matchMethod: 'A_internal_sku')) {
+            return false;
+        }
 
         Log::info('CatalogResolutionService: item resolved (A:internal-sku)', [
             'request_item_id' => $item->id,
@@ -134,6 +136,8 @@ class CatalogResolutionService
         // Наш M-артикул — первым: «XO-508, M27285» (уточнение клиента дописало M-код) уводило по коду модели XO-508
         // к датчику M11915 вместо слайдера M27285 (проверка 20.11.2026).
         usort($tokens, fn ($a, $b) => (int) (preg_match('/^\s*[MМ]\d{5}\s*$/u', (string) $b) === 1) <=> (int) (preg_match('/^\s*[MМ]\d{5}\s*$/u', (string) $a) === 1));
+        // Карточки, которые менеджер снял с этой позиции, — не предлагать снова (MZ2026-06054).
+        $rejected = self::rejectedCards($item);
         foreach ($tokens as $tok) {
             // Локальные коды поставщика (LW-..., см. LocalSupplierCodePattern)
             // в каталоге заведомо отсутствуют (там лежит оригинальный
@@ -170,11 +174,10 @@ class CatalogResolutionService
                 \App\Models\ArticleCodeInsight::KIND_INTERNAL,
             ], true)) {
                 $learned = app(LearnedAliasService::class)->lookup($norm, (string) $item->parsed_name);
-                if ($learned !== null) {
-                    $this->applyCatalogToItem($item, $learned, promoteStatus: false, matchMethod: 'D_learned_alias', extraPayload: [
-                        'matched_token' => $tok,
-                        'matched_token_normalized' => $norm,
-                    ]);
+                if ($learned !== null && $this->applyCatalogToItem($item, $learned, promoteStatus: false, matchMethod: 'D_learned_alias', extraPayload: [
+                    'matched_token' => $tok,
+                    'matched_token_normalized' => $norm,
+                ])) {
                     Log::info('CatalogResolutionService: non-OEM token matched via learned alias', [
                         'request_item_id' => $item->id,
                         'matched_token' => $tok,
@@ -213,6 +216,7 @@ class CatalogResolutionService
 
             $catalog = CatalogItem::query()
                 ->where('is_active', true)
+                ->when($rejected !== [], fn ($q) => $q->whereNotIn('id', $rejected))
                 ->where(function ($q) use ($norm, $digitSig, $useDigitSig) {
                     $q->where('sku', $norm)
                         ->orWhere('brand_article_normalized', $norm)
@@ -244,17 +248,16 @@ class CatalogResolutionService
                 // Точный матч бессилен (код в склейке/названии/опечатке 1С),
                 // а подтверждённое людьми соответствие — надёжный сигнал.
                 $learned = app(LearnedAliasService::class)->lookup($norm, (string) $item->parsed_name);
-                if ($learned !== null) {
-                    $this->applyCatalogToItem(
-                        $item,
-                        $learned,
-                        promoteStatus: false,
-                        matchMethod: 'D_learned_alias',
-                        extraPayload: [
-                            'matched_token' => $tok,
-                            'matched_token_normalized' => $norm,
-                        ],
-                    );
+                if ($learned !== null && $this->applyCatalogToItem(
+                    $item,
+                    $learned,
+                    promoteStatus: false,
+                    matchMethod: 'D_learned_alias',
+                    extraPayload: [
+                        'matched_token' => $tok,
+                        'matched_token_normalized' => $norm,
+                    ],
+                )) {
                     Log::info('CatalogResolutionService: item matched (D:learned-alias)', [
                         'request_item_id' => $item->id,
                         'matched_token' => $tok,
@@ -269,7 +272,7 @@ class CatalogResolutionService
                 continue;
             }
 
-            $this->applyCatalogToItem(
+            if (! $this->applyCatalogToItem(
                 $item,
                 $catalog,
                 promoteStatus: false,
@@ -283,7 +286,9 @@ class CatalogResolutionService
                     'matched_token' => $tok,
                     'matched_token_normalized' => $norm,
                 ],
-            );
+            )) {
+                continue;
+            }
 
             Log::info('CatalogResolutionService: item matched (B:brand-article)', [
                 'request_item_id' => $item->id,
@@ -340,10 +345,12 @@ class CatalogResolutionService
 
         /** @var CatalogItem $catalog */
         $catalog = $matches->first();
-        $this->applyCatalogToItem($item, $catalog, promoteStatus: false, matchMethod: 'C_exact_name', extraPayload: [
+        if (! $this->applyCatalogToItem($item, $catalog, promoteStatus: false, matchMethod: 'C_exact_name', extraPayload: [
             'exact_name' => true,
             'name_match_method' => 'exact_name',
-        ]);
+        ])) {
+            return false;
+        }
 
         Log::info('CatalogResolutionService: item matched (C:exact-name)', [
             'request_item_id' => $item->id,
@@ -419,7 +426,9 @@ class CatalogResolutionService
         if (! empty($match['llm_reason'])) {
             $extra['llm_reason'] = $match['llm_reason'];
         }
-        $this->applyCatalogToItem($item, $catalog, promoteStatus: false, matchMethod: 'C_name_vector', extraPayload: $extra);
+        if (! $this->applyCatalogToItem($item, $catalog, promoteStatus: false, matchMethod: 'C_name_vector', extraPayload: $extra)) {
+            return false;
+        }
 
         Log::info('CatalogResolutionService: item matched (C:name-vector)', [
             'request_item_id' => $item->id,
@@ -630,10 +639,24 @@ class CatalogResolutionService
         bool $promoteStatus,
         string $matchMethod,
         array $extraPayload = [],
-    ): void {
+    ): bool {
         // Снятая карточка «(ЗАМЕНЕНО НА M05793) …» — ставим её замену: по КП за 2 недели (20.11.2026) менеджер
         // в 19 случаях из 19 выдал именно замену. Снятую — в payload, видно, что клиент спрашивал.
         $replaced = self::followReplacement($catalog);
+
+        // Менеджер снял эту карточку с позиции — автоматически её не возвращаем (MZ2026-06054: снимал дважды,
+        // подбор после ответа клиента дважды ставил её обратно). Поставить вручную можно.
+        $rejected = self::rejectedCards($item);
+        if (in_array((int) $catalog->id, $rejected, true) || in_array((int) $replaced->id, $rejected, true)) {
+            Log::info('CatalogResolutionService: card removed by a manager — not bound again', [
+                'request_item_id' => $item->id,
+                'catalog_item_id' => $catalog->id,
+                'match_method' => $matchMethod,
+            ]);
+
+            return false;
+        }
+
         if ($replaced->id !== $catalog->id) {
             $extraPayload['replaced_from_sku'] = $catalog->sku;
             $extraPayload['replaced_from_catalog_item_id'] = $catalog->id;
@@ -697,5 +720,34 @@ class CatalogResolutionService
 
         $item->quality_assessment_payload = $payload;
         $item->save();
+
+        return true;
+    }
+
+    /**
+     * Карточки, которые менеджер снял с позиции («Отвязать», RequestItemEditor::unbindCatalog) и с тех пор сам не
+     * ставил обратно. Автоподбор их не предлагает: менеджер уже сказал, что это не та деталь.
+     *
+     * @return list<int>
+     */
+    public static function rejectedCards(RequestItem $item): array
+    {
+        $payload = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
+        $rejected = [];
+        foreach ((array) ($payload['manual_edits'] ?? []) as $edit) {
+            if (! is_array($edit) || empty($edit['by_user_id'])) {
+                continue;
+            }
+            $action = (string) ($edit['action'] ?? '');
+            if ($action === 'unbind' && ! empty($edit['old']['catalog_item_id'])) {
+                $rejected[(int) $edit['old']['catalog_item_id']] = true;
+            }
+            // Менеджер потом сам поставил ту же карточку — запрет снят.
+            if ($action === 'link' && ! empty($edit['new']['catalog_item_id'])) {
+                unset($rejected[(int) $edit['new']['catalog_item_id']]);
+            }
+        }
+
+        return array_keys($rejected);
     }
 }

@@ -26,15 +26,21 @@ class QualityAssessmentService
         private readonly QuestionGenerationService $questionGenerator,
     ) {}
 
+    /** Ключи payload, которые повторная оценка не стирает: история правок менеджера. */
+    private const KEPT_ON_REASSESS = ['manual_edits', 'previous_catalog_match', 'last_refresh_attempt'];
+
     public function assessItem(int $itemId): void
     {
         $item = RequestItem::with('request.context')->findOrFail($itemId);
         $context = $item->request?->context;
+        $before = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
 
         $result = $this->assessTransient($item, $context);
 
         $item->quality_assessment_status = $result['status'];
-        $item->quality_assessment_payload = $result['payload'];
+        // Повторная оценка (ответ клиента, фото) строит payload заново — правки менеджера в нём сохраняем: по ним
+        // подбор знает, какую карточку менеджер снял (MZ2026-06054: снятая карточка возвращалась после ответа клиента).
+        $item->quality_assessment_payload = ($result['payload'] ?? []) + array_intersect_key($before, array_flip(self::KEPT_ON_REASSESS));
         $item->save();
 
         if (($result['status'] ?? null) === 'assessment_failed') {
