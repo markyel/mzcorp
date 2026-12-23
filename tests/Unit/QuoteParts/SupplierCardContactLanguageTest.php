@@ -32,4 +32,12 @@ class SupplierCardContactLanguageTest extends TestCase
     {
         $this->assertArrayNotHasKey('locale', SupplierCard::contactsPayload([$this->row('a@x.example', 'de')], [])[0]);
     }
+
+    /** 23.12.2026: галочка «Писать всем контактам на одном языке» — язык профиля или «каждому на его языке». */
+    public function test_letter_language_is_sent_only_when_one_language_for_all_is_on(): void
+    {
+        $this->assertSame('en', SupplierCard::letterLocalePayload(true, 'en'));
+        $this->assertNull(SupplierCard::letterLocalePayload(false, 'en'));
+        $this->assertNull(SupplierCard::letterLocalePayload(true, ''));
+    }
 }

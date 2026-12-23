@@ -47,6 +47,12 @@ class SupplierCard extends Component
      */
     public string $letterLocale = '';
 
+    /**
+     * Писать всем контактам на языке профиля («Язык писем») — включено; выключено — каждому на его языке
+     * (23.12.2026). В QuoteParts это один параметр letter_locale: выбран язык или пусто.
+     */
+    public bool $letterGlobal = false;
+
     public string $description = '';
 
     public string $brands = '';
@@ -101,6 +107,7 @@ class SupplierCard extends Component
         $this->country = strtoupper((string) ($p['company']['country'] ?? '')); // код ISO 3166-1 — как в списке стран
         $this->locale = (string) ($p['company']['locale'] ?? 'ru');
         $this->letterLocale = (string) ($p['letter_locale'] ?? '');
+        $this->letterGlobal = $this->letterLocale !== '';
         $this->description = (string) ($p['profile']['assortment_description'] ?? '');
         $this->brands = implode(', ', (array) ($p['profile']['brands'] ?? []));
         $this->notes = (string) ($p['profile']['notes'] ?? $this->org->notes ?? '');
@@ -169,6 +176,27 @@ class SupplierCard extends Component
         return ($this->org->qp_status ?? null) === 'active';
     }
 
+    /** Язык писем, сохранённый в профиле: пусто — каждому контакту на его языке. */
+    #[Computed]
+    public function savedLetterLocale(): string
+    {
+        return (string) (($this->org->qp_payload ?? [])['letter_locale'] ?? '');
+    }
+
+    /** Включили «один язык для всех» — предлагаем предпочтительный язык профиля. */
+    public function updatedLetterGlobal(bool $on): void
+    {
+        if ($on && $this->letterLocale === '') {
+            $this->letterLocale = in_array($this->locale, ['ru', 'en', 'zh_CN'], true) ? $this->locale : 'en';
+        }
+    }
+
+    /** Что уходит в QuoteParts как язык писем: язык профиля или null — «каждому на его языке». */
+    public static function letterLocalePayload(bool $global, string $locale): ?string
+    {
+        return $global && in_array($locale, ['ru', 'en', 'zh_CN'], true) ? $locale : null;
+    }
+
     #[Computed]
     public function termsLocked(): bool
     {
@@ -181,19 +209,19 @@ class SupplierCard extends Component
             'companyName' => 'required|string|max:255',
             'country' => 'nullable|string|size:2',
             'locale' => 'required|in:ru,en,zh_CN',
-            'letterLocale' => 'nullable|in:ru,en,zh_CN',
+            'letterLocale' => ($this->letterGlobal ? 'required' : 'nullable').'|in:ru,en,zh_CN',
             'description' => 'nullable|string|max:5000',
             'brands' => 'nullable|string|max:3000',
             'notes' => 'nullable|string|max:5000',
             'leadDays' => 'nullable|integer|min:0|max:3650',
-        ], [], ['companyName' => 'название', 'country' => 'страна (2 буквы)', 'leadDays' => 'срок поставки']);
+        ], [], ['companyName' => 'название', 'country' => 'страна (2 буквы)', 'leadDays' => 'срок поставки', 'letterLocale' => 'язык писем']);
 
         $payload = ['profile' => [
             'assortment_description' => trim($this->description) ?: null,
             'brands' => array_values(array_filter(array_map('trim', explode(',', $this->brands)))),
             'notes' => trim($this->notes) ?: null,
             'default_lead_time_days' => $this->leadDays !== '' ? (int) $this->leadDays : null,
-        ], 'letter_locale' => $this->letterLocale !== '' ? $this->letterLocale : null]; // язык писем — наш и у системного
+        ], 'letter_locale' => self::letterLocalePayload($this->letterGlobal, $this->letterLocale)]; // язык писем — наш и у системного
         if (! $this->supplierOwnsCard) {
             $payload += ['company_name' => trim($this->companyName), 'country' => $this->country !== '' ? strtoupper($this->country) : null, 'locale' => $this->locale];
         }
@@ -201,6 +229,9 @@ class SupplierCard extends Component
             // Вслед за языком компании QuoteParts меняет язык её контактов — показываем новый.
             $languages = self::contactLanguages((array) $this->org->qp_payload);
             $this->contacts = array_map(fn ($c) => ['locale' => $languages[mb_strtolower($c['email'])] ?? $c['locale'] ?? 'ru'] + $c, $this->contacts);
+            if (! $this->letterGlobal) {
+                $this->letterLocale = '';
+            }
         }
     }
 
@@ -533,7 +564,7 @@ class SupplierCard extends Component
             $link = $call(app(QuotePartsClient::class));
             app(SupplierMirrorService::class)->apply((array) $link);
             $this->org->refresh();
-            unset($this->supplierOwnsCard, $this->termsLocked);
+            unset($this->supplierOwnsCard, $this->termsLocked, $this->savedLetterLocale);
             $this->dispatch('toast', message: $done, type: 'success');
 
             return true;

@@ -89,14 +89,25 @@
                     </label>
                     <label>Срок поставки, дн. <input type="number" wire:model="leadDays" min="0" class="{{ $in }}"></label>
                 </div>
-                {{-- Язык наших писем — выбираем мы, и у системного поставщика; пусто — на языке каждого получателя. --}}
-                <label class="block">Язык писем
-                    <select wire:model="letterLocale" class="{{ $in }}">
-                        <option value="">как предпочитает получатель</option>
-                        <option value="ru">русский</option><option value="en">английский</option><option value="zh_CN">китайский</option>
-                    </select>
-                    <span class="text-[12px] text-fg-4">Главнее предпочтительного языка: запросы, напоминания и переписка уйдут на нём.</span>
-                </label>
+                {{-- Язык наших писем — выбираем мы, и у системного поставщика. Галочка: всем контактам на языке профиля;
+                     без неё — каждому на его языке (колонка «Язык» в «Контактах»). --}}
+                <div>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                        <input type="checkbox" wire:model.live="letterGlobal">
+                        <span>Писать всем контактам на одном языке</span>
+                    </label>
+                    @if($letterGlobal)
+                        <label class="block" style="margin-top:6px">Язык писем
+                            <select wire:model="letterLocale" class="{{ $in }}">
+                                <option value="ru">русский</option><option value="en">английский</option><option value="zh_CN">китайский</option>
+                            </select>
+                        </label>
+                        @error('letterLocale')<div class="text-[12px] text-red-700">{{ $message }}</div>@enderror
+                        <span class="text-[12px] text-fg-4">Запросы, напоминания и переписка уйдут на нём всем адресам — язык контакта не учитывается.</span>
+                    @else
+                        <span class="text-[12px] text-fg-4">Выключено: каждому контакту пишем на его языке — см. «Язык» в «Контактах».</span>
+                    @endif
+                </div>
                 <label class="block">Ассортимент
                     <textarea wire:model="description" rows="3" class="{{ $ta }}" placeholder="Чем занимается: узлы, бренды, особенности"></textarea>
                 </label>
@@ -208,7 +219,10 @@
                     <th></th>
                 </tr></thead>
                 <tbody>
-                @php $langName = ['ru' => 'русский', 'en' => 'английский', 'zh_CN' => 'китайский']; @endphp
+                @php
+                    $langName = ['ru' => 'русский', 'en' => 'английский', 'zh_CN' => 'китайский'];
+                    $letterLang = $langName[$this->savedLetterLocale] ?? null; // сохранённый «Язык писем» профиля
+                @endphp
                 @foreach($contacts as $i => $c)
                     {{-- Ключ — позиция и адрес: поля привязаны к номеру строки, и после ↑/↓ строка рисуется
                          заново со значениями нового номера (по одному адресу браузер переносил строку
@@ -218,10 +232,20 @@
                             {{ $c['email'] }}
                         </td>
                         <td class="pr-2">
-                            <select wire:model="contacts.{{ $i }}.locale" class="{{ $in }}" style="min-width:110px" @disabled($this->supplierOwnsCard)
-                                    title="{{ $this->supplierOwnsCard ? 'Человек сам выбирает язык в кабинете. Чтобы писать на другом — «Язык писем» в профиле' : 'На этом языке уходят письма, если в профиле не выбран «Язык писем»' }}">
-                                @foreach($langName as $code => $label)<option value="{{ $code }}">{{ $label }}</option>@endforeach
-                            </select>
+                            @if($this->supplierOwnsCard)
+                                {{-- Язык в кабинете человек выбирает сам — показываем текстом, а не полем, которое нельзя менять. --}}
+                                <div style="min-width:110px;line-height:1.3">
+                                    <div>{{ $langName[$c['locale']] ?? $c['locale'] }}</div>
+                                    <div class="text-[12px] text-fg-4">выбирает сам в кабинете</div>
+                                    @if($letterLang)<div class="text-[12px] text-fg-4">письма — {{ $letterLang }}, по профилю</div>@endif
+                                </div>
+                            @else
+                                <select wire:model="contacts.{{ $i }}.locale" class="{{ $in }}" style="min-width:110px"
+                                        title="На этом языке уходят письма, если в профиле не включено «Писать всем контактам на одном языке»">
+                                    @foreach($langName as $code => $label)<option value="{{ $code }}">{{ $label }}</option>@endforeach
+                                </select>
+                                @if($letterLang)<div class="text-[12px] text-fg-4">письма — {{ $letterLang }}, по профилю</div>@endif
+                            @endif
                         </td>
                         <td class="pr-2"><input type="text" wire:model="contacts.{{ $i }}.name" class="{{ $in }}"></td>
                         <td class="pr-2"><input type="text" wire:model="contacts.{{ $i }}.phone" class="{{ $in }}" style="max-width:150px"></td>
