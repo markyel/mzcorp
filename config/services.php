@@ -1529,8 +1529,8 @@ return [
         // Сколько последних снапшотов (mdb+csv) хранить в storage. Старые
         // удаляет ротация после каждого успешного pull'а.
         'keep_snapshots' => (int) env('CATALOG_SYNC_KEEP', 7),
-        // SLA для healthcheck: алертим если последний успешный pull был
-        // позже чем N часов назад (default 18ч = пропущены оба daily-обновления).
+        // catalog:sync-from-url падает, а последний успешный прогон был больше
+        // N часов назад → уведомление админам (колокольчик + почта), не чаще раза в сутки.
         'alert_stale_hours' => (int) env('CATALOG_SYNC_ALERT_HOURS', 18),
     ],
 

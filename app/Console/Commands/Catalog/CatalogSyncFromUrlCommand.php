@@ -2,6 +2,9 @@
 
 namespace App\Console\Commands\Catalog;
 
+use App\Enums\Role;
+use App\Models\User;
+use App\Notifications\CatalogSyncFailedNotification;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -15,7 +18,7 @@ use Symfony\Component\Process\Process;
  *
  * Pipeline:
  *   1. HEAD-precheck → Last-Modified / Content-Length сравниваем с метой
- *      прошлого успешного pull'а (storage/app/catalog/.last_sync.json).
+ *      прошлого успешного импорта (storage/app/private/catalog/.last_sync.json).
  *      Если ничего не поменялось — выход 0, ничего не делаем.
  *   2. GET → сохраняем .mdb в storage/app/catalog/imports/catalog-YYYYMMDD-HHMM.mdb.
  *   3. SHA-256 — если хэш совпал с прошлым, всё равно выходим (Last-Modified
@@ -25,6 +28,16 @@ use Symfony\Component\Process\Process;
  *   5. Artisan::call('catalog:import') с --apply --encoding=utf-8.
  *   6. Ротация снапшотов до keep_snapshots последних (default 7 = ~3.5 дня
  *      при графике 11/15/19/23/03/07).
+ *
+ * sha256 / last_modified в state — содержимое, которое УСПЕШНО импортировано:
+ * пишутся только после catalog:import, иначе упавший импорт выглядел бы
+ * «уже загруженным» и следующий прогон его пропустил бы.
+ *
+ * Сбой (источник не отдаёт файл, mdb-export, import) копится в failed_runs.
+ * Если последний успешный прогон (last_ok_at) старше
+ * services.catalog_sync.alert_stale_hours — уведомление админам, не чаще
+ * раза в ALERT_EVERY_HOURS. 18–23.12.2026 mylift.ru/getxfile.php пять дней
+ * отвечал HTTP 500, каталог стоял, и никто об этом не знал.
  *
  * Расписание (routes/console.php): cron `0 3,7,11,15,19,23 * * *` —
  * 6 запусков в сутки, начиная с 11:00 МСК (по требованию заказчика).
@@ -53,6 +66,8 @@ class CatalogSyncFromUrlCommand extends Command
     protected $description = 'Регулярный pull MDB-каталога с public URL + конвертация mdbtools + auto-import.';
 
     private const STATE_FILE = 'catalog/.last_sync.json';
+
+    private const ALERT_EVERY_HOURS = 24;
 
     public function handle(): int
     {
@@ -84,7 +99,7 @@ class CatalogSyncFromUrlCommand extends Command
             && ($state['last_modified'] ?? null) === $lastModified
         ) {
             $this->info('HEAD: Last-Modified не изменился (' . $lastModified . '), skip.');
-            $this->updateState($disk, $state, ['last_check_at' => now()->toIso8601String()]);
+            $this->updateState($disk, $state, ['last_check_at' => now()->toIso8601String()] + self::okPatch());
 
             return self::SUCCESS;
         }
@@ -99,25 +114,15 @@ class CatalogSyncFromUrlCommand extends Command
         try {
             $response = Http::timeout(120)->withOptions(['sink' => $tmpAbs])->get($url);
         } catch (\Throwable $e) {
-            $this->error('HTTP-ошибка: ' . $e->getMessage());
-            $this->updateState($disk, $state, [
-                'last_error' => $e->getMessage(),
-                'last_error_at' => now()->toIso8601String(),
-            ]);
+            @unlink($tmpAbs);
 
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'HTTP-ошибка: ' . $e->getMessage());
         }
 
         if (! $response->successful()) {
-            $msg = 'HTTP ' . $response->status();
-            $this->error($msg);
             @unlink($tmpAbs);
-            $this->updateState($disk, $state, [
-                'last_error' => $msg,
-                'last_error_at' => now()->toIso8601String(),
-            ]);
 
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'HTTP ' . $response->status());
         }
 
         // Базовая sanity: MDB начинается с magic bytes "\x00\x01\x00\x00 Standard Jet DB"
@@ -126,14 +131,8 @@ class CatalogSyncFromUrlCommand extends Command
         $head = @file_get_contents($tmpAbs, false, null, 0, 32);
         if ($head === false || ! $this->looksLikeMdb($head)) {
             @unlink($tmpAbs);
-            $msg = 'Скачанный файл не похож на MDB (первые байты: ' . bin2hex(substr($head ?: '', 0, 16)) . ')';
-            $this->error($msg);
-            $this->updateState($disk, $state, [
-                'last_error' => $msg,
-                'last_error_at' => now()->toIso8601String(),
-            ]);
 
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'Скачанный файл не похож на MDB (первые байты: ' . bin2hex(substr($head ?: '', 0, 16)) . ')');
         }
 
         // Шаг 3: SHA-256. Если содержимое не изменилось — выкидываем tmp.
@@ -147,28 +146,22 @@ class CatalogSyncFromUrlCommand extends Command
             $this->updateState($disk, $state, [
                 'last_check_at' => now()->toIso8601String(),
                 'last_modified' => $lastModified,
-            ]);
+            ] + self::okPatch());
 
             return self::SUCCESS;
         }
 
         // Atomic rename tmp → snapshot.
         if (! @rename($tmpAbs, $disk->path($snapshotRel))) {
-            $msg = 'rename failed: ' . $tmpAbs . ' → ' . $snapshotRel;
-            $this->error($msg);
             @unlink($tmpAbs);
-            $this->updateState($disk, $state, [
-                'last_error' => $msg,
-                'last_error_at' => now()->toIso8601String(),
-            ]);
 
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'rename failed: ' . $tmpAbs . ' → ' . $snapshotRel);
         }
 
-        $this->updateState($disk, $state, [
-            'sha256' => $sha,
+        // sha256/last_modified — только после успешного импорта (см. шапку).
+        $state = $this->updateState($disk, $state, [
+            'pulled_sha256' => $sha,
             'size' => $size,
-            'last_modified' => $lastModified,
             'last_pull_at' => now()->toIso8601String(),
             'last_pull_path' => $snapshotRel,
             'last_check_at' => now()->toIso8601String(),
@@ -193,9 +186,7 @@ class CatalogSyncFromUrlCommand extends Command
         // Шаг 4: mdb-export → CSV.
         $table = (string) ($this->option('table') ?: config('services.catalog_sync.table', ''));
         if ($table === '') {
-            $this->error('Таблица в MDB не задана: --table=... или CATALOG_SYNC_TABLE в .env');
-
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'Таблица в MDB не задана: --table=... или CATALOG_SYNC_TABLE в .env');
         }
 
         $csvRel = $importsDir . "/catalog-{$stamp}.csv";
@@ -212,26 +203,23 @@ class CatalogSyncFromUrlCommand extends Command
         $process->setTimeout(120);
         $fh = fopen($csvAbs, 'wb');
         if (! $fh) {
-            $this->error('Не открыть CSV на запись: ' . $csvAbs);
-
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'Не открыть CSV на запись: ' . $csvAbs);
         }
-        $process->run(function ($type, $buffer) use ($fh) {
-            if ($type === Process::OUT) {
-                fwrite($fh, $buffer);
-            }
-        });
+        try {
+            $process->run(function ($type, $buffer) use ($fh) {
+                if ($type === Process::OUT) {
+                    fwrite($fh, $buffer);
+                }
+            });
+        } catch (\Throwable $e) {
+            fclose($fh);
+
+            return $this->failRun($disk, $state, 'mdb-export: ' . $e->getMessage());
+        }
         fclose($fh);
 
         if (! $process->isSuccessful()) {
-            $err = trim($process->getErrorOutput());
-            $this->error('mdb-export упал: ' . $err);
-            $this->updateState($disk, $state, [
-                'last_error' => 'mdb-export: ' . $err,
-                'last_error_at' => now()->toIso8601String(),
-            ]);
-
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'mdb-export: ' . trim($process->getErrorOutput()));
         }
 
         $csvSize = filesize($csvAbs);
@@ -247,21 +235,15 @@ class CatalogSyncFromUrlCommand extends Command
         ], $this->output);
 
         if ($exitCode !== 0) {
-            $this->error('catalog:import вернул код ' . $exitCode);
-            $this->updateState($disk, $state, [
-                'last_error' => 'catalog:import exit=' . $exitCode,
-                'last_error_at' => now()->toIso8601String(),
-            ]);
-
-            return self::FAILURE;
+            return $this->failRun($disk, $state, 'catalog:import exit=' . $exitCode);
         }
 
         $this->updateState($disk, $state, [
+            'sha256' => $sha,
+            'last_modified' => $lastModified,
             'last_import_at' => now()->toIso8601String(),
             'last_import_path' => $csvRel,
-            'last_error' => null,
-            'last_error_at' => null,
-        ]);
+        ] + self::okPatch());
 
         $this->info('OK: import завершён.');
         Log::info('catalog:sync-from-url imported', [
@@ -321,10 +303,82 @@ class CatalogSyncFromUrlCommand extends Command
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $patch
      */
-    private function updateState($disk, array $state, array $patch): void
+    private function updateState($disk, array $state, array $patch): array
     {
         $merged = array_merge($state, $patch);
         $disk->put(self::STATE_FILE, json_encode($merged, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        return $merged;
+    }
+
+    /**
+     * Прогон прошёл: источник ответил, свежее содержимое импортировано или не менялось.
+     *
+     * @return array<string, mixed>
+     */
+    private static function okPatch(): array
+    {
+        return [
+            'last_ok_at' => now()->toIso8601String(),
+            'last_error' => null,
+            'last_error_at' => null,
+            'failed_runs' => 0,
+            'failing_since' => null,
+            'alerted_at' => null,
+        ];
+    }
+
+    /**
+     * Сбой прогона: в state, в лог и, если каталог стоит дольше alert_stale_hours, — админам.
+     *
+     * @param  array<string, mixed>  $state
+     */
+    private function failRun($disk, array $state, string $error): int
+    {
+        $this->error($error);
+        $now = now();
+        $state = $this->updateState($disk, $state, [
+            'last_error' => $error,
+            'last_error_at' => $now->toIso8601String(),
+            'failed_runs' => (int) ($state['failed_runs'] ?? 0) + 1,
+            'failing_since' => $state['failing_since'] ?? $now->toIso8601String(),
+        ]);
+        Log::warning('catalog:sync-from-url failed', [
+            'error' => $error,
+            'failed_runs' => $state['failed_runs'],
+            'failing_since' => $state['failing_since'],
+        ]);
+
+        $lastOk = $state['last_ok_at'] ?? $state['last_import_at'] ?? null;
+        $staleHours = max(1, (int) config('services.catalog_sync.alert_stale_hours', 18));
+        $stale = $lastOk === null || \Carbon\Carbon::parse($lastOk)->lt($now->copy()->subHours($staleHours));
+        $alertedRecently = ! empty($state['alerted_at'])
+            && \Carbon\Carbon::parse($state['alerted_at'])->gt($now->copy()->subHours(self::ALERT_EVERY_HOURS));
+        if (! $stale || $alertedRecently || $this->option('dry-run')) {
+            return self::FAILURE;
+        }
+
+        $this->updateState($disk, $state, ['alerted_at' => $now->toIso8601String()]);
+        try {
+            $notification = new CatalogSyncFailedNotification(
+                error: $error,
+                failedRuns: (int) $state['failed_runs'],
+                failingSince: (string) $state['failing_since'],
+                lastImportAt: $state['last_import_at'] ?? null,
+            );
+            foreach (User::role(Role::Admin->value)->get() as $admin) {
+                try {
+                    $admin->notify($notification);
+                } catch (\Throwable $e) {
+                    Log::error('catalog:sync-from-url: notify failed', ['user_id' => $admin->id, 'error' => $e->getMessage()]);
+                }
+            }
+            $this->warn('Каталог не обновляется дольше ' . $staleHours . ' ч — админы уведомлены.');
+        } catch (\Throwable $e) {
+            Log::error('catalog:sync-from-url: alert failed', ['error' => $e->getMessage()]);
+        }
+
+        return self::FAILURE;
     }
 
     private function rotateSnapshots($disk, string $dir): void
