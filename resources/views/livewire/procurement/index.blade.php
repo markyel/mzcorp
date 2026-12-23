@@ -667,7 +667,25 @@
                         </thead>
                         <tbody>
                             @foreach($plists as $l)
-                                @php $s = $l['stats'] ?? []; @endphp
+                                @php
+                                    $s = $l['stats'] ?? [];
+                                    // Поставщик загрузил файл и не подтвердил столбцы (YuanQi, 23.12.2026): строк и цен ещё нет,
+                                    // открывать нечего — показываем, на чём он остановился.
+                                    $draft = ($l['status'] ?? '') === 'mapped';
+                                    $lacks = (array) ($l['draft']['missing'] ?? []);
+                                    $draftWhy = in_array('item', $lacks, true) ? 'не распознан столбец с артикулом — поставщику нужно указать его вручную'
+                                        : (in_array('price', $lacks, true) ? 'не распознан столбец с ценой — поставщику нужно указать его вручную'
+                                            : 'столбцы распознаны, поставщику осталось нажать «Подтвердить»');
+                                @endphp
+                                @if($draft)
+                                    <tr wire:key="qppl-{{ $l['id'] }}" class="border-t border-border-subtle">
+                                        <td class="py-1.5 pr-3">{{ $l['supplier_name'] ?? $l['supplier'] }}</td>
+                                        <td class="py-1.5 pr-3">{{ $l['file'] }}</td>
+                                        <td class="py-1.5 pr-3 text-fg-3">{{ \Illuminate\Support\Carbon::parse($l['uploaded_at'])->timezone(config('app.timezone'))->format('d.m.Y H:i') }}</td>
+                                        <td class="py-1.5" colspan="3"><span class="text-amber-700 font-medium">Не подтверждён поставщиком</span><span class="text-fg-3"> · {{ $draftWhy }}</span></td>
+                                    </tr>
+                                    @continue
+                                @endif
                                 <tr wire:key="qppl-{{ $l['id'] }}" class="border-t border-border-subtle cursor-pointer hover:bg-hover {{ $openPriceList === $l['id'] ? 'bg-surface-2' : '' }}" wire:click="$set('openPriceList', {{ $l['id'] }})">
                                     <td class="py-1.5 pr-3">{{ $l['supplier_name'] ?? $l['supplier'] }}</td>
                                     <td class="py-1.5 pr-3">{{ $l['file'] }}</td>
