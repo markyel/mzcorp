@@ -583,7 +583,7 @@ class PriceOffers extends Component
      * Цена «на проверке» (разбор в QuoteParts не уверен) — решение менеджера: «Учесть» (с валютой, «это наша позиция»
      * или артикулом аналога) или «Не учитывать». Учтённая становится обычным предложением поставщика.
      *
-     * @param  array{currency?: ?string, as_item?: bool, part_number?: ?string}  $options
+     * @param  array{currency?: ?string, as_item?: bool, part_number?: ?string, without_part_number?: bool}  $options
      */
     public function decideCandidate(int $rfqRemoteId, int $candidateId, string $action, array $options, QuotePartsRfqService $rfqs): void
     {
@@ -597,6 +597,7 @@ class PriceOffers extends Component
             'currency' => isset($options['currency']) ? mb_strtoupper(trim((string) $options['currency'])) : null,
             'as_item' => ! empty($options['as_item']) ? true : null,
             'part_number' => isset($options['part_number']) ? trim((string) $options['part_number']) : null,
+            'without_part_number' => ! empty($options['without_part_number']) ? true : null,
         ], fn ($v) => $v !== null && $v !== '');
         try {
             $rfqs->decideCandidate($rfq, $candidateId, $action === 'accept', $opts, auth()->user());

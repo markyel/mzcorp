@@ -23,9 +23,11 @@
             @elseif(($c['needs'] ?? null) === 'part_number')
                 <button type="button" class="pa-btn pa-btn-secondary" title="Поставщик предлагает именно запрошенную деталь — учесть как оригинал"
                         x-on:click="$wire.decideCandidate({{ (int) $rfqRemoteId }}, {{ (int) $c['id'] }}, 'accept', { as_item: true })">Это наша позиция</button>
-                <input type="text" x-model="pn" placeholder="артикул аналога" style="font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; width: 150px;">
-                <button type="button" class="pa-btn pa-btn-secondary" x-bind:disabled="! pn.trim()"
-                        x-on:click="$wire.decideCandidate({{ (int) $rfqRemoteId }}, {{ (int) $c['id'] }}, 'accept', { part_number: pn })">Учесть как {{ $kindLabel }}</button>
+                {{-- Артикул необязателен (EVE, M14598, 23.12.2026: «Equivalent replacement: USD 71.25/pc» — кнопка молча
+                     не нажималась без артикула): пустой — предложение «артикул не назван, уточнить перед заказом». --}}
+                <input type="text" x-model="pn" placeholder="артикул аналога, если знаете" style="font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; width: 190px;">
+                <button type="button" class="pa-btn pa-btn-secondary" title="Отдельным предложением рядом с оригиналом; без артикула — с пометкой «уточнить перед заказом»"
+                        x-on:click="$wire.decideCandidate({{ (int) $rfqRemoteId }}, {{ (int) $c['id'] }}, 'accept', pn.trim() ? { part_number: pn } : { without_part_number: true })">Учесть как {{ $kindLabel }}</button>
             @else
                 <button type="button" class="pa-btn pa-btn-secondary" @disabled($prices === '')
                         x-on:click="$wire.decideCandidate({{ (int) $rfqRemoteId }}, {{ (int) $c['id'] }}, 'accept', {})">Учесть</button>
