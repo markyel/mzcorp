@@ -71,6 +71,17 @@
                 <span class="pa-dim">@if($last)· {{ $last->supplier_name_1c }}{{ $last->priced_at ? ', '.$last->priced_at->format('d.m.Y') : '' }}@elseif($it['purchase'] === null)закупок не было@endif</span>
             </span>
         </div>
+        {{-- «Прекратить сбор» (23.12.2026): ответили или отказали все, а в 1С переносить нечего — позиция отработана без
+             выгрузки. Колонка всегда есть (пустая — без кнопки), чтобы «+ В выгрузку» стояла над колонкой решений. --}}
+        <div class="pa-head-stop">
+            @if($this->requestId === null && in_array($section, ['new', 'ready', 'wait'], true) && ! ($section === 'wait' && $status === 'refused'))
+                <button type="button" class="pa-stop" wire:click="stopCollection(@js($it['sku']))" wire:loading.attr="disabled"
+                        wire:confirm="Прекратить сбор цен по {{ $it['sku'] }}? В 1С ничего не выгружается, позиция уйдёт из списка и вернётся, если придёт новое предложение."
+                        title="Прекратить сбор — работа с поставщиками по позиции завершена, в 1С ничего не переносим" aria-label="Прекратить сбор">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+                </button>
+            @endif
+        </div>
         <div class="pa-head-side">
             {{-- Отказали все — убрать из «Актуализации цен»; вернётся с предложением или новым запросом. --}}
             @if($this->requestId === null && $section === 'wait' && $status === 'refused')
@@ -99,12 +110,12 @@
 
     @if($section === 'new' && $pos?->closed_at)
         @php $co = $pos->closed_offer ?? []; @endphp
-        <div class="pa-reopen">Работа завершена {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}. Пришло новое предложение — решите, менять ли поставщика, и выгрузите снова.</div>
+        <div class="pa-reopen">Работа завершена {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? ' — сбор прекращён без выгрузки в 1С' : '' }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}. Пришло новое предложение — решите, менять ли поставщика, и выгрузите снова.</div>
     @endif
     @if($section === 'closed' && $pos?->closed_at)
         @php $co = $pos->closed_offer ?? []; @endphp
         <div class="pa-reopen" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <span style="flex: 1; min-width: 240px">Сбор цен завершён {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
+            <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
             <button type="button" wire:click="reopen('{{ $it['sku'] }}')" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary">Вернуть в работу</button>
         </div>
     @endif

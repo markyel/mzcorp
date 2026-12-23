@@ -1765,6 +1765,21 @@ class PriceOffers extends Component
         $this->forget();
     }
 
+    /** «Прекратить сбор» у позиции: работа с поставщиками завершена, в 1С ничего не переносим. */
+    public function stopCollection(string $sku, PriceActualizationService $service): void
+    {
+        $it = $this->screenItems()->firstWhere('sku', $sku);
+        if ($it === null) {
+            $this->dispatch('toast', type: 'error', message: 'Позиция не найдена — обновите страницу.');
+
+            return;
+        }
+        $service->stop($sku, $it['cid'] ? (int) $it['cid'] : null, auth()->user());
+        $this->exportNote = null;
+        $this->forget();
+        $this->dispatch('toast', type: 'success', message: $sku.': сбор цен прекращён, в 1С ничего не выгружено. Вернётся, если придёт новое предложение.');
+    }
+
     /** «Убрать, где отказали все» — все такие позиции раздела «Ждём ответа и отказы» (по фильтру «Чьи запросы»). */
     public function closeAllRefused(PriceActualizationService $service): void
     {

@@ -217,6 +217,27 @@ class PriceActualizationService
     /** Пометка позиции, убранной из «Актуализации цен» потому, что отказали все. */
     public const REFUSED = 'отказали все';
 
+    /** Пометка позиции, по которой сбор цен прекращён без выгрузки в 1С. */
+    public const STOPPED = 'сбор прекращён без выгрузки';
+
+    /**
+     * «Прекратить сбор» (23.12.2026, заказчик): поставщики ответили или все отказали, а переносить в 1С нечего —
+     * работа с поставщиками по позиции завершена без файла выгрузки и без закупочного решения. Позиция уходит из
+     * «Актуализации цен» (и из чьего-то списка выгрузки), вернётся с новым предложением; «Вернуть в работу» — поиском.
+     */
+    public function stop(string $sku, ?int $catalogItemId, User $by): void
+    {
+        PricePosition::query()->updateOrCreate(['sku' => $sku], [
+            'catalog_item_id' => $catalogItemId,
+            'in_export_at' => null,
+            'in_export_by_user_id' => null,
+            'closed_at' => now(),
+            'closed_by_user_id' => $by->id,
+            'closed_offer' => ['reason' => self::STOPPED],
+        ]);
+        \Illuminate\Support\Facades\Log::info('Price collection stopped', ['sku' => $sku, 'by' => $by->id]);
+    }
+
     /**
      * Закупочное решение (12.11.2026): цена «Закупаем здесь», выгруженная в 1С с завершением сбора цен, — в журнал.
      * Следующая цена позиции сравнивается с ним («Результаты» раздела QuoteParts).
