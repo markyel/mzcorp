@@ -71,39 +71,46 @@
                 <span class="pa-dim">@if($last)· {{ $last->supplier_name_1c }}{{ $last->priced_at ? ', '.$last->priced_at->format('d.m.Y') : '' }}@elseif($it['purchase'] === null)закупок не было@endif</span>
             </span>
         </div>
-        {{-- «Прекратить сбор» (23.12.2026): ответили или отказали все, а в 1С переносить нечего — позиция отработана без
-             выгрузки. Колонка всегда есть (пустая — без кнопки), чтобы «+ В выгрузку» стояла над колонкой решений. --}}
-        <div class="pa-head-stop">
-            @if($this->requestId === null && in_array($section, ['new', 'ready', 'wait'], true) && ! ($section === 'wait' && $status === 'refused'))
-                <button type="button" class="pa-stop" wire:click="stopCollection(@js($it['sku']))" wire:loading.attr="disabled"
-                        wire:confirm="Прекратить сбор цен по {{ $it['sku'] }}? В 1С ничего не выгружается, позиция уйдёт из списка и вернётся, если придёт новое предложение."
-                        title="Прекратить сбор — работа с поставщиками по позиции завершена, в 1С ничего не переносим" aria-label="Прекратить сбор">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
-                </button>
-            @endif
-        </div>
+        @php
+            // «Прекратить сбор» (23.12.2026): ответили или отказали все, а в 1С переносить нечего — позиция отработана без
+            // выгрузки. В одном ряду с «+ В выгрузку» (отдельной колонкой по центру шапки съезжала от неё, 23.12).
+            $canStop = $this->requestId === null && in_array($section, ['new', 'ready', 'wait'], true) && ! ($section === 'wait' && $status === 'refused');
+            // В «Ждём» — только когда выбрана цена из письма: такая позиция в «Готово» не попадает (готовность считает QuoteParts).
+            // В карточке заявки «+ В выгрузку» нет: выгружает её нижняя полоса (PriceOffers::$requestId).
+            $showExport = $this->requestId === null && (! in_array($section, ['wait', 'closed'], true) || ($section === 'wait' && is_string($chosen))) && ($it['ckey'] ?? $it['cid']);
+            $mine = $showExport && $pos?->inExportOf(auth()->id());
+        @endphp
         <div class="pa-head-side">
             {{-- Отказали все — убрать из «Актуализации цен»; вернётся с предложением или новым запросом. --}}
             @if($this->requestId === null && $section === 'wait' && $status === 'refused')
                 <button type="button" wire:click="closeRefused(@js($it['sku']))" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary" style="height: 26px"
                         title="Все спрошенные поставщики отказали — убрать позицию из «Актуализации цен». Вернётся, если придёт предложение или её запросят снова.">Убрать · отказали все</button>
             @endif
-            {{-- В «Ждём» — только когда выбрана цена из письма: такая позиция в «Готово» не попадает (готовность считает QuoteParts). --}}
-            {{-- В карточке заявки «+ В выгрузку» нет: выгружает её нижняя полоса (PriceOffers::$requestId). --}}
-            @if($this->requestId === null && (! in_array($section, ['wait', 'closed'], true) || ($section === 'wait' && is_string($chosen))) && ($it['ckey'] ?? $it['cid']))
-                @if($pos?->inExportOf(auth()->id()))
-                    <span class="pa-export is-in">
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>{{ $pos->exported_at ? 'выгружено '.$pos->exported_at->timezone($tz)->format('d.m H:i') : 'в выгрузке 1С' }}</span>
-                    <button type="button" wire:click="removeFromExport('{{ $it['sku'] }}')" class="pa-btn pa-btn-link" style="align-self: flex-end; height: 20px">убрать</button>
-                @else
-                    {{-- В списке выгрузки коллеги: выгрузит он; «+ В выгрузку» перенесёт позицию в мой список. --}}
-                    @if($pos?->in_export_at)
-                        <span class="pa-dim" style="font-size: 12px; align-self: flex-end">в выгрузке у {{ $pos->inExportBy?->name ?? 'коллеги' }}</span>
+            {{-- В списке выгрузки коллеги: выгрузит он; «+ В выгрузку» перенесёт позицию в мой список. --}}
+            @if($showExport && ! $mine && $pos?->in_export_at)
+                <span class="pa-dim" style="font-size: 12px; align-self: flex-end">в выгрузке у {{ $pos->inExportBy?->name ?? 'коллеги' }}</span>
+            @endif
+            @if($canStop || $showExport)
+                <div class="pa-side-row">
+                    @if($canStop)
+                        <button type="button" class="pa-stop" wire:click="stopCollection(@js($it['sku']))" wire:loading.attr="disabled"
+                                wire:confirm="Прекратить сбор цен по {{ $it['sku'] }}? В 1С ничего не выгружается, позиция уйдёт из списка и вернётся, если придёт новое предложение."
+                                title="Прекратить сбор — работа с поставщиками по позиции завершена, в 1С ничего не переносим" aria-label="Прекратить сбор">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/></svg>
+                        </button>
                     @endif
-                    <button type="button" @if($chosen) wire:click="addToExport('{{ $it['sku'] }}')" wire:loading.attr="disabled" @else disabled @endif class="pa-export"
-                            title="{{ ! $chosen ? 'Сначала выберите предложение — «Закупаем здесь»' : ($pos?->in_export_at ? 'Перенести в мою выгрузку 1С — из списка '.($pos->inExportBy?->name ?? 'коллеги') : 'Добавить в мою выгрузку 1С: все цены позиции, выбранная — «закупаем здесь»') }}">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>В выгрузку</button>
-                @endif
+                    @if($mine)
+                        <span class="pa-export is-in">
+                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>{{ $pos->exported_at ? 'выгружено '.$pos->exported_at->timezone($tz)->format('d.m H:i') : 'в выгрузке 1С' }}</span>
+                    @elseif($showExport)
+                        <button type="button" @if($chosen) wire:click="addToExport('{{ $it['sku'] }}')" wire:loading.attr="disabled" @else disabled @endif class="pa-export"
+                                title="{{ ! $chosen ? 'Сначала выберите предложение — «Закупаем здесь»' : ($pos?->in_export_at ? 'Перенести в мою выгрузку 1С — из списка '.($pos->inExportBy?->name ?? 'коллеги') : 'Добавить в мою выгрузку 1С: все цены позиции, выбранная — «закупаем здесь»') }}">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>В выгрузку</button>
+                    @endif
+                </div>
+            @endif
+            @if($mine)
+                <button type="button" wire:click="removeFromExport('{{ $it['sku'] }}')" class="pa-btn pa-btn-link" style="align-self: flex-end; height: 20px">убрать</button>
             @endif
         </div>
     </div>
