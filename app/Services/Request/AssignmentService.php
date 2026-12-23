@@ -183,7 +183,11 @@ class AssignmentService
             // такие приходят от торгующих между собой контор по одному
             // конечному объекту, и разбирать их дважды разным людям — двойная
             // работа и два разных ответа одному и тому же спросу.
-            $twin = $this->pickTwinManager($request, $managers);
+            // Только среди тех, у кого сейчас рабочие часы (никого — среди всех): близнец ушёл Румянцеву в 16:43
+            // при графике 08–16 (MZ2026-06805, 23.12.2026) — вне часов менеджера заявка идёт в общий поток.
+            $segment = app(WorkingHoursService::class)->segment($managers);
+            $onDuty = $segment['duty']->isNotEmpty() ? $segment['duty'] : $managers;
+            $twin = $this->pickTwinManager($request, $onDuty);
             if ($twin) {
                 return $this->commit(
                     $request,
@@ -199,8 +203,7 @@ class AssignmentService
 
             // Общий поток — тем, у кого сейчас рабочие часы (никого — всем); «поровну» внутри отрезка дня с тем же
             // составом работающих (WorkingHoursService, решение заказчика 15.12.2026).
-            $segment = app(WorkingHoursService::class)->segment($managers);
-            $share = $this->pickProportionalManager($segment['duty']->isNotEmpty() ? $segment['duty'] : $managers, $segment['ranges']);
+            $share = $this->pickProportionalManager($onDuty, $segment['ranges']);
             $manager = $share['user'] ?? null;
             $reason = $share
                 ? 'auto_proportional:'.json_encode(
