@@ -9,6 +9,7 @@ use App\Services\Catalog\CatalogSearchService;
 use App\Services\Catalog\IdentificationHintService;
 use App\Services\Catalog\RequestItemEditor;
 use App\Services\Kb\PositionSlotResolver;
+use App\Services\Request\ClarificationQuestionText;
 use App\Services\Supplier\RequestItemEnglishName;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
@@ -201,8 +202,9 @@ class PositionPanel extends Component
     {
         $item = $this->item;
         $known = $ask = [];
-        $add = function (string $key, string $label, string $question) use (&$ask) {
-            $ask[mb_strtolower($label)] ??= ['key' => $key, 'label' => $label, 'question' => $question];
+        $add = function (string $key, string $label, string $question) use (&$ask, $item) {
+            // Текст — ровно тот, что ляжет в черновик: по нему кнопка видна нажатой и убирает вопрос.
+            $ask[mb_strtolower($label)] ??= ['key' => $key, 'label' => $label, 'question' => ClarificationQuestionText::resolve($item, $question, $label)];
         };
         foreach ((array) (($item->quality_assessment_payload ?? [])['catalog_missing']['items'] ?? []) as $i => $m) {
             $options = array_slice((array) ($m['options'] ?? []), 0, 10);

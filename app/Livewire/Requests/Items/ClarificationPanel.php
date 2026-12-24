@@ -7,6 +7,7 @@ use App\Models\ClarificationQuestion;
 use App\Models\Request as RequestModel;
 use App\Models\RequestItem;
 use App\Services\Mail\EmailDraftService;
+use App\Services\Request\ClarificationQuestionText;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
@@ -89,40 +90,7 @@ class ClarificationPanel extends Component
         ?string $template = null,
         ?string $itemName = null,
     ): void {
-        $tpl = trim((string) $template);
-        if ($tpl === '') {
-            // Fallback по label: «Уточните <label>».
-            $tpl = $slotLabel
-                ? sprintf('Уточните, пожалуйста: %s.', mb_strtolower($slotLabel))
-                : 'Уточните, пожалуйста, эту позицию.';
-        }
-        // Подстановка плейсхолдеров KB-шаблона. Источник истины ключей —
-        // QuestionGenerationService::generate(): position_number, item_name,
-        // brand, category_name. Раньше резолвили только {name}/{item} —
-        // остальные ключи (особенно {position_number}) улетали в письмо
-        // литералом. Здесь резолвим из RequestItem на лету; неизвестные/
-        // пустые ключи заменяем на пустую строку, чтобы placeholder не
-        // оказался в исходящем письме.
-        $item = RequestItem::find($itemId);
-        $resolvedItemName = $itemName !== null && $itemName !== ''
-            ? $itemName
-            : (string) ($item->parsed_name ?? '');
-        $tpl = strtr($tpl, [
-            '{position_number}' => (string) ($item->position ?? ''),
-            '{item_name}' => $resolvedItemName,
-            '{name}' => $resolvedItemName,
-            '{item}' => $resolvedItemName,
-            '{brand}' => (string) ($item->parsed_brand ?? ''),
-            '{category_name}' => (string) ($item?->kbCategory?->name ?? $item?->category ?? ''),
-        ]);
-
-        // Safety net: если KB-шаблон содержит неизвестный плейсхолдер
-        // (новый ключ, не описанный выше) — удалить его, чтобы литерал
-        // вида «{xxx}» НИКОГДА не уехал в письмо клиенту. Заодно сжимаем
-        // double-spaces, которые могут остаться после удаления.
-        $tpl = (string) preg_replace('/\{[a-zA-Z_][a-zA-Z0-9_]*\}/u', '', $tpl);
-        $tpl = (string) preg_replace('/[ \t]{2,}/u', ' ', $tpl);
-        $tpl = trim($tpl);
+        $tpl = ClarificationQuestionText::resolve(RequestItem::find($itemId), $template, $slotLabel, $itemName);
 
         $current = trim((string) ($this->perItem[$itemId] ?? ''));
         $this->perItem[$itemId] = $current === ''
@@ -137,6 +105,22 @@ class ClarificationPanel extends Component
             && ! str_starts_with($slotKey, 'quick:')
             && ! str_starts_with($slotKey, 'type:')) {
             $this->perItemSlotKey[$itemId] = $slotKey;
+        }
+    }
+
+    /** Кнопку вопроса отжали: убираем только его, другие вопросы и дописанное менеджером остаются. */
+    #[On('clarification-remove-slot-question')]
+    public function removeSlotQuestion(int $itemId, ?string $slotKey = null, ?string $question = null): void
+    {
+        $rest = ClarificationQuestionText::without((string) ($this->perItem[$itemId] ?? ''), trim((string) $question));
+        if ($rest === '') {
+            $this->clearItemQuestion($itemId);
+
+            return;
+        }
+        $this->perItem[$itemId] = $rest;
+        if ($slotKey !== null && ($this->perItemSlotKey[$itemId] ?? null) === $slotKey) {
+            unset($this->perItemSlotKey[$itemId]);
         }
     }
 

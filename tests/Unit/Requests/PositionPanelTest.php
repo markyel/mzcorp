@@ -9,6 +9,7 @@ use App\Models\RequestItem;
 use App\Models\User;
 use App\Services\Catalog\CatalogEmbeddingService;
 use App\Services\Catalog\RequestItemEditor;
+use App\Services\Request\ClarificationQuestionText;
 use App\Services\Request\PositionRowState;
 use App\Services\Supplier\RequestItemEnglishName;
 use App\Services\Supplier\SupplierDispatchService;
@@ -170,5 +171,28 @@ class PositionPanelTest extends TestCase
         Livewire::test(ClarificationPanel::class, ['requestId' => 5])
             ->call('setItemQuestion', 10, ' Какой цвет? ')->assertSet('perItem', [10 => 'Какой цвет?'])->assertDispatched('clarification-drafts')
             ->call('setItemQuestion', 10, '')->assertSet('perItem', []);
+    }
+
+    public function test_a_pressed_question_can_be_taken_back(): void
+    {
+        $ask = collect($this->panel()->instance()->questions()['ask'])->keyBy('label');
+        [$plate, $count] = [$ask['Фото шильдика'], $ask['Количество']];
+        $press = fn ($c, $a, $key) => $c->call('addSlotQuestion', 10, $key, $a['label'], $a['question']);
+        $c = Livewire::test(ClarificationPanel::class, ['requestId' => 5]);
+        $press($c, $plate, 'kb:plate');
+        $c->assertSet('perItem', [10 => $plate['question']], 'в черновике ровно текст кнопки');
+        $press($c, $count, 'quick:3');
+        $c->call('setItemQuestion', 10, $plate['question']." И дату выпуска.\n".$count['question'])
+            ->call('removeSlotQuestion', 10, 'kb:plate', $plate['question'])
+            ->assertSet('perItem', [10 => "И дату выпуска.\n".$count['question']])->assertSet('perItemSlotKey', [])
+            ->call('removeSlotQuestion', 10, 'kb:plate', $plate['question'])
+            ->assertSet('perItem', [10 => "И дату выпуска.\n".$count['question']])
+            ->call('setItemQuestion', 10, $count['question'])->call('removeSlotQuestion', 10, 'quick:3', $count['question'])->assertSet('perItem', []);
+    }
+
+    public function test_the_question_text_never_shows_a_placeholder(): void
+    {
+        $this->assertSame('Поз. 1 «Кнопка»: какой цвет?', ClarificationQuestionText::resolve($this->item(), 'Поз. {position_number} «{item_name}»:  {unknown} какой цвет?'));
+        $this->assertSame('Уточните, пожалуйста: цвет.', ClarificationQuestionText::resolve($this->item(), '', 'Цвет'));
     }
 }

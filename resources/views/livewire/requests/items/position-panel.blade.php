@@ -164,18 +164,34 @@
             @if($q['known'] !== [])<span class="pos-hint">Уже известно: {{ implode(' · ', $q['known']) }}</span>@endif
         </div>
         @if($can)
-            <div wire:ignore wire:key="ask-{{ md5(json_encode($q['ask'])) }}" x-data="{ all: false, asked: [], ask(i, a) { if (this.asked.includes(i)) return; this.asked.push(i); Livewire.dispatch('clarification-add-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, slotLabel: a.label, template: a.question, itemName: null }); } }"
-                 x-effect="if (! (drafts[{{ $itemId }}] ?? '').trim()) asked = []" style="display: flex; flex-direction: column; gap: 8px">
+            <div wire:ignore wire:key="ask-{{ md5(json_encode($q['ask'])) }}" x-data="{
+                     all: false,
+                     draft() { return (drafts[{{ $itemId }}] ?? '').trim(); },
+                     asked(a) { return this.draft().includes(a.question); },
+                     {{-- Нажатая кнопка — вопрос уже в черновике; отжали — убираем только его, остальной текст остаётся. --}}
+                     toggle(a) {
+                         const text = this.draft();
+                         if (this.asked(a)) {
+                             drafts[{{ $itemId }}] = text.replace(a.question, () => '').split('\n').map(l => l.trim()).filter(l => l !== '').join('\n');
+                             Livewire.dispatch('clarification-remove-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, question: a.question });
+                         } else {
+                             drafts[{{ $itemId }}] = text === '' ? a.question : text + '\n' + a.question;
+                             Livewire.dispatch('clarification-add-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, slotLabel: a.label, template: a.question, itemName: null });
+                         }
+                     },
+                 }" style="display: flex; flex-direction: column; gap: 8px">
                 <div style="display: flex; flex-wrap: wrap; gap: 6px">
                     @foreach($q['ask'] as $i => $a)
-                        <button type="button" class="pos-chip" :class="asked.includes({{ $i }}) && 'on'" @if($i >= $askShown) x-show="all" x-cloak @endif
-                                x-on:click="ask({{ $i }}, {{ \Illuminate\Support\Js::from($a) }})" title="{{ $a['question'] }}">{{ $a['label'] }}</button>
+                        @php $js = \Illuminate\Support\Js::from($a); @endphp
+                        <button type="button" class="pos-chip" :class="asked({{ $js }}) && 'on'" :aria-pressed="asked({{ $js }})"
+                                @if($i >= $askShown) x-show="all || asked({{ $js }})" x-cloak @endif
+                                x-on:click="toggle({{ $js }})" title="{{ $a['question'] }}">{{ $a['label'] }}<span x-show="asked({{ $js }})" x-cloak aria-hidden="true" style="margin-left: 7px; font-size: 15px; line-height: 1">×</span></button>
                     @endforeach
                     @if(count($q['ask']) > $askShown)
                         <button type="button" class="pos-link" style="font-size: 13px; padding: 4px 6px" x-show="! all" x-on:click="all = true">ещё {{ count($q['ask']) - $askShown }}</button>
                     @endif
                 </div>
-                <textarea class="pos-in" rows="2" maxlength="2000" aria-label="Вопрос клиенту по этой позиции" data-question="{{ $itemId }}" placeholder="Выберите, чего не хватает, или напишите свой вопрос"
+                <textarea class="pos-in" rows="2" style="field-sizing: content; min-height: 50px" maxlength="2000" aria-label="Вопрос клиенту по этой позиции" data-question="{{ $itemId }}" placeholder="Выберите, чего не хватает, или напишите свой вопрос"
                           x-model="drafts[{{ $itemId }}]" x-on:change="Livewire.dispatch('clarification-set-question', { itemId: {{ $itemId }}, text: $el.value })"></textarea>
             </div>
         @elseif($q['ask'] !== [])
