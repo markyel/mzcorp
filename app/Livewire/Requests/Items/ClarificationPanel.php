@@ -55,6 +55,9 @@ class ClarificationPanel extends Component
      */
     public array $perItemSlotKey = [];
 
+    /** Номер последней учтённой правки из раскрытой позиции: по нему страница отличает запоздалый ответ и не откатывает им текст. */
+    public int $draftSeq = 0;
+
     /** Общий вопрос (не привязан к конкретной позиции). */
     public string $generalQuestion = '';
 
@@ -89,13 +92,16 @@ class ClarificationPanel extends Component
         ?string $slotLabel = null,
         ?string $template = null,
         ?string $itemName = null,
+        ?int $seq = null,
     ): void {
+        $this->draftSeq = max($this->draftSeq, (int) $seq);
         $tpl = ClarificationQuestionText::resolve(RequestItem::find($itemId), $template, $slotLabel, $itemName);
 
+        // Тот же вопрос второй раз не пишем: нажатие могло прийти повторно (24.12.2026).
         $current = trim((string) ($this->perItem[$itemId] ?? ''));
-        $this->perItem[$itemId] = $current === ''
-            ? $tpl
-            : $current . "\n" . $tpl;
+        if (! str_contains($current, $tpl)) {
+            $this->perItem[$itemId] = $current === '' ? $tpl : $current . "\n" . $tpl;
+        }
 
         // Phase D: запоминаем target slot для последующего матчинга ответа.
         // 'free' / 'quick:*' — не дают надёжного target, оставляем существующий
@@ -108,26 +114,24 @@ class ClarificationPanel extends Component
         }
     }
 
-    /** Кнопку вопроса отжали: убираем только его, другие вопросы и дописанное менеджером остаются. */
+    /** Прежняя команда кнопки «убрать»: её шлют вкладки, открытые 24.12.2026 до обновления; без неё у них была бы ошибка. */
     #[On('clarification-remove-slot-question')]
     public function removeSlotQuestion(int $itemId, ?string $slotKey = null, ?string $question = null): void
     {
-        $rest = ClarificationQuestionText::without((string) ($this->perItem[$itemId] ?? ''), trim((string) $question));
-        if ($rest === '') {
-            $this->clearItemQuestion($itemId);
-
-            return;
-        }
-        $this->perItem[$itemId] = $rest;
-        if ($slotKey !== null && ($this->perItemSlotKey[$itemId] ?? null) === $slotKey) {
-            unset($this->perItemSlotKey[$itemId]);
-        }
+        $this->setItemQuestion($itemId, ClarificationQuestionText::without((string) ($this->perItem[$itemId] ?? ''), trim((string) $question)), $slotKey);
     }
 
-    /** Менеджер поправил текст вопроса в раскрытой позиции (PositionPanel); пустой — вопрос убран. */
+    /**
+     * Текст вопроса из раскрытой позиции (PositionPanel) целиком: менеджер поправил его или отжал кнопку ($dropSlot —
+     * чей вопрос убран); пустой — вопроса нет. Целиком, а не «убери строку»: повтор и старая вкладка дают тот же итог.
+     */
     #[On('clarification-set-question')]
-    public function setItemQuestion(int $itemId, ?string $text = null): void
+    public function setItemQuestion(int $itemId, ?string $text = null, ?string $dropSlot = null, ?int $seq = null): void
     {
+        $this->draftSeq = max($this->draftSeq, (int) $seq);
+        if ($dropSlot !== null && ($this->perItemSlotKey[$itemId] ?? null) === $dropSlot) {
+            unset($this->perItemSlotKey[$itemId]);
+        }
         $text = mb_substr(trim((string) $text), 0, 2000);
         if ($text === '') {
             $this->clearItemQuestion($itemId);
@@ -501,7 +505,7 @@ class ClarificationPanel extends Component
             && ! $user->hasRole('secretary');
 
         // Список позиций показывает «вопрос в черновике» и сам текст — у раскрытой позиции.
-        $this->dispatch('clarification-drafts', drafts: $this->perItem);
+        $this->dispatch('clarification-drafts', drafts: $this->perItem, seq: $this->draftSeq);
 
         return view('livewire.requests.items.clarification-panel', [
             'request' => $request,

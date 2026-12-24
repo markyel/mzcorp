@@ -2318,13 +2318,14 @@
                             @php ob_start(); @endphp
                             <div style="position:relative" wire:key="positions-list-{{ $req->id }}"
                                  data-gallery="{{ json_encode($positionsGallery, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}"
-                                 x-on:clarification-drafts.window="setDrafts($event.detail.drafts)"
+                                 x-on:clarification-drafts.window="setDrafts($event.detail.drafts, $event.detail.seq)"
                                  x-on:position-opened.window="reveal($event.detail.id)"
                                  x-data="{
                                      selected: [],
                                      filter: 'all',
                                      find: '',
                                      drafts: {},
+                                     sent: 0,
                                      rowMenuOpen: false,
                                      rowMenu: { id: null, flags: '', article: '', label: '', top: 0, right: 0 },
                                      shown(el) {
@@ -2334,7 +2335,9 @@
                                      none() {
                                          return (this.filter !== 'all' || this.find.trim() !== '') && ! [...document.querySelectorAll('[data-pos]')].some(el => this.shown(el));
                                      },
-                                     setDrafts(list) {
+                                     setDrafts(list, seq) {
+                                         {{-- Ответ на прежнюю правку, а новая уже отправлена: её ответ придёт следом. --}}
+                                         if (seq < this.sent) return;
                                          {{-- Текст, который сейчас набирают, ответом сервера не затираем. --}}
                                          const typing = document.activeElement?.dataset?.question;
                                          const next = Array.isArray(list) ? {} : { ...list };

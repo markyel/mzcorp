@@ -167,16 +167,17 @@
             <div wire:ignore wire:key="ask-{{ md5(json_encode($q['ask'])) }}" x-data="{
                      all: false,
                      draft() { return (drafts[{{ $itemId }}] ?? '').trim(); },
+                     seq() { return this.sent === undefined ? null : ++this.sent; },
                      asked(a) { return this.draft().includes(a.question); },
                      {{-- Нажатая кнопка — вопрос уже в черновике; отжали — убираем только его, остальной текст остаётся. --}}
                      toggle(a) {
                          const text = this.draft();
                          if (this.asked(a)) {
-                             drafts[{{ $itemId }}] = text.replace(a.question, () => '').split('\n').map(l => l.trim()).filter(l => l !== '').join('\n');
-                             Livewire.dispatch('clarification-remove-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, question: a.question });
+                             drafts[{{ $itemId }}] = text.replaceAll(a.question, () => '').split('\n').map(l => l.trim()).filter(l => l !== '').join('\n');
+                             Livewire.dispatch('clarification-set-question', { itemId: {{ $itemId }}, text: drafts[{{ $itemId }}], dropSlot: a.key, seq: this.seq() });
                          } else {
                              drafts[{{ $itemId }}] = text === '' ? a.question : text + '\n' + a.question;
-                             Livewire.dispatch('clarification-add-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, slotLabel: a.label, template: a.question, itemName: null });
+                             Livewire.dispatch('clarification-add-slot-question', { itemId: {{ $itemId }}, slotKey: a.key, slotLabel: a.label, template: a.question, itemName: null, seq: this.seq() });
                          }
                      },
                  }" style="display: flex; flex-direction: column; gap: 8px">
@@ -192,7 +193,7 @@
                     @endif
                 </div>
                 <textarea class="pos-in" rows="2" style="field-sizing: content; min-height: 50px" maxlength="2000" aria-label="Вопрос клиенту по этой позиции" data-question="{{ $itemId }}" placeholder="Выберите, чего не хватает, или напишите свой вопрос"
-                          x-model="drafts[{{ $itemId }}]" x-on:change="Livewire.dispatch('clarification-set-question', { itemId: {{ $itemId }}, text: $el.value })"></textarea>
+                          x-model="drafts[{{ $itemId }}]" x-on:change="Livewire.dispatch('clarification-set-question', { itemId: {{ $itemId }}, text: $el.value, seq: seq() })"></textarea>
             </div>
         @elseif($q['ask'] !== [])
             <div class="pos-hint">Не хватает: {{ implode(' · ', array_slice(array_column($q['ask'], 'label'), 0, $askShown)) }}</div>

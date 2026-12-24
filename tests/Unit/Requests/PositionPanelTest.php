@@ -190,6 +190,15 @@ class PositionPanelTest extends TestCase
             ->call('setItemQuestion', 10, $count['question'])->call('removeSlotQuestion', 10, 'quick:3', $count['question'])->assertSet('perItem', []);
     }
 
+    public function test_pressing_the_same_question_again_never_doubles_it(): void
+    {
+        Livewire::test(ClarificationPanel::class, ['requestId' => 5])
+            ->call('addSlotQuestion', 10, 'kb:color', 'Цвет', 'Какой цвет?')->call('addSlotQuestion', 10, 'kb:color', 'Цвет', 'Какой цвет?')
+            ->assertSet('perItem', [10 => 'Какой цвет?'])
+            ->call('setItemQuestion', 10, 'И фото.', 'kb:color')->assertSet('perItem', [10 => 'И фото.'])->assertSet('perItemSlotKey', []);
+        $this->assertSame('И фото.', ClarificationQuestionText::without("Какой цвет?\nКакой цвет?\nИ фото.", 'Какой цвет?'), 'накопившиеся повторы уходят разом');
+    }
+
     public function test_the_question_text_never_shows_a_placeholder(): void
     {
         $this->assertSame('Поз. 1 «Кнопка»: какой цвет?', ClarificationQuestionText::resolve($this->item(), 'Поз. {position_number} «{item_name}»:  {unknown} какой цвет?'));

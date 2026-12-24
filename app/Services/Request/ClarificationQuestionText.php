@@ -42,12 +42,10 @@ class ClarificationQuestionText
     /** Убрать вопрос из черновика; остальное — другие вопросы и дописанное менеджером — остаётся. */
     public static function without(string $draft, string $question): string
     {
-        $at = $question === '' ? false : mb_strpos($draft, $question);
-        if ($at === false) {
+        if ($question === '' || ! str_contains($draft, $question)) {
             return trim($draft);
         }
-        $rest = mb_substr($draft, 0, $at).mb_substr($draft, $at + mb_strlen($question));
 
-        return implode("\n", array_filter(array_map('trim', explode("\n", $rest)), fn ($line) => $line !== ''));
+        return implode("\n", array_filter(array_map('trim', explode("\n", str_replace($question, '', $draft))), fn ($line) => $line !== ''));
     }
 }
