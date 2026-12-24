@@ -130,6 +130,10 @@
         </div>
     @endif
 
+    @if($section === 'closed' && ! $pos?->closed_at)
+        <div class="pa-reopen">Сейчас не в работе{{ $it['at'] ? ': последний ответ или запрос — '.$it['at']->timezone($tz)->format('d.m.Y') : '' }}. Сбор цен по позиции не завершали.</div>
+    @endif
+
     @if($card)
         <div class="pa-card">
             @include('livewire.catalog._catalog-item-detail', ['cat' => $card['cat'], 'pc' => $card['pc'], 'iqp' => null, 'canIqot' => false, 'allowIqotAnalyze' => false, 'supplyHistoryOpen' => true])
@@ -199,14 +203,18 @@
                 <div class="pa-col">
                     <div class="pa-who"><span class="pa-sup">{{ $d['supplier'] }}</span><span class="pa-pill pa-pill-over">отказ</span></div>
                     <span class="pa-meta">{{ $d['at']?->timezone($tz)->format('d.m H:i') }} · отказ</span>
+                    @if(! empty($d['rfq_remote_id']))
                     <button type="button" wire:click="$dispatch('qp-thread-rfq', { rfqRemoteId: {{ (int) $d['rfq_remote_id'] }}, supplierKey: @js($d['key']), sku: @js($it['sku']) })" class="pa-link">✉ переписка</button>
+                    @endif
                 </div>
                 <div class="pa-col pa-price"><span class="pa-meta" style="font-size: 13px">цену не дал</span></div>
                 <div class="pa-col"></div>
                 <div class="pa-col">@if($d['reason'])<span class="pa-note">Поставщик: «{{ $d['reason'] }}»</span>@endif</div>
                 <div class="pa-col pa-decide">
+                    @if(! empty($d['rfq_remote_id']))
                     <button type="button" wire:click="$dispatch('qp-thread-rfq', { rfqRemoteId: {{ (int) $d['rfq_remote_id'] }}, supplierKey: @js($d['key']), sku: @js($it['sku']) })" class="pa-btn pa-btn-secondary" title="Переспросить или уточнить — ответ уйдёт в ветку запроса">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Написать</button>
+                    @endif
                 </div>
             </div>
             {{-- Отказал, но в том же письме цена «на проверке» (например, б/у вместо нового). Есть его предложение —

@@ -911,10 +911,11 @@ class PriceOffers extends Component
             ];
         });
 
-        if (($term = trim($this->q)) !== '') {
+        if (($term = $this->searchTerm()) !== '') {
             // M-артикул, к которому привязан черновик T-…, — тоже для поиска.
             $linked = \Illuminate\Support\Facades\DB::table('price_draft_skus')->whereIn('draft_code', $rows->pluck('sku')->unique())->pluck('sku', 'draft_code');
-            $rows = $rows->filter(fn ($r) => mb_stripos(implode(' ', [
+            $drafts = $this->searchedDrafts;
+            $rows = $rows->filter(fn ($r) => in_array((string) $r['sku'], $drafts, true) || mb_stripos(implode(' ', [
                 $r['sku'], $linked[$r['sku']] ?? null, $r['name'], $r['supplier'], $r['rfq_tag'], $r['request']?->internal_code, ...$extra($r),
             ]), $term) !== false);
         }
@@ -1309,9 +1310,31 @@ class PriceOffers extends Component
         })->values();
     }
 
+    /** Поиск — M-артикул целиком (и с русской «М»): тогда показываем и архив позиции (archiveOf). */
+    public function searchedSku(): ?string
+    {
+        return \App\Services\QuoteParts\PriceDraftSkuService::normalize($this->q);
+    }
+
+    /** @return list<string> коды T-…, под которыми искомую позицию спрашивали до привязки к карточке */
+    #[Computed]
+    public function searchedDrafts(): array
+    {
+        $id = ($sku = $this->searchedSku()) !== null ? CatalogItem::query()->where('sku', $sku)->value('id') : null;
+
+        return $id === null ? [] : \App\Models\RequestItem::query()->where('catalog_item_id', $id)->whereNotNull('quoteparts_code')->pluck('quoteparts_code')
+            ->merge(QuotePartsOffer::query()->where('catalog_item_id', $id)->where('sku', '!=', $sku)->pluck('sku'))
+            ->map(fn ($c) => (string) $c)->filter(fn ($c) => str_starts_with($c, 'T-'))->unique()->values()->all();
+    }
+
+    private function searchTerm(): string
+    {
+        return $this->searchedSku() ?? trim($this->q);
+    }
+
     private function query()
     {
-        $term = trim($this->q);
+        $term = $this->searchTerm();
 
         return QuotePartsOffer::query()
             ->with(['catalogItem:id,sku,name,brand,price,purchase_price,is_price_actual', 'request:id,internal_code,client_name,subject,assigned_user_id', 'request.assignedUser:id,name'])
@@ -1320,7 +1343,8 @@ class PriceOffers extends Component
                 ->orWhere('supplier_name', 'ilike', '%'.$term.'%')
                 ->orWhere('part_number', 'ilike', '%'.$term.'%')
                 ->orWhere('rfq_tag', 'ilike', '%'.$term.'%')
-                ->orWhereHas('catalogItem', fn ($c) => $c->where('name', 'ilike', '%'.$term.'%'))
+                // И по артикулу карточки: предложение осталось под кодом T-…, а на экране оно у M-артикула (M09562, 24.12.2026).
+                ->orWhereHas('catalogItem', fn ($c) => $c->where('name', 'ilike', '%'.$term.'%')->orWhere('sku', 'ilike', '%'.$term.'%'))
                 ->orWhereHas('request', fn ($r) => $r->where('internal_code', 'ilike', '%'.$term.'%'))
                 // Черновик T-… с M-артикулом: ищется и по нему (17.11.2026: по M34826 не находился T-1RHLOU).
                 ->orWhereIn('sku', \Illuminate\Support\Facades\DB::table('price_draft_skus')->where('sku', 'ilike', '%'.$term.'%')->select('draft_code'))))
@@ -1870,6 +1894,9 @@ class PriceOffers extends Component
     #[Computed]
     public function closedItems(): Collection
     {
+        if (($sku = $this->searchedSku()) !== null) {
+            return $this->archiveOf($sku);
+        }
         $closed = $this->closedPositions;
         if (trim($this->q) === '' || $closed->isEmpty()) {
             return collect();
@@ -1883,6 +1910,56 @@ class PriceOffers extends Component
         $declines = $this->allDeclines->whereIn('sku', $closed->keys()->all());
 
         return $this->byAuthor($this->itemsFrom($rows, $declines)->reject(fn ($it) => in_array($it['sku'], $shown, true))->values());
+    }
+
+    /**
+     * Архив позиции, которую ищут по M-артикулу: её нет ни в одном разделе — сбор завершён, ответы старше периода или
+     * окна, предложения истекли или заменены. Показываем всё, что есть, за всё время, в том числе спрошенное под кодом
+     * T-… до привязки к карточке (заказчик, 24.12.2026: M09562 с ценой ПромСнаба поиском не находилась).
+     *
+     * @return Collection<int, array<string, mixed>> ни одной или одна позиция
+     */
+    private function archiveOf(string $sku): Collection
+    {
+        $closed = $this->closedPositions->has($sku);
+        // В работе — не архив, даже если её скрывает фильтр раздела.
+        if ($this->newItems->contains('sku', $sku)
+            || (! $closed && ($this->readyItems->contains('sku', $sku) || $this->items->contains('sku', $sku)))
+            || ($closed && $this->waitItems->contains('sku', $sku))) {
+            return collect();
+        }
+        $card = CatalogItem::query()->where('sku', $sku)->first(['id', 'sku', 'name', 'price', 'purchase_price', 'is_price_actual']);
+        $codes = [$sku, ...$this->searchedDrafts];
+
+        // Чужие запросы прячет фильтр «Чьи запросы»; кто спрашивал давно, неизвестно — не прячем.
+        $authors = array_merge([], ...array_values(array_intersect_key($this->skuAuthors, array_flip($codes))));
+        if (($me = $this->authorId()) !== null && $authors !== [] && ! in_array($me, $authors, true)) {
+            return collect();
+        }
+
+        $own = ['sku' => $sku, 'cid' => $card?->id, 'name' => $card?->name, 'purchase' => $card?->purchase_price !== null ? (float) $card->purchase_price : null,
+            'sale' => $card?->price !== null ? (float) $card->price : null, 'actual' => (bool) ($card?->is_price_actual ?? false)];
+        $mine = fn (Collection $rows) => $rows->whereIn('sku', $codes)->map(fn ($r) => $own + $r)->values();
+
+        $offers = QuotePartsOffer::query()
+            ->with(['catalogItem:id,sku,name,brand,price,purchase_price,is_price_actual', 'request:id,internal_code,client_name,subject,assigned_user_id', 'request.assignedUser:id,name'])
+            ->where(fn ($q) => $q->whereIn('sku', $codes)->when($card !== null, fn ($w) => $w->orWhere('catalog_item_id', $card->id)))
+            ->orderByDesc('remote_updated_at')->get();
+        $declines = $mine($this->allDeclines);
+        // Отказы раньше окна запросов — из журнала отказов QuoteParts.
+        $old = \App\Models\QuotePartsItemDecline::query()->whereIn('sku', $codes)->whereNull('restored_at')->orderByDesc('declined_at')->get()
+            ->reject(fn ($d) => $declines->contains('key', $d->supplier_key) || $offers->contains('supplier_key', $d->supplier_key))->unique('supplier_key')->toBase()
+            ->map(fn ($d) => $own + ['id' => 'dj'.$d->id, 'decline' => true, 'at' => $d->declined_at, 'request_id' => null, 'request' => null, 'rfq_tag' => null,
+                'rfq_remote_id' => null, 'supplier' => (string) ($d->supplier_name ?: $d->supplier_key), 'key' => $d->supplier_key, 'reason' => $d->reason]);
+        // Без цен и отказов: спрошенные промолчали, ответили письмом — или есть только отметка о завершении.
+        $seeds = $mine($this->allPending)->concat($mine($this->lapsedRows))->concat($mine($this->mailOnlySeeds(\Illuminate\Support\Carbon::createFromTimestamp(0))))
+            ->concat($mine($this->movedOut));
+        if ($closed) {
+            $seeds->push($own + ['id' => 'closed-'.$sku, 'at' => $this->closedPositions[$sku]->closed_at]);
+        }
+
+        return $this->itemsFrom(self::rowsOf($offers)->map(fn ($r) => $card !== null ? $own + $r : $r), $declines->concat($old), $seeds,
+            $this->searchedDrafts === [] ? [] : [$sku => $this->searchedDrafts[0]])->values();
     }
 
     /** «Вернуть в работу»: позиция с завершённым сбором цен снова в «Готово» / «Ждём». */
