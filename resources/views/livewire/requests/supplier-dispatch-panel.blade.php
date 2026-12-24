@@ -148,6 +148,19 @@
                                 @endif
                             </td>
                         </tr>
+                        @if($hints = $this->catalogHints[$it['id']] ?? null)
+                            <tr class="border-b border-border-subtle" wire:key="hint-row-{{ $it['id'] }}">
+                                <td></td>
+                                <td colspan="4" class="px-2 py-2">
+                                    <div style="border: 1px solid var(--amber-300, #fcd34d); border-radius: 6px; background: var(--amber-50, #fffbeb); padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; min-width: 0">
+                                        <div style="font-size: 12px; color: var(--amber-800, #92400e)">{{ $hints[0]['by'] === 'sku' ? 'В позиции назван M-артикул, но она не привязана — поставщикам уйдёт текстом:' : 'Артикул '.$hints[0]['code'].' есть в каталоге. Если это та же деталь, привяжите — запрос уйдёт по M-артикулу:' }}</div>
+                                        @foreach($hints as $h)
+                                            @include('livewire.requests._catalog-card-hint', ['card' => $h['card'], 'itemId' => $it['id'], 'link' => "linkCard({$it['id']}, {$h['card']->id})"])
+                                        @endforeach
+                                    </div>
+                                </td>
+                            </tr>
+                        @endif
                         @if($it['catalog_item_id'] && in_array($it['catalog_item_id'], $openCards, true) && ($card = $this->productCards[$it['catalog_item_id']] ?? null))
                             <tr class="border-b border-border-subtle bg-surface-2" wire:key="card-{{ $it['id'] }}">
                                 <td colspan="5" class="px-4 py-2.5">
@@ -161,6 +174,10 @@
                     @endforelse
                 </tbody>
             </table>
+            {{-- Похожие по смыслу — отложенным запросом, форму не держат. --}}
+            @if($this->similarFor !== [])
+                <livewire:requests.catalog-similar :request-id="$requestId" :item-ids="$this->similarFor" wire:key="similar-{{ implode('-', $this->similarFor) }}" lazy />
+            @endif
         </div>
     </div>
 

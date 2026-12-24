@@ -63,7 +63,8 @@ class QuotePartsClient
         $response = $this->http()->post('/api/v1/items/promote', ['items' => $items]);
 
         if ($response->status() === 422) {
-            throw new RuntimeException(collect($response->json('errors', []))->flatten()->implode(' ') ?: 'QuoteParts не принял позиции.');
+            // Код 422 — отказ по данным: promoteMatched повторит пачку по одной, а не остановится на ней.
+            throw new RuntimeException(collect($response->json('errors', []))->flatten()->implode(' ') ?: 'QuoteParts не принял позиции.', 422);
         }
         if (! $response->successful()) {
             throw new RuntimeException('QuoteParts items/promote: HTTP '.$response->status().' '.mb_substr($response->body(), 0, 300));

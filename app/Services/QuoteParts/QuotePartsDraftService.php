@@ -5,6 +5,7 @@ namespace App\Services\QuoteParts;
 use App\Models\CatalogSupplierPrice;
 use App\Models\RequestItem;
 use App\Services\Supplier\SupplierItemTranslator;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -106,11 +107,25 @@ class QuotePartsDraftService
             ->get()->groupBy('catalog_item_id');
 
         // Одна предварительная позиция — одна строка, даже если её код стоит у нескольких позиций.
-        $byCode = $rows->unique('quoteparts_code');
+        // И один M-артикул — один раз за пачку: у двух предварительных позиций одна карточка — вторая уйдёт следующим
+        // прогоном и сольётся с первой. Повтор QuoteParts отклонял вместе со всей пачкой: с 11.11 по 24.12.2026 не
+        // перевелась ни одна позиция, накопилось 330.
+        $byCode = $rows->unique('quoteparts_code')->unique('catalog_item_id');
         $groups = app(\App\Services\Catalog\SupplyGroupService::class)->groupsFor($rows->pluck('catalog_item_id')->all());
-        $results = $this->client->promoteDrafts($byCode->map(fn (RequestItem $r) => ['draft_code' => $r->quoteparts_code]
+        $results = $this->sendPromotions($byCode->map(fn (RequestItem $r) => ['draft_code' => $r->quoteparts_code]
             + $pool->payloadFor($r->catalogItem, $prices->get($r->catalog_item_id, collect()), $groups[$r->catalog_item_id] ?? []))->values()->all());
 
+        // Код сменился и у нас: цены, отказы, запросы и завершённый сбор — под M-артикул. Иначе завершённые под T-…
+        // позиции вернулись бы на экран снабжения. «unknown» — такой позиции в QuoteParts нет, переносить нечего.
+        $items = $byCode->keyBy('quoteparts_code');
+        foreach ($results as $r) {
+            $item = $items->get($r['draft_code'] ?? '')?->catalogItem;
+            $moved = in_array($r['result'] ?? null, ['promoted', 'merged'], true)
+                || (($r['result'] ?? null) === 'already' && ($r['code'] ?? null) === $item?->sku);
+            if ($item !== null && $moved) {
+                app(PriceDraftSkuService::class)->becamePermanent((string) $r['draft_code'], $item);
+            }
+        }
         $done = collect($results)->filter(fn ($r) => in_array($r['result'] ?? null, ['promoted', 'merged', 'already', 'unknown'], true))->pluck('draft_code')->all();
         RequestItem::query()->whereIn('quoteparts_code', $done)->whereNotNull('catalog_item_id')->update(['quoteparts_promoted_at' => now()]);
 
@@ -121,5 +136,36 @@ class QuotePartsDraftService
         }
 
         return count($done);
+    }
+
+    /**
+     * Пачкой; отказ по данным — по одной: одна неподходящая позиция не держит остальные.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    private function sendPromotions(array $items): array
+    {
+        try {
+            return $this->client->promoteDrafts($items);
+        } catch (RuntimeException $e) {
+            if ($e->getCode() !== 422 || count($items) < 2) {
+                throw $e;
+            }
+            Log::warning('QuoteParts draft promotion: batch refused, sending one by one', ['items' => count($items), 'error' => mb_substr($e->getMessage(), 0, 300)]);
+        }
+        $results = [];
+        foreach ($items as $item) {
+            try {
+                array_push($results, ...$this->client->promoteDrafts([$item]));
+            } catch (RuntimeException $e) {
+                if ($e->getCode() !== 422) {
+                    throw $e;
+                }
+                Log::warning('QuoteParts draft promotion: item refused', ['draft' => $item['draft_code'], 'code' => $item['code'] ?? null, 'error' => mb_substr($e->getMessage(), 0, 300)]);
+            }
+        }
+
+        return $results;
     }
 }

@@ -6,7 +6,9 @@ use App\Models\CatalogItem;
 use App\Models\CatalogItemSupplierChoice;
 use App\Models\PriceDraftSku;
 use App\Models\PricePosition;
+use App\Models\QuotePartsItemDecline;
 use App\Models\QuotePartsOffer;
+use App\Models\QuotePartsRfq;
 use App\Models\RequestItem;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -132,21 +134,7 @@ class PriceDraftSkuService
             // Предложение, перенесённое с этой новой позиции: исходная карточка теперь известна.
             QuotePartsOffer::query()->where('moved_from_sku', $code)->whereNull('moved_from_catalog_item_id')->update(['moved_from_catalog_item_id' => $item->id]);
 
-            // Выбор «Закупаем здесь»: у карточки свой выбор главнее.
-            $draftChoice = CatalogItemSupplierChoice::query()->where('draft_code', $code)->first();
-            if ($draftChoice !== null) {
-                CatalogItemSupplierChoice::query()->where('catalog_item_id', $item->id)->exists()
-                    ? $draftChoice->delete()
-                    : $draftChoice->forceFill(['catalog_item_id' => $item->id, 'draft_code' => null])->save();
-            }
-
-            // Список выгрузки и завершённый сбор: строка T-… становится строкой M-артикула.
-            $pos = PricePosition::query()->where('sku', $code)->first();
-            if ($pos !== null) {
-                PricePosition::query()->where('sku', $item->sku)->exists()
-                    ? $pos->delete()
-                    : $pos->forceFill(['sku' => $item->sku, 'catalog_item_id' => $item->id])->save();
-            }
+            $this->moveDecisions($code, $item);
             if (\Illuminate\Support\Facades\Schema::hasTable('price_purchase_decisions')) {
                 DB::table('price_purchase_decisions')->whereNull('catalog_item_id')->where('sku', $item->sku)
                     ->update(['catalog_item_id' => $item->id]);
@@ -154,5 +142,75 @@ class PriceDraftSkuService
 
             $row->forceFill(['catalog_item_id' => $item->id, 'linked_at' => now()])->save();
         });
+    }
+
+    /**
+     * QuoteParts сделал предварительную позицию постоянной (QuotePartsDraftService::promoteMatched): под M-артикул
+     * переходит и всё, что у нас записано под T-…. Снимки запросов синхронизация перепишет сама, но не разом, а
+     * завершённый сбор ищется по коду — поэтому меняем вместе.
+     */
+    public function becamePermanent(string $code, CatalogItem $item): void
+    {
+        DB::transaction(function () use ($code, $item) {
+            $to = ['sku' => $item->sku, 'catalog_item_id' => $item->id];
+            $remote = QuotePartsOffer::query()->where('sku', $code)->whereNotNull('rfq_remote_id')->distinct()->pluck('rfq_remote_id');
+            QuotePartsOffer::query()->where('sku', $code)->update($to);
+            QuotePartsOffer::query()->where('moved_from_sku', $code)->update(['moved_from_sku' => $item->sku, 'moved_from_catalog_item_id' => $item->id]);
+            QuotePartsItemDecline::query()->where('sku', $code)->update($to);
+            $this->moveDecisions($code, $item);
+
+            $requests = RequestItem::query()->where('quoteparts_code', $code)->distinct()->pluck('request_id');
+            QuotePartsRfq::query()->where(fn ($q) => $q->whereIn('request_id', $requests)->orWhereIn('remote_id', $remote))->lockForUpdate()->get()
+                ->each(function (QuotePartsRfq $rfq) use ($code, $item) {
+                    $was = (array) $rfq->snapshot;
+                    $now = self::recoded($was, $code, (string) $item->sku);
+                    if ($now !== $was) {
+                        $rfq->forceFill(['snapshot' => $now])->save();
+                    }
+                });
+        });
+        Log::info('PriceDraftSku: became permanent', ['draft' => $code, 'sku' => $item->sku]);
+    }
+
+    /** Код позиции в снимке запроса (строки поставщиков, вопросы): прежний — на новый; тексты писем не трогаем. */
+    public static function recoded(array $snapshot, string $from, string $to): array
+    {
+        foreach ($snapshot as $key => $value) {
+            if (is_array($value)) {
+                $snapshot[$key] = self::recoded($value, $from, $to);
+            } elseif ($value === $from && in_array($key, ['code', 'item_code'], true)) {
+                $snapshot[$key] = $to;
+            }
+        }
+
+        return $snapshot;
+    }
+
+    /** Выбор «Закупаем здесь», список выгрузки и завершённый сбор — с кода T-… на карточку. */
+    private function moveDecisions(string $code, CatalogItem $item): void
+    {
+        // У карточки свой выбор главнее.
+        $draftChoice = CatalogItemSupplierChoice::query()->where('draft_code', $code)->first();
+        if ($draftChoice !== null) {
+            CatalogItemSupplierChoice::query()->where('catalog_item_id', $item->id)->exists()
+                ? $draftChoice->delete()
+                : $draftChoice->forceFill(['catalog_item_id' => $item->id, 'draft_code' => null])->save();
+        }
+
+        $pos = PricePosition::query()->where('sku', $code)->first();
+        if ($pos === null) {
+            return;
+        }
+        $own = PricePosition::query()->where('sku', $item->sku)->first();
+        if ($own === null) {
+            $pos->forceFill(['sku' => $item->sku, 'catalog_item_id' => $item->id])->save();
+
+            return;
+        }
+        // Сбор завершён под обоими кодами — по более позднему: цены, пришедшие между ними, уже обработаны.
+        if ($own->closed_at !== null && $pos->closed_at !== null && $pos->closed_at->gt($own->closed_at)) {
+            $own->forceFill(['closed_at' => $pos->closed_at, 'closed_by_user_id' => $pos->closed_by_user_id, 'closed_offer' => $pos->closed_offer])->save();
+        }
+        $pos->delete();
     }
 }

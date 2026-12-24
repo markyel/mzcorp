@@ -1249,6 +1249,42 @@ class CatalogEmbeddingService
     }
 
     /**
+     * Ближайшие по смыслу карточки сразу к нескольким позициям: один запрос эмбеддингов на всех, без сравнения по
+     * буквам (topNByQueryText — 2–6 с на позицию). Для подсказок CatalogHintService. Сбой — пусто.
+     *
+     * @param  array<int, string>  $texts  ключ => текст запроса (buildQueryText)
+     * @return array<int, list<array{catalog_id: int, similarity: float}>>
+     */
+    public function nearestByMeaning(array $texts, int $limit): array
+    {
+        $texts = array_filter($texts, fn ($t) => mb_strlen(trim((string) $t)) >= 2);
+        if ($texts === []) {
+            return [];
+        }
+        try {
+            $vectors = $this->embedder->embedBatch(array_values($texts))['embeddings'] ?? [];
+            $out = [];
+            foreach (array_keys($texts) as $i => $key) {
+                if (empty($vectors[$i])) {
+                    continue;
+                }
+                $literal = '['.implode(',', array_map(fn ($v) => is_finite($v) ? sprintf('%.7f', $v) : '0', $vectors[$i])).']';
+                $out[$key] = array_map(fn ($r) => ['catalog_id' => (int) $r->catalog_id, 'similarity' => (float) $r->similarity], DB::select(
+                    'SELECT ci.id AS catalog_id, 1 - (e.embedding <=> ?::vector) AS similarity FROM catalog_item_embeddings e
+                     JOIN catalog_items ci ON ci.id = e.catalog_item_id WHERE ci.is_active = true ORDER BY e.embedding <=> ?::vector LIMIT ?',
+                    [$literal, $literal, $limit],
+                ));
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::warning('CatalogEmbeddingService: nearest by meaning failed', ['items' => count($texts), 'error' => mb_substr($e->getMessage(), 0, 300)]);
+
+            return [];
+        }
+    }
+
+    /**
      * Чего не хватило для однозначного выбора — заполняется, когда подбор вернул null, потому что соседние
      * карточки (варианты одной модели: символ кнопки, сторона, цвет…) текстом клиента не различаются.
      *

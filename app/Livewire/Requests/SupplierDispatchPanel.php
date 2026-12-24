@@ -16,6 +16,7 @@ use App\Services\Supplier\SupplierMatchService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -764,6 +765,58 @@ class SupplierDispatchPanel extends Component
                 'discontinued' => (bool) $it->possibly_discontinued,
             ];
         })->all();
+    }
+
+    /**
+     * Позиции без карточки, у которых M-артикул назван в самом тексте или артикул производителя есть в каталоге, —
+     * предложить привязку: иначе запрос уйдёт поставщикам текстом (24.12.2026, CatalogHintService).
+     *
+     * @return array<int, list<array{card: CatalogItem, by: string, code: string}>>
+     */
+    #[Computed]
+    public function catalogHints(): array
+    {
+        $ids = array_column(array_filter($this->items, fn ($it) => ! $it['has_catalog']), 'id');
+
+        return $ids === [] ? [] : app(\App\Services\Catalog\CatalogHintService::class)->exact(RequestItem::query()->whereIn('id', $ids)->get());
+    }
+
+    /** @return list<int> выбранные позиции без карточки и без точной подсказки — к ним ищем похожие (CatalogSimilar) */
+    #[Computed]
+    public function similarFor(): array
+    {
+        return array_values(array_map(fn ($it) => (int) $it['id'], array_filter($this->items,
+            fn ($it) => ! $it['has_catalog'] && ! empty($this->selectedItems[$it['id']]) && ! isset($this->catalogHints[$it['id']]))));
+    }
+
+    /** «Привязать» у подсказки: позиция получает карточку, письмо — её название и артикул. */
+    #[On('supplier-link-card')]
+    public function linkCard(int $itemId, int $cardId, \App\Services\Catalog\RequestItemEditor $editor): void
+    {
+        abort_unless($this->canDispatch, 403);
+        $item = RequestItem::query()->where('request_id', $this->requestId)->where('is_active', true)->whereNull('catalog_item_id')->find($itemId);
+        $card = CatalogItem::query()->where('is_active', true)->find($cardId);
+        if ($item === null || $card === null) {
+            return;
+        }
+        try {
+            $editor->linkToCatalog($item, $card, auth()->user());
+        } catch (\Throwable $e) {
+            $this->dispatch('toast', message: 'Не удалось привязать: '.$e->getMessage(), type: 'error');
+
+            return;
+        }
+        unset($this->items, $this->catalogHints, $this->similarFor, $this->oemOptions, $this->supplierOptions);
+        foreach ($this->items as $it) {
+            if ($it['id'] === $itemId) {
+                $this->editedNames[$itemId] = $it['name'];
+                $this->editedNamesEn[$itemId] = $it['en_name'];
+                $this->editedOem[$itemId] = (string) ($it['oem'] ?? '');
+            }
+        }
+        $this->autoTranslateIfEnglish();
+        $this->dispatch('item-relinked');
+        $this->dispatch('toast', message: "Позиция привязана к {$card->sku} — запрос уйдёт по M-артикулу. Отвязать можно во вкладке «Позиции».", type: 'success');
     }
 
     /**
