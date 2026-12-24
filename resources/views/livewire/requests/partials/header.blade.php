@@ -1,4 +1,4 @@
-{{-- Шапка заявки (24.12.2026): кто и что просит, действия одной строкой, сведения, связанные заявки и то, что ждёт решения. Меню нет намеренно: действия должны быть видны.
+{{-- Шапка заявки (24.12.2026): кто и что просит, действия одной строкой, сведения, связанные заявки и то, что ждёт решения. Что кнопкой, а что в меню — RequestCardActions.
      $canManage, $canReply, $canReassign, $canSplit, $lastInbound — из detail.blade.php. --}}
 @php
     use App\Enums\MessengerChannel;
@@ -7,6 +7,7 @@
     $acts = app(\App\Services\Request\RequestCardActions::class);
     $links = app(\App\Services\Request\RequestCardLinks::class);
     $statusActs = $canManage || ($canReassign && $req->status === RequestStatus::ClosedLost) ? $acts->buttons($req->status) : [];
+    $menuActs = $canManage ? $acts->menu($req->status) : [];
 
     $badge = $req->displayedStatusBadge;
     $managerHint = $links->managerHint($this->sticky);
@@ -14,6 +15,8 @@
     $delegation = $req->activeDelegations()->with('actingUser:id,name')->first();
     $manualFlag = $req->attention_reason === \App\Enums\AttentionReason::Manual;
     $canFlag = $canManage || $canReassign;
+    // Секретарю флаг не даёт и сервер (Detail::toggleManualAttention).
+    $canAttend = $canFlag && ! auth()->user()?->hasRole('secretary');
     $canMarkReseller = $req->client_email && ($req->isAccessibleBy(auth()->user()) || auth()->user()?->hasRole('manager'));
     $canSeeMail = auth()->user()?->hasAnyRole(['manager', 'head_of_sales', 'admin', 'director']);
     $canMerge = $canFlag && ! in_array($req->status, [RequestStatus::Paused, RequestStatus::ClosedWon, RequestStatus::ClosedLost, RequestStatus::Pending, RequestStatus::Paid], true);
@@ -119,27 +122,40 @@
         @endif
     </div>
 
-    {{-- Все действия на виду: слева — статус, справа — что сделать с самой заявкой. --}}
-    @if($statusActs !== [] || $canFlag)
+    {{-- Слева — статус (редкое — в меню), справа — что сделать с самой заявкой. --}}
+    @if($statusActs !== [] || $menuActs !== [] || $canFlag)
         <div class="rh-bar">
-            @if($statusActs !== [])
+            @if($statusActs !== [] || $menuActs !== [] || $canAttend)
                 <div class="rh-set" role="group" aria-label="Статус">
-                    <span class="rh-l">Сменить статус</span>
                     @foreach($statusActs as $key => $a)
                         <button type="button" class="btn btn-sm {{ $a['danger'] ? 'btn-danger' : '' }}" wire:key="act-{{ $req->status->value }}-{{ $key }}" wire:click="{{ $a['call'] }}" wire:loading.attr="disabled" wire:target="transitionStatus,ballToClient,resumeFromPause,manualReanimate"
                                 @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>
                             @if($key === 'ball')<span wire:loading.remove wire:target="ballToClient">{{ $a['label'] }}</span><span wire:loading wire:target="ballToClient">Читаю переписку…</span>@else{{ $a['label'] }}@endif
                         </button>
                     @endforeach
+                    @if($menuActs !== [] || $canAttend)
+                        <div class="rh-more" wire:key="menu-{{ $req->status->value }}" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false; $refs.b.focus()">
+                            <button type="button" class="btn btn-sm" x-ref="b" x-on:click="open = ! open" aria-haspopup="true" :aria-expanded="open">{{ $menuActs !== [] ? 'Сменить статус' : 'Ещё' }}
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            </button>
+                            <div class="rh-menu" x-show="open" x-cloak x-on:click="open = false">
+                                @foreach($menuActs as $key => $a)
+                                    <button type="button" wire:key="menu-act-{{ $key }}" wire:click="{{ $a['call'] }}" @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>{{ $a['label'] }}</button>
+                                @endforeach
+                                @if($canAttend)
+                                    @if($menuActs !== [])<hr>@endif
+                                    <button type="button" wire:click="toggleManualAttention" title="Поднять заявку в списке, чтобы не забыть">{{ $manualFlag ? 'Снять флаг внимания' : 'Отметить: требует внимания' }}</button>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
                 </div>
             @endif
             @if($canFlag)
                 <div class="rh-set" role="group" aria-label="Заявка">
-                    <span class="rh-l">Заявка</span>
                     @if($canReassign)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-reassign-dialog')" title="Передать другому менеджеру">Переподчинить</button>@endif
                     @if($canMerge)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-merge-dialog')" title="Перенести сюда письма и позиции другой заявки">Объединить</button>@endif
                     @if($canSplitHere)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем и позиций в отдельную заявку">Разъединить</button>@endif
-                    <button type="button" class="btn btn-sm" wire:click="toggleManualAttention" title="Поднять заявку в списке, чтобы не забыть">{{ $manualFlag ? 'Снять внимание' : 'Требует внимания' }}</button>
                 </div>
             @endif
         </div>
@@ -158,7 +174,7 @@
                 @endif
                 @if($manualFlag)
                     <span class="chip chip-over">требует внимания
-                        @if($canFlag)<button type="button" wire:click="toggleManualAttention" wire:confirm="Снять флаг внимания с заявки?" title="Снять флаг" aria-label="Снять флаг внимания" style="padding: 0 0 0 2px; border: 0; background: none; color: inherit; font-size: 14px; line-height: 1; cursor: pointer">×</button>@endif
+                        @if($canAttend)<button type="button" wire:click="toggleManualAttention" wire:confirm="Снять флаг внимания с заявки?" title="Снять флаг" aria-label="Снять флаг внимания" style="padding: 0 0 0 2px; border: 0; background: none; color: inherit; font-size: 14px; line-height: 1; cursor: pointer">×</button>@endif
                     </span>
                 @endif
             </span>

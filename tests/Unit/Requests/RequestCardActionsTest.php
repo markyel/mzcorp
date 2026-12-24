@@ -6,43 +6,54 @@ use App\Enums\RequestStatus as S;
 use App\Services\Request\RequestCardActions;
 use Tests\TestCase;
 
-/** Шапка заявки: все разрешённые действия видны, лишних нет, откат и закрытие — с подтверждением. */
+/** Шапка заявки: частое — кнопками, остальное — в меню; ни один нужный переход не потерян и не повторён. */
 class RequestCardActionsTest extends TestCase
 {
-    public function test_the_buttons_are_exactly_what_the_status_allows(): void
+    private function all(S $s): array
     {
-        $targets = ['quoted' => S::Quoted, 'invoice_asked' => S::AwaitingInvoice, 'paid' => S::Paid, 'won' => S::ClosedWon, 'lost' => S::ClosedLost];
+        return (new RequestCardActions)->buttons($s) + (new RequestCardActions)->menu($s);
+    }
+
+    public function test_buttons_and_menu_together_are_what_the_status_allows(): void
+    {
+        $targets = ['quoted' => S::Quoted, 'paid' => S::Paid, 'won' => S::ClosedWon, 'lost' => S::ClosedLost];
         foreach (S::cases() as $status) {
-            $buttons = (new RequestCardActions)->buttons($status);
+            $all = $this->all($status);
             foreach ($targets as $key => $target) {
-                $this->assertSame(in_array($target, $status->allowedTransitions(), true), isset($buttons[$key]), "{$status->value}: {$key}");
+                $this->assertSame(in_array($target, $status->allowedTransitions(), true), isset($all[$key]), "{$status->value}: {$key}");
             }
-            $this->assertSame($status->canBePaused(), isset($buttons['pause']), $status->value);
-            $this->assertSame(in_array($status, [S::Assigned, S::InProgress], true), isset($buttons['ball']), $status->value);
-            // Назад в работу ровно одной кнопкой; «Новая» и «Назначена» переходят сами — открытием карточки.
+            $this->assertSame($status->canBePaused(), isset($all['pause']), $status->value);
+            $this->assertSame(in_array($status, [S::Assigned, S::InProgress], true), isset($all['ball']), $status->value);
+            // Назад в работу ровно одним действием; «Новая» и «Назначена» переходят сами — открытием карточки.
             $back = in_array($status, [S::Paused, S::ClosedLost], true) || (in_array(S::InProgress, $status->allowedTransitions(), true) && ! in_array($status, [S::New, S::Assigned], true));
-            $this->assertCount($back ? 1 : 0, array_intersect(['work', 'answered', 'resume', 'reanimate'], array_keys($buttons)), $status->value);
-            $this->assertArrayNotHasKey('invoice', $buttons, 'счёт вручную — на вкладке «Счета»');
+            $this->assertCount($back ? 1 : 0, array_intersect(['work', 'answered', 'resume', 'reanimate'], array_keys($all)), $status->value);
+            $this->assertSame([], array_intersect_key((new RequestCardActions)->buttons($status), (new RequestCardActions)->menu($status)), $status->value);
+            $this->assertStringNotContainsString('awaiting_invoice', json_encode($all), 'просьбу о счёте вручную не отмечают');
         }
     }
 
-    public function test_the_frequent_actions_come_first(): void
+    public function test_frequent_actions_are_buttons_and_rare_ones_are_in_the_menu(): void
     {
-        $keys = fn (S $s) => array_keys((new RequestCardActions)->buttons($s));
-        $this->assertSame(['quoted', 'ball', 'invoice_asked', 'pause', 'won', 'lost'], $keys(S::InProgress));
-        $this->assertSame('answered', $keys(S::AwaitingClientClarification)[0]);
-        $this->assertSame(['resume'], $keys(S::Paused));
-        $this->assertSame(['reanimate'], $keys(S::ClosedLost));
-        $this->assertSame([], $keys(S::ClosedWon));
+        $b = fn (S $s) => array_keys((new RequestCardActions)->buttons($s));
+        $m = fn (S $s) => array_keys((new RequestCardActions)->menu($s));
+        $this->assertSame(['quoted', 'ball', 'lost'], $b(S::InProgress));
+        $this->assertSame(['won', 'pause'], $m(S::InProgress));
+        $this->assertSame(['answered', 'quoted', 'lost'], $b(S::AwaitingClientClarification));
+        $this->assertSame(['lost'], $b(S::Quoted));
+        $this->assertSame(['work', 'won', 'pause'], $m(S::Quoted));
+        $this->assertSame(['won', 'lost'], $b(S::Invoiced));
+        $this->assertSame(['work', 'paid', 'pause'], $m(S::Invoiced));
+        $this->assertSame(['resume'], $b(S::Paused));
+        $this->assertSame(['reanimate'], $b(S::ClosedLost));
+        $this->assertSame([], $this->all(S::ClosedWon));
     }
 
     public function test_going_back_and_closing_ask_first(): void
     {
-        $a = new RequestCardActions;
-        $this->assertStringContainsString('Счёт отправлен', $a->buttons(S::Invoiced)['work']['confirm']);
-        $this->assertNull($a->buttons(S::UnderReview)['work']['confirm']);
-        $this->assertNotNull($a->buttons(S::InProgress)['won']['confirm']);
-        $this->assertTrue($a->buttons(S::InProgress)['lost']['danger']);
-        $this->assertStringContainsString('open-close-lost-dialog', $a->buttons(S::InProgress)['lost']['call'], 'потеря — только с причиной');
+        $this->assertStringContainsString('Счёт отправлен', $this->all(S::Invoiced)['work']['confirm']);
+        $this->assertNull($this->all(S::UnderReview)['work']['confirm']);
+        $this->assertNotNull($this->all(S::InProgress)['won']['confirm']);
+        $this->assertTrue($this->all(S::InProgress)['lost']['danger']);
+        $this->assertStringContainsString('open-close-lost-dialog', $this->all(S::InProgress)['lost']['call'], 'потеря — только с причиной');
     }
 }

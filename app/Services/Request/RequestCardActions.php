@@ -5,21 +5,38 @@ namespace App\Services\Request;
 use App\Enums\RequestStatus as S;
 
 /**
- * Смена статуса из шапки карточки заявки. Все действия видны сразу, без меню (замечание владельца 24.12.2026):
- * порядок — по тому, как часто их нажимают. Разрешения — только из RequestStatus::allowedTransitions().
+ * Смена статуса из шапки карточки заявки: частое — кнопками, остальное — в меню «Сменить статус».
  *
- * Счёт вручную — на вкладке «Счета»: из шапки его почти не выставляли (20 раз за 60 дней против 1987 распознанных).
+ * Разложено по нажатиям менеджеров за 60 дней (24.12.2026): КП отправлено 953, потеря 868, ждём клиента 176,
+ * успех 43 (из них 26 — после счёта), вернуть в работу 36, пауза 3, оплачено 1. «Клиент запросил счёт» (2)
+ * убрана совсем: менеджер просто присылает счёт. Счёт вручную — на вкладке «Счета».
+ * Разрешения — только из RequestStatus::allowedTransitions().
  *
  * Действие: label, call (выражение wire:click), confirm|null, title|null, danger.
  */
 class RequestCardActions
 {
-    private const ORDER = ['resume', 'reanimate', 'answered', 'quoted', 'ball', 'invoice_asked', 'paid', 'work', 'pause', 'won', 'lost'];
+    private const ALL = ['resume', 'reanimate', 'answered', 'quoted', 'ball', 'work', 'paid', 'won', 'pause', 'lost'];
 
-    /** Кнопки смены статуса, разрешённые отсюда. */
+    /** Кнопки, которые видны сразу. */
     public function buttons(S $status): array
     {
-        return $this->pick(self::ORDER, $status);
+        return $this->pick($this->frequent($status), $status);
+    }
+
+    /** Меню «Сменить статус»: всё разрешённое, чего нет среди кнопок. */
+    public function menu(S $status): array
+    {
+        return $this->pick(array_diff(self::ALL, $this->frequent($status)), $status);
+    }
+
+    private function frequent(S $status): array
+    {
+        return match ($status) {
+            // После счёта сделку закрывают в обе стороны одинаково часто.
+            S::Invoiced, S::Paid => ['won', 'lost'],
+            default => ['resume', 'reanimate', 'answered', 'quoted', 'ball', 'lost'],
+        };
     }
 
     private function pick(array $keys, S $status): array
@@ -44,7 +61,6 @@ class RequestCardActions
             'answered' => $status === S::AwaitingClientClarification,
             'ball' => in_array($status, [S::Assigned, S::InProgress], true),
             'quoted' => $to(S::Quoted),
-            'invoice_asked' => $to(S::AwaitingInvoice),
             'paid' => $to(S::Paid),
             'won' => $to(S::ClosedWon),
             'lost' => $to(S::ClosedLost),
@@ -66,11 +82,10 @@ class RequestCardActions
             'ball' => ['label' => 'Ждём клиента', 'call' => 'ballToClient',
                 'title' => 'Ответа на вопрос, решения по КП или оплаты. Система перечитает последние письма и сама поставит нужный статус и срок'],
             'quoted' => ['label' => 'КП отправлено', 'call' => "transitionStatus('quoted')", 'title' => 'Отметить вручную, если система не заметила отправленное КП'],
-            'invoice_asked' => ['label' => 'Запросил счёт', 'call' => "transitionStatus('awaiting_invoice')", 'title' => 'Отметить вручную, если система не заметила просьбу о счёте'],
             'paid' => ['label' => 'Оплачено', 'call' => "transitionStatus('paid')", 'confirm' => 'Отметить заявку оплаченной?'],
             'won' => ['label' => 'Закрыть: успех', 'call' => "transitionStatus('closed_won')", 'confirm' => 'Закрыть заявку как успешно завершённую?'],
             'lost' => ['label' => 'Закрыть: потеря', 'call' => "\$dispatch('open-close-lost-dialog')", 'title' => 'С выбором причины', 'danger' => true],
-            'pause' => ['label' => 'Пауза', 'call' => "\$dispatch('open-pause-dialog')", 'title' => 'До выбранной даты, потом заявка вернётся сама'],
+            'pause' => ['label' => 'Поставить на паузу', 'call' => "\$dispatch('open-pause-dialog')", 'title' => 'До выбранной даты, потом заявка вернётся сама'],
             'resume' => ['label' => 'Снять с паузы', 'call' => 'resumeFromPause', 'confirm' => 'Снять заявку с паузы прямо сейчас?'],
             'reanimate' => ['label' => 'Реанимировать', 'call' => 'manualReanimate',
                 'confirm' => 'Вернуть заявку в работу? Статус сменится на «В работе», менеджер останется тот же.', 'title' => 'Клиент молчал, а потом попросил обновить КП или счёт'],
