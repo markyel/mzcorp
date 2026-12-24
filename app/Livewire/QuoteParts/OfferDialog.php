@@ -3,10 +3,9 @@
 namespace App\Livewire\QuoteParts;
 
 use App\Models\QuotePartsOffer;
-use App\Models\Supplier;
-use App\Models\SupplierOrganization;
 use App\Services\Catalog\CatalogSearchService;
 use App\Services\QuoteParts\HandmadeOfferService;
+use App\Services\Supplier\SupplierDirectorySearch;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
@@ -155,23 +154,7 @@ class OfferDialog extends Component
     #[Computed]
     public function supplierResults(): array
     {
-        $term = trim($this->supplierSearch);
-        if ($this->mode !== 'enter' || $this->supplierKey !== null || mb_strlen($term) < 2) {
-            return [];
-        }
-        $like = '%'.addcslashes($term, '%_\\').'%';
-        $orgs = SupplierOrganization::query()->notArchived()
-            ->where(fn ($q) => $q->where('name', 'ilike', $like)->orWhere('onec_name', 'ilike', $like)->orWhere('onec_code', 'ilike', $like)
-                ->orWhereHas('suppliers', fn ($s) => $s->where('email', 'ilike', $like)->orWhere('name', 'ilike', $like)))
-            ->orderBy('name')->limit(10)->get(['id', 'name', 'qp_key', 'onec_code', 'onec_name'])
-            ->map(fn (SupplierOrganization $o) => ['key' => (string) ($o->qp_key ?: 'org:'.$o->id), 'name' => (string) $o->name,
-                'hint' => $o->onec_code ? '1С '.$o->onec_code.($o->onec_name && $o->onec_name !== $o->name ? ' · '.$o->onec_name : '') : 'нет кода 1С']);
-        $single = Supplier::query()->whereNull('supplier_organization_id')
-            ->where(fn ($q) => $q->where('name', 'ilike', $like)->orWhere('email', 'ilike', $like))
-            ->orderBy('name')->limit(5)->get(['id', 'name', 'email'])
-            ->map(fn (Supplier $s) => ['key' => 'sup:'.$s->id, 'name' => (string) ($s->name ?: $s->email), 'hint' => $s->name ? $s->email : null]);
-
-        return $orgs->toBase()->merge($single)->values()->all();
+        return $this->mode !== 'enter' || $this->supplierKey !== null ? [] : app(SupplierDirectorySearch::class)->search($this->supplierSearch);
     }
 
     public function pickPosition(string $sku): void

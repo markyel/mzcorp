@@ -22,7 +22,7 @@
         @if($canExport)
             @php $cb = $this->cardBar; $n = $cb['chosen']->count(); $cnt = $n ? ' · '.$n : ''; @endphp
             {{-- Сопроводительный файл скачивается следом за файлом для 1С (PriceOffers::exportPositions). --}}
-            <div class="pa-bar" x-data x-on:qp-companion-download.window="setTimeout(() => { const a = document.createElement('a'); a.href = $event.detail.url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }, 800)">
+            <div class="pa-bar" x-data x-on:qp-export-go.window="$wire.exportCard($event.detail.finish)" x-on:qp-companion-download.window="setTimeout(() => { const a = document.createElement('a'); a.href = $event.detail.url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }, 800)">
                 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 220px">
                     <span style="font-size: 13px"><b class="tnum">Выбрано {{ $n }} из {{ $cb['total'] }}</b> <span style="color: var(--fg-3)">· поставщик выбран{{ $n > 0 ? ' · на ≈ '.number_format($cb['sum'], 0, ',', ' ').' ₽' : '' }}</span></span>
                     <div class="pa-progress"><div style="width: {{ $cb['total'] > 0 ? round($n / $cb['total'] * 100) : 0 }}%"></div></div>
@@ -36,10 +36,10 @@
                 <button type="button" wire:click="finishCard" wire:loading.attr="disabled" @disabled($n === 0) class="pa-bar-btn is-secondary"
                         wire:confirm="Завершить сбор цен по {{ $n }} поз.? Уйдут из «Актуализации цен» и вернутся, если придёт новое предложение. В заявке цены останутся."
                         title="Убрать позиции с выбранным поставщиком из «Актуализации цен», без выгрузки. В заявке цены останутся.">Завершить сбор цен{{ $cnt }}</button>
-                <button type="button" wire:click="exportCard(false)" wire:loading.attr="disabled" @disabled($n === 0) class="pa-bar-btn is-secondary"
+                <button type="button" wire:click="exportCard(false, true)" wire:loading.attr="disabled" @disabled($n === 0) class="pa-bar-btn is-secondary"
                         title="Выгрузить в 1С позиции заявки с выбранным поставщиком — как в «Актуализации цен»: все цены позиции, выбранная — «закупаем здесь». Плюс сопроводительный файл. Сбор цен продолжается.">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Выгрузить в 1С{{ $cnt }}</button>
-                <button type="button" wire:click="exportCard(true)" wire:loading.attr="disabled" @disabled($n === 0) class="pa-bar-btn is-primary"
+                <button type="button" wire:click="exportCard(true, true)" wire:loading.attr="disabled" @disabled($n === 0) class="pa-bar-btn is-primary"
                         wire:confirm="Выгрузить {{ $n }} поз. в 1С и завершить сбор цен? Уйдут из «Актуализации цен» и вернутся, если придёт новое предложение."
                         title="Выгрузить в 1С и убрать позиции из «Актуализации цен». В заявке цены останутся.">Выгрузить и завершить сбор цен{{ $cnt }}</button>
             </div>
@@ -51,5 +51,7 @@
     {{-- Окна «Внести цену поставщика» и «Перенести предложение» — своим компонентом: поиск в них не перерисовывает страницу. --}}
     @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
         <livewire:quote-parts.offer-dialog wire:key="po-offer-dialog" />
+        {{-- «Поставщик для 1С» за ценой агента: подтвердили — выгрузка продолжается. --}}
+        <livewire:quote-parts.export-suppliers wire:key="po-export-suppliers" />
     @endif
 </div>

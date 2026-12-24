@@ -38,6 +38,13 @@
                 @if($best === $r['id'])<span class="pa-pill pa-pill-ok">лучшее</span>@endif
                 @if($r['stale'])<span class="pa-pill pa-pill-neutral">устарело</span>@endif
             </div>
+            {{-- Цена агента: под каким поставщиком она уйдёт в 1С (AgentSupplierService). Не указан — спросим перед выгрузкой. --}}
+            @if((! empty($r['origin']) || in_array($r['key'], $this->agentKeys, true)) && ! $ignored && ! $r['stale'])
+                @php $es = $r['export_supplier'] ?? null; $canSet = \App\Livewire\QuoteParts\PriceRequest::canSend(); @endphp
+                <span class="pa-meta">в 1С: @if($es)<b style="font-weight: 600; color: var(--fg-1)">{{ $es['name'] }}</b>{{ $es['agent'] ? ' (агент)' : '' }}@elseif(! $canSet)поставщик не указан@endif
+                    @if($canSet)<button type="button" class="pa-link" style="display: inline" wire:click="$dispatch('qp-export-suppliers', { offerIds: [{{ $r['id'] }}] })"
+                        title="Под каким поставщиком эта цена уйдёт в 1С">{{ $es ? 'изменить' : 'указать поставщика' }}</button>@endif</span>
+            @endif
             <span class="pa-meta">{{ $r['at']?->timezone($tz)->format('d.m H:i') }} · {{ \App\Models\QuotePartsOffer::sourceLabel($r['source']) }}</span>
             @if($r['key'])
                 <button type="button" wire:click="$dispatch('qp-thread-offer', { offerId: {{ $r['id'] }} })" class="pa-link"
@@ -49,7 +56,7 @@
             <span class="pa-kind {{ $kind === 'original' ? 'is-orig' : 'is-dev' }}">{{ $kind === 'original' ? 'оригинал' : mb_strtolower(\App\Models\QuotePartsOffer::kindLabel($kind)) }}</span>
             {{-- Цена и «✎» рядом: правильная цена для 1С вручную (UniSystem M16131, 20.11.2026: разбор взял итог с
                  доставкой и НДС). Заданная вручную — в строке, цена поставщика — ниже. --}}
-            <div x-data="{ edit: false, v: @js($r['price'] !== null ? $money($r['price']) : '') }" style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px;">
+            <div wire:key="po-price-{{ $r['id'] }}-{{ $r['price'] }}" x-data="{ edit: false, v: @js($r['price'] !== null ? $money($r['price']) : '') }" style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px;">
                 <div style="display: flex; align-items: baseline; gap: 4px; justify-content: flex-end;">
                     <div style="display: flex; flex-direction: column; align-items: flex-end;">
                         @if($tiers->count() > 1 && ! $r['manual'])
@@ -82,6 +89,17 @@
             </div>
             @if($r['manual'])
                 <span class="pa-meta" title="Цена поставщика как пришла; в 1С уйдёт цена выше">поставщик: {{ $r['manual']['supplier_price'] !== null ? $money($r['manual']['supplier_price']).' '.$r['currency'] : '—' }} · вручную</span>
+            @endif
+            {{-- Российский поставщик назвал цену без НДС, а работает с НДС: отметка — о поставщике, пересчитываются все его
+                 цены без НДС (SupplierVatService). Кто работает без НДС, того не отмечают. --}}
+            @if(! empty($r['vat']) && ! $r['manual'])
+                @php $vatOn = $r['vat']['percent'] !== null; $vatRate = $num($r['vat']['percent'] ?? \App\Services\QuoteParts\SupplierVatService::rate()); @endphp
+                @if($vatOn)<span class="pa-meta" title="Цена поставщика как пришла; в 1С уйдёт цена выше">без НДС: {{ $money($r['vat']['supplier_price']) }}</span>@endif
+                @if(! $r['stale'] && $r['key'] && \App\Livewire\QuoteParts\PriceRequest::canSend())
+                    <label class="pa-meta" wire:key="po-vat-{{ $r['id'] }}-{{ $vatOn ? 1 : 0 }}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; color: var(--fg-2)"
+                           title="{{ $r['supplier'] }} работает с НДС: прибавлять НДС ко всем ценам этого поставщика, названным без НДС. Цены с НДС не изменятся. Отметка действует и для следующих предложений">
+                        <input type="checkbox" @checked($vatOn) wire:loading.attr="disabled" wire:target="setVatOnExport" x-on:change="$wire.setVatOnExport({{ $r['id'] }}, $event.target.checked)"> + НДС {{ $vatRate }}%</label>
+                @endif
             @endif
             @if($r['rub'] !== null)<span class="pa-meta">≈ {{ number_format($r['rub'], 0, ',', ' ') }} ₽</span>@endif
             {{-- Пересчёт на нашу единицу (M31632: OTI дал цену за 1 ступень, позиция — комплект на 10): выше — цена нашей
@@ -161,7 +179,8 @@
             @else
                 {{-- Комментарий в выгрузке 1С: собран из предложения, снабжение может поправить (сохраняется при уходе из поля). --}}
                 @php $exportComment = (string) ($r['export_comment'] ?? (isset($r['offer']) ? \App\Services\Procurement\PriceExportService::offerComment($r['offer']) : '')); @endphp
-                <div x-data="{ v: @js($exportComment), saved: @js($exportComment) }" class="pa-col" style="gap: 2px">
+                {{-- Ключ — по тексту: собранный комментарий меняется вместе с ценой, НДС, поставщиком, а Alpine хранит прежний. --}}
+                <div wire:key="po-comment-{{ $r['id'] }}-{{ md5($exportComment) }}" x-data="{ v: @js($exportComment), saved: @js($exportComment) }" class="pa-col" style="gap: 2px">
                     <input type="text" x-model="v" placeholder="комментарий для 1С" class="pa-input" title="Комментарий к этой цене в выгрузке 1С"
                            x-on:blur="if (v !== saved) { saved = v; $wire.saveComment({{ $r['id'] }}, v) }" x-on:keydown.enter="$el.blur()">
                     @if($r['comment_edited'] ?? false)

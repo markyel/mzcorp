@@ -437,6 +437,7 @@ class RequestSupplierOverview
                     continue;
                 }
                 $comment = null;
+                $concrete = [];
                 $price = (float) $r['price'];
                 if ($r['source'] === 'email' && ($so = $mail[$r['ref']] ?? null)) {
                     $comment = PriceExportService::mailComment($so->valid_until_text, $so->raw_quote);
@@ -445,8 +446,10 @@ class RequestSupplierOverview
                     // В 1С — цена для 1С (ручная / пересчитанная на единицу), как в «Актуализации цен»; в сравнении
                     // остаётся цена поставщика (MZ2026-02840: ручные 96 USD ушли как 110).
                     $price = (float) ($o->exportPrice() ?? $price);
+                    // Цена агента — под кодом конкретного поставщика, если его указали.
+                    $concrete = $o->hasConcreteSupplier() ? ['key' => $o->exportKey(), 'fallback' => (string) $o->export_supplier_name, 'choice_key' => $o->supplier_key, 'via' => '|via:'.$o->supplier_key] : [];
                 }
-                $out->push([
+                $out->push($concrete + [
                     'cid' => (int) $p['cid'], 'sku' => (string) $p['sku'], 'key' => $r['key'] ?? null,
                     'fallback' => (string) $r['supplier'], 'price' => $price, 'currency' => $r['currency'] ?: 'RUB',
                     'date' => $r['at'] instanceof Carbon ? $r['at'] : now(), 'comment' => $comment,

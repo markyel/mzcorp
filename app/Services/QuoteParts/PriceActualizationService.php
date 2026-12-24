@@ -139,6 +139,34 @@ class PriceActualizationService
     }
 
     /**
+     * Действующие предложения позиций — то, что пойдёт в файл; $draftSkus — новые позиции без карточки (код => M-артикул).
+     *
+     * @param  Collection<int, PricePosition>  $positions
+     * @param  array<string, string>  $draftSkus
+     * @return Collection<int, QuotePartsOffer>
+     */
+    private function offersOf(Collection $positions, array $draftSkus): Collection
+    {
+        $cids = $positions->pluck('catalog_item_id')->filter()->unique()->values()->all();
+
+        return QuotePartsOffer::query()->with('catalogItem:id,sku,name')
+            ->where(fn ($q) => $q->whereIn('catalog_item_id', $cids)
+                ->orWhere(fn ($d) => $d->whereNull('catalog_item_id')->whereIn('sku', array_keys($draftSkus))))
+            ->usable()->whereNull('ignored_at')->get();
+    }
+
+    /**
+     * Цены агентов в выгрузке, по которым не указан конкретный поставщик для 1С, — спросить перед выгрузкой.
+     *
+     * @param  Collection<int, PricePosition>  $positions
+     * @return list<int>
+     */
+    public function agentOffersToAsk(Collection $positions): array
+    {
+        return app(AgentSupplierService::class)->pending($this->offersOf($positions, \App\Models\PriceDraftSku::unlinkedMap($positions->whereNull('catalog_item_id')->pluck('sku'))));
+    }
+
+    /**
      * Выгрузить позиции списка в 1С. $finish — и завершить сбор цен: позиции уходят с экрана
      * (closed_at), в заметке остаётся, кого и почём выгрузили.
      *
@@ -146,13 +174,9 @@ class PriceActualizationService
      */
     public function export(Collection $positions, bool $finish, User $by): PriceExport
     {
-        $cids = $positions->pluck('catalog_item_id')->filter()->unique()->values()->all();
         // Новые позиции без карточки (T-…): предложения — по коду, в файл — под указанным M-артикулом.
         $draftSkus = \App\Models\PriceDraftSku::unlinkedMap($positions->whereNull('catalog_item_id')->pluck('sku'));
-        $offers = QuotePartsOffer::query()->with('catalogItem:id,sku,name')
-            ->where(fn ($q) => $q->whereIn('catalog_item_id', $cids)
-                ->orWhere(fn ($d) => $d->whereNull('catalog_item_id')->whereIn('sku', array_keys($draftSkus))))
-            ->usable()->whereNull('ignored_at')->get();
+        $offers = $this->offersOf($positions, $draftSkus);
 
         // Цены из писем мимо QuoteParts по этим позициям — в тот же файл (12.11.2026).
         $mail = collect(app(MailPriceOffers::class)->bySku())->only($positions->pluck('sku')->all())->flatMap(fn ($m) => $m['offers'])->values();
@@ -176,7 +200,7 @@ class PriceActualizationService
                         'closed_at' => now(), 'closed_by_user_id' => $by->id,
                         'in_export_at' => null, 'in_export_by_user_id' => null,
                         'closed_offer' => $c ? [
-                            'offer_id' => $o?->id, 'supplier' => $c->supplier_name,
+                            'offer_id' => $o?->id, 'supplier' => $c->source === 'quoteparts' && $o?->hasConcreteSupplier() ? $o->exportSupplierLabel() : $c->supplier_name,
                             'price' => $c->price !== null ? (float) $c->price : null, 'currency' => $c->currency,
                         ] : null,
                     ]);

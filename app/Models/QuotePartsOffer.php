@@ -65,6 +65,13 @@ class QuotePartsOffer extends Model
         'manual_price',
         'manual_price_by_user_id',
         'manual_price_at',
+        // Цена агента: конкретный поставщик, под которым она уходит в 1С (AgentSupplierService); null — не указан.
+        'export_supplier_key',
+        'export_supplier_name',
+        'export_supplier_by_user_id',
+        'export_supplier_at',
+        // НДС, прибавляемый к цене «без НДС» при выгрузке (SupplierVatService); null — цена как есть.
+        'vat_percent',
         // Перенос на другую позицию каталога (HandmadeOfferService::move): откуда, кем, когда.
         'moved_at',
         'moved_by_user_id',
@@ -91,6 +98,8 @@ class QuotePartsOffer extends Model
         'unit_to_qty' => 'decimal:3',
         'manual_price' => 'decimal:4',
         'manual_price_at' => 'datetime',
+        'export_supplier_at' => 'datetime',
+        'vat_percent' => 'decimal:2',
         'moved_at' => 'datetime',
         'valid_until' => 'date',
         'superseded' => 'boolean',
@@ -290,7 +299,8 @@ class QuotePartsOffer extends Model
 
     /**
      * Цена нашей единицы — в выгрузку 1С, выбор поставщика и сравнение: заданная вручную (UniSystem M16131, 20.11.2026:
-     * разбор взял итог с доставкой и НДС), иначе цена поставщика с пересчётом единицы.
+     * разбор взял итог с доставкой и НДС), иначе цена поставщика с пересчётом единицы и с НДС, если поставщик работает с
+     * НДС, а цену назвал без него (SupplierVatService).
      */
     public function exportPrice(): ?float
     {
@@ -298,7 +308,82 @@ class QuotePartsOffer extends Model
             return round((float) $this->manual_price, 4);
         }
 
-        return $this->price !== null ? round((float) $this->price * $this->unitFactor(), 4) : null;
+        return $this->price !== null ? round((float) $this->price * $this->unitFactor() * $this->vatFactor(), $this->hasVatAdded() ? 2 : 4) : null;
+    }
+
+    /** Поставщик сказал «цена без НДС» — рублёвая цена, к которой НДС ещё не прибавлен (пометку ставит разбор QuoteParts). */
+    public function isQuotedWithoutVat(): bool
+    {
+        return $this->currency === 'RUB' && preg_match(self::WITHOUT_VAT, (string) $this->note) === 1
+            && preg_match('/(?<![\p{L}])цена\s+с\s+НДС/iu', (string) $this->note) !== 1;
+    }
+
+    /** «цена без НДС» / «цена без НДС, НДС 5%» в примечании; «…; у поставщика с НДС 19%» — не она (цена уже пересчитана). */
+    private const WITHOUT_VAT = '/(?<![\p{L}])без\s+(?:уч[её]та\s+)?НДС(?![\p{L}])(?:,\s*НДС\s*(\d+(?:[.,]\d+)?)\s*%)?/iu';
+
+    /** Ставка НДС, которую назвал сам поставщик («цена без НДС, НДС 5%»); null — не назвал. */
+    public function statedVatPercent(): ?float
+    {
+        return preg_match(self::WITHOUT_VAT, (string) $this->note, $m) === 1 && isset($m[1]) ? (float) str_replace(',', '.', $m[1]) : null;
+    }
+
+    /** К цене прибавлен НДС; у цены, заданной вручную, — нет: её пишут такой, какая нужна. */
+    public function hasVatAdded(): bool
+    {
+        return $this->manual_price === null && (float) $this->vat_percent > 0;
+    }
+
+    public function vatFactor(): float
+    {
+        return $this->hasVatAdded() ? 1 + (float) $this->vat_percent / 100 : 1.0;
+    }
+
+    /** «цена с НДС 22% (поставщик назвал 720 RUB без НДС)» — в комментарий 1С; null — НДС не прибавляли. */
+    public function vatNote(): ?string
+    {
+        if (! $this->hasVatAdded() || $this->price === null) {
+            return null;
+        }
+        $num = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, ',', ' '), '0'), ',');
+
+        return 'цена с НДС '.$num($this->vat_percent).'% (поставщик назвал '.$num($this->price).' '.$this->currency.' без НДС)';
+    }
+
+    /** Примечание поставщика для комментария 1С: НДС прибавлен — слова «цена без НДС» о цене в файле уже неправда. */
+    public function noteForExport(): string
+    {
+        $note = trim((string) $this->note);
+        if (! $this->hasVatAdded()) {
+            return $note;
+        }
+
+        return trim((string) preg_replace('/(?:^|;)\s*цена\s+без\s+НДС(?:,\s*НДС\s*[\d.,]+\s*%)?\s*(?=;|$)/iu', '', $note), "; \t\n");
+    }
+
+    /** Под каким поставщиком цена уходит в 1С: у агента — указанный человеком, иначе тот, кто дал цену. */
+    public function exportKey(): ?string
+    {
+        return $this->export_supplier_key ?? $this->supplier_key;
+    }
+
+    /** Цена агента, для которой указан другой, конкретный поставщик. */
+    public function hasConcreteSupplier(): bool
+    {
+        return $this->export_supplier_key !== null && $this->export_supplier_key !== $this->supplier_key;
+    }
+
+    /** «SICOR S.p.A (через UniSystem)» — кого закупаем, для людей. */
+    public function exportSupplierLabel(?string $name = null): string
+    {
+        $own = (string) ($this->supplier_name ?: $this->supplier_key);
+
+        if (! $this->hasConcreteSupplier()) {
+            return $name ?: $own;
+        }
+        $name = (string) ($name ?: $this->export_supplier_name);
+
+        // В 1С поставщик часто так и назван: «SICOR Italy (запрос-заказ через UniSystem)».
+        return mb_stripos($name, $own) !== false ? $name : $name.' (через '.$own.')';
     }
 
     public function hasManualPrice(): bool
@@ -340,7 +425,7 @@ class QuotePartsOffer extends Model
         }
         $num = fn ($v, $d) => rtrim(rtrim(number_format((float) $v, $d, ',', ' '), '0'), ',');
         $unit = trim((string) $this->price_for_unit) !== '' ? ' '.trim((string) $this->price_for_unit) : '';
-        $per = $this->price !== null ? ' (≈ '.$num((float) $this->price / $qty, 2).' '.$this->currency.' за'.($unit !== '' ? $unit : ' ед.').')' : '';
+        $per = $this->price !== null ? ' (≈ '.$num((float) $this->price * $this->vatFactor() / $qty, 2).' '.$this->currency.' за'.($unit !== '' ? $unit : ' ед.').')' : '';
 
         return 'цена за '.$num($qty, 3).$unit.$per;
     }

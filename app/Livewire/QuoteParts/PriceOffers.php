@@ -9,12 +9,14 @@ use App\Models\QuotePartsOffer;
 use App\Models\QuotePartsRfq;
 use App\Services\Iqot\IqotCurrencyConverter;
 use App\Services\Procurement\SupplierChoiceService;
+use App\Services\QuoteParts\AgentSupplierService;
 use App\Services\QuoteParts\HandmadeOfferService;
 use App\Services\QuoteParts\PriceActualizationService;
 use App\Services\QuoteParts\PriceRefreshReadiness;
 use App\Services\QuoteParts\QuotePartsPriceService;
 use App\Services\QuoteParts\QuotePartsRfqService;
 use App\Services\QuoteParts\RfqDigestStore;
+use App\Services\QuoteParts\SupplierVatService;
 use Illuminate\Support\Collection;
 use App\Services\QuoteParts\OfferClarifications;
 use Livewire\Attributes\Computed;
@@ -306,17 +308,58 @@ class PriceOffers extends Component
      * продолжается. «Выгрузить и завершить сбор цен» — свой список, и позиции уходят с экрана: работа
      * по ним закончена до нового предложения. Позиции, которые добавили коллеги, сюда не попадают.
      * Скачиваются два файла: для загрузки в 1С и сопроводительный (что покупаем и у кого).
+     *
+     * $ask — сначала спросить конкретных поставщиков за ценами агентов (окно ExportSuppliers): оно подтверждает и зовёт
+     * выгрузку снова. Страница, открытая до 24.12.2026, окна не знает и выгружает как прежде.
      */
-    public function exportList(bool $finish, PriceActualizationService $service)
+    public function exportList(bool $finish, bool $ask = false)
     {
+        $service = app(PriceActualizationService::class);
         $list = $service->listOf(auth()->user());
-        if ($list->isEmpty()) {
+        if ($list->isEmpty() || ($ask && $this->askAgentSuppliers($list, $finish, $service))) {
             return null;
         }
 
         return $this->exportPositions($list, $finish, $service, $finish
             ? 'Завершено: '.$list->count().' поз. выгружено и убрано с экрана. Вернутся, если придёт новое предложение.'
             : 'Выгружено в 1С: '.$list->count().' поз. Сбор цен по ним продолжается.');
+    }
+
+    /** В выгрузке есть цены агентов без указанного поставщика — открыть окно «Поставщик для 1С» вместо выгрузки. */
+    private function askAgentSuppliers(Collection $positions, bool $finish, PriceActualizationService $service): bool
+    {
+        $ids = PriceRequest::canSend() ? $service->agentOffersToAsk($positions) : [];
+        if ($ids === []) {
+            return false;
+        }
+        $this->dispatch('qp-export-suppliers', offerIds: $ids, finish: $finish);
+
+        return true;
+    }
+
+    /** @return list<string> ключи поставщиков-агентов: у их цен — «поставщик для 1С» */
+    #[Computed]
+    public function agentKeys(): array
+    {
+        return app(AgentSupplierService::class)->agentKeys();
+    }
+
+    /** «+ НДС в 1С» у цены без НДС: прибавлять НДС к ценам этого поставщика при выгрузке (решение — о поставщике, не о цене). */
+    public function setVatOnExport(int $offerId, bool $on, SupplierVatService $service): void
+    {
+        abort_unless(PriceRequest::canSend(), 403);
+        $offer = QuotePartsOffer::query()->findOrFail($offerId);
+        try {
+            $n = $service->set((string) $offer->supplier_key, $on, auth()->user());
+        } catch (\DomainException $e) {
+            $this->dispatch('toast', type: 'error', message: $e->getMessage());
+
+            return;
+        }
+        $this->exportNote = null;
+        $this->forget();
+        $this->dispatch('toast', type: 'success', message: ($offer->supplier_name ?: $offer->supplier_key).': '
+            .($on ? 'к ценам без НДС прибавляем НДС' : 'НДС больше не прибавляем').'. Пересчитано предложений: '.$n.'.');
     }
 
     /**
@@ -360,13 +403,17 @@ class PriceOffers extends Component
     }
 
     /** «Выгрузить в 1С» / «Выгрузить и завершить сбор цен» из карточки заявки — позиции заявки с выбором. */
-    public function exportCard(bool $finish, PriceActualizationService $service)
+    public function exportCard(bool $finish, bool $ask = false)
     {
+        $service = app(PriceActualizationService::class);
         abort_unless($this->requestId !== null && $this->canExport, 403);
         $positions = $this->cardBar['chosen']->map(fn ($it) => PricePosition::query()->firstOrCreate(['sku' => (string) $it['sku']], ['catalog_item_id' => $it['cid'] ?: null]))->values();
         if ($positions->isEmpty()) {
             $this->dispatch('toast', type: 'error', message: 'Нет позиций с выбранным поставщиком — нажмите «Закупаем здесь» у предложения позиции.');
 
+            return null;
+        }
+        if ($ask && $this->askAgentSuppliers($positions, $finish, $service)) {
             return null;
         }
 
@@ -2094,8 +2141,8 @@ class PriceOffers extends Component
     private static function row(QuotePartsOffer $o, ?string $draftName = null): array
     {
         $ci = $o->catalogItem;
-        // Цена нашей единицы (пересчёт снабжения, M31632) — в сравнение, «лучшее», метку единицы и выгрузку.
-        $factor = $o->unitFactor();
+        // Цена нашей единицы (пересчёт снабжения, M31632) и с НДС — в сравнение, «лучшее», метку единицы и выгрузку.
+        $factor = $o->unitFactor() * $o->vatFactor();
         $rub = IqotCurrencyConverter::toRub($o->exportPrice(), $o->currency);
         $purchase = $ci?->purchase_price !== null ? (float) $ci->purchase_price : null;
 
@@ -2118,6 +2165,10 @@ class PriceOffers extends Component
             'supplier' => (string) ($o->supplier_name ?: $o->supplier_key),
             // Цена агента — от какого реального поставщика (UniSystem → Sicor).
             'origin' => $o->origin_supplier,
+            // Под каким поставщиком цена агента уйдёт в 1С; null — не указан.
+            'export_supplier' => $o->export_supplier_key !== null ? ['name' => (string) $o->export_supplier_name, 'agent' => ! $o->hasConcreteSupplier()] : null,
+            // Рублёвая цена без НДС: прибавлен ли НДС для 1С и что назвал поставщик.
+            'vat' => $o->isQuotedWithoutVat() ? ['percent' => $o->vat_percent !== null ? (float) $o->vat_percent : null, 'supplier_price' => $o->hasVatAdded() && $o->price !== null ? (float) $o->price : null] : null,
             'key' => $o->supplier_key,
             'counts' => $o->countsAsItemPrice(),
             'rfq_remote_id' => $o->rfq_remote_id,

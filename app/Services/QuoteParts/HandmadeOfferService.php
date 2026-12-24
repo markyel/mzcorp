@@ -148,6 +148,7 @@ class HandmadeOfferService
             $variant = PriceExportService::variantKey($offer);
             $earlier = QuotePartsOffer::query()->whereNull('remote_id')->where('sku', $sku)->where('supplier_key', $supplierKey)->where('superseded', false)->get()
                 ->filter(fn (QuotePartsOffer $o) => PriceExportService::variantKey($o) === $variant);
+            $offer->vat_percent = app(SupplierVatService::class)->percentFor($offer);
             $offer->save();
             foreach ($earlier as $o) {
                 $this->forgetChoice($o);

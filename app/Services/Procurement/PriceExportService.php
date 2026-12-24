@@ -77,7 +77,8 @@ class PriceExportService
 
         // Строка — поставщик × вариант (оригинал / копия / аналог с брендом и артикулом); повтор того же варианта (ответ на
         // второй запрос) — один: выбранный, иначе последний.
-        $prices = $offers->groupBy(fn (QuotePartsOffer $o) => $key($o).'|'.$o->supplier_key.'|'.self::variantKey($o))
+        // У агента разные поставщики (UniSystem: Sicor и Donati) — разные строки.
+        $prices = $offers->groupBy(fn (QuotePartsOffer $o) => $key($o).'|'.$o->supplier_key.self::viaAgent($o).'|'.self::variantKey($o))
             ->map(fn (Collection $g) => $g->first(fn ($o) => ($chosen[$key($o)] ?? null) === (int) $o->id)
                 ?? $g->sortByDesc('remote_updated_at')->first())
             ->map(fn (QuotePartsOffer $o) => self::quotePartsPrice($o, $draftSkus));
@@ -111,7 +112,7 @@ class PriceExportService
         $mail ??= collect();
         $keys = $offers->map(fn (QuotePartsOffer $o) => SupplierChoiceService::itemKey($o->catalog_item_id, $o->sku));
         $choices = app(SupplierChoiceService::class)->forKeys($keys->merge($mail->pluck('cid'))->filter()->unique()->values()->all());
-        $rows = self::companionRows($offers, $choices, $this->names1c($offers->pluck('supplier_key')->merge($mail->pluck('key'))->filter()->unique()->values()->all()), $mail, $draftSkus);
+        $rows = self::companionRows($offers, $choices, $this->names1c($offers->map(fn (QuotePartsOffer $o) => $o->exportKey())->merge($mail->pluck('key'))->filter()->unique()->values()->all()), $mail, $draftSkus);
 
         $book = new Spreadsheet;
         $sheet = $book->getActiveSheet();
@@ -177,7 +178,8 @@ class PriceExportService
                 'name' => (string) ($o->catalogItem?->name ?? $o->product_name ?? ''),
                 'price' => (float) $o->exportPrice(),
                 'currency' => $o->currency,
-                'supplier' => (string) ($names[(string) $o->supplier_key] ?? ($o->supplier_name ?: $o->supplier_key)),
+                // Цена агента — конкретный поставщик, под которым она ушла в 1С, и через кого он.
+                'supplier' => $o->exportSupplierLabel($names[(string) $o->exportKey()] ?? null),
                 'comment' => $o->export_comment ?? self::offerComment($o),
             ];
         }
@@ -217,7 +219,7 @@ class PriceExportService
             $code = $p['key'] !== null ? ($codeByKey[$p['key']]['code'] ?? null) : $codes->codeForName($p['fallback']);
 
             return $p + ['name' => $name, 'code' => $code];
-        })->sortBy('date')->keyBy(fn ($p) => $p['sku'].'|'.($p['key'] ?? 'name:'.$p['name']).'|'.($p['variant'] ?? self::variantKey(null)))->sortBy(fn ($p) => [$p['sku'], $p['name']])->values();
+        })->sortBy('date')->keyBy(fn ($p) => $p['sku'].'|'.($p['key'] ?? 'name:'.$p['name']).($p['via'] ?? '').'|'.($p['variant'] ?? self::variantKey(null)))->sortBy(fn ($p) => [$p['sku'], $p['name']])->values();
 
         $choices = app(SupplierChoiceService::class)->forKeys($latest->pluck('cid')->unique()->values()->all());
 
@@ -231,7 +233,8 @@ class PriceExportService
             $choice = $choices->get($p['cid']);
             // Выбранное снабжением предложение («Закупаем здесь») — 1 в колонке «Выбор».
             // У поставщика два варианта — 1 только у выбранного предложения.
-            $chosen = $choice && $p['key'] !== null && $choice->supplier_key === $p['key']
+            // У цены агента ключ строки — конкретный поставщик, а выбирали предложение агента (choice_key).
+            $chosen = $choice && $p['key'] !== null && $choice->supplier_key === ($p['choice_key'] ?? $p['key'])
                 && (! isset($p['ref']) || $choice->offer_ref === null || ($choice->source === $p['ref'][0] && (int) $choice->offer_ref === $p['ref'][1]));
             $comment = implode('; ', array_filter([
                 $p['code'] === null ? 'поставщик '.$p['name'].' (нет кода 1С)' : null,
@@ -267,7 +270,7 @@ class PriceExportService
             ['Артикул', 'M-артикул позиции. Строка — позиция × поставщик × вариант: последняя цена поставщика по позиции за период, за единицу, в валюте поставщика. Аналог, копия, замена, восстановленное — отдельной строкой: дал поставщик оригинал и копию — две строки; что предложено — в комментарии.'],
             ['Поставщик', 'Код контрагента из справочника 1С УНФ. Нет кода — поставщик не привязан к контрагенту 1С: его название в комментарии, привязать можно в «Выгрузке цен».'],
             ['Выбор', '1 — предложение, выбранное снабжением к закупке («Закупаем здесь»); у остальных поставщиков пусто.'],
-            ['Комментарий', 'Что важно знать о предложении: вместо запрошенного (аналог, копия, замена, восстановленное) — с брендом и артикулом; у агента — реальный поставщик; минимальная партия и ступени цены, срок поставки, примечание поставщика; для ответов письмом — фрагмент письма с ценой.'],
+            ['Комментарий', 'Что важно знать о предложении: вместо запрошенного (аналог, копия, замена, восстановленное) — с брендом и артикулом; у агента — через кого цена и как он назвал поставщика; минимальная партия и ступени цены, срок поставки, примечание поставщика; для ответов письмом — фрагмент письма с ценой.'],
             $positions
                 ? ['Не выгружено', 'Предложения, отмеченные «Игнорировать».']
                 : ['Не выгружено', $skipped.' ответ(ов) рассылки с аналогом / копией в тексте — их нужно разобрать по письму.'],
@@ -369,7 +372,9 @@ class PriceExportService
             // Новая позиция без карточки: ключ — код T-…, артикул в файле — указанный снабжением M-артикул.
             'cid' => $o->catalog_item_id !== null ? (int) $o->catalog_item_id : (string) $o->sku,
             'sku' => (string) ($o->catalogItem?->sku ?? $draftSkus[(string) $o->sku]),
-            'key' => $o->supplier_key, 'fallback' => (string) ($o->supplier_name ?: $o->supplier_key),
+            // Цена агента — под кодом конкретного поставщика, если его указали (AgentSupplierService).
+            'key' => $o->exportKey(), 'fallback' => (string) ($o->hasConcreteSupplier() ? $o->export_supplier_name : ($o->supplier_name ?: $o->supplier_key)),
+            'choice_key' => $o->supplier_key, 'via' => self::viaAgent($o),
             // Цена нашей единицы: снабжение пересчитало (за 1 ступень → комплект на 10), иначе цена поставщика.
             'price' => (float) $o->exportPrice(), 'currency' => $o->currency,
             'date' => Carbon::parse($o->remote_updated_at ?? $o->created_at),
@@ -398,11 +403,18 @@ class PriceExportService
         } elseif (($for = $o->priceForNote()) !== null) {
             $parts[] = $for;
         }
+        // Поставщик работает с НДС, а цену назвал без него — в файле она с НДС.
+        if (($vat = $o->vatNote()) !== null) {
+            $parts[] = $vat;
+        }
         // Базис поставки: EXW — доставка и пошлина сверху цены (OTI «EXW Europe», 17.11.2026).
         if (trim((string) $o->incoterm) !== '') {
             $parts[] = 'условия '.trim($o->incoterm.' '.$o->incoterm_place);
         }
-        // Цена агента (контрагент в 1С — агент): от какого реального поставщика.
+        // Цена агента: через кого она (контрагент в 1С — конкретный поставщик) и как агент его назвал.
+        if ($o->hasConcreteSupplier()) {
+            $parts[] = 'через агента '.($o->supplier_name ?: $o->supplier_key);
+        }
         if (trim((string) $o->origin_supplier) !== '') {
             $parts[] = 'поставщик '.trim((string) $o->origin_supplier);
         }
@@ -429,13 +441,13 @@ class PriceExportService
             $parts[] = 'мин. партия '.$num($first);
         }
         if ($tiers->count() > 1) {
-            $parts[] = 'цена по партиям: '.$tiers->map(fn ($t) => 'от '.$num($t['min_qty'] ?? 1).' — '.$num($t['price']))->implode('; ');
+            $parts[] = 'цена по партиям: '.$tiers->map(fn ($t) => 'от '.$num($t['min_qty'] ?? 1).' — '.$num((float) $t['price'] * $o->vatFactor()))->implode('; ');
         }
         if ($o->lead_time_days !== null) {
             $parts[] = 'срок поставки '.(int) $o->lead_time_days.' дн.';
         }
         // Примечание поставщика — если его ещё нет в описании отклонения.
-        $note = trim((string) $o->note);
+        $note = $o->noteForExport();
         if (! QuotePartsOffer::isBlank($note) && ! (($o->kind ?? 'original') !== 'original' && str_contains(self::deviationNote($o), $note))) {
             $parts[] = $note;
         }
@@ -460,6 +472,13 @@ class PriceExportService
         }
 
         return $parts === [] ? null : implode('; ', $parts);
+    }
+
+    /** Чья цена у агента — чтобы его поставщики и прямая цена того же поставщика не слились в одну строку; не агент — пусто. */
+    private static function viaAgent(QuotePartsOffer $o): string
+    {
+        return $o->hasConcreteSupplier() || trim((string) $o->origin_supplier) !== ''
+            ? '|via:'.$o->supplier_key.':'.mb_strtolower(trim((string) $o->origin_supplier)) : '';
     }
 
     /**
@@ -498,7 +517,7 @@ class PriceExportService
             $what[] = 'наименование '.trim((string) $o->product_name);
         }
         $hint = QuotePartsOffer::kindHint($o->kind);
-        $note = QuotePartsOffer::isBlank($o->note) ? '' : trim((string) $o->note);
+        $note = QuotePartsOffer::isBlank($o->noteForExport()) ? '' : $o->noteForExport();
 
         return mb_substr(QuotePartsOffer::kindLabel($o->kind).($hint ? ' ('.$hint.')' : '').($what !== [] ? ': '.implode(', ', $what) : '')
             .($note !== '' ? ' — '.$note : ''), 0, 500);

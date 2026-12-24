@@ -63,6 +63,9 @@ class SupplierKeyService
             $n += DB::table($table)->where('supplier_key', $old)->update(['supplier_key' => $new]);
         }
 
+        // Конкретный поставщик за ценой агента — тоже ключом.
+        $n += DB::table('quoteparts_offers')->where('export_supplier_key', $old)->update(['export_supplier_key' => $new]);
+
         return $n + DB::update(
             'update quoteparts_rfqs set snapshot = replace(snapshot::text, ?, ?)::jsonb where snapshot::text like ?',
             ['"external_id": "'.$old.'"', '"external_id": "'.$new.'"', '%"external_id": "'.$old.'"%'],

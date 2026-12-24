@@ -219,7 +219,10 @@ class QuotePartsPriceService
             'request_id' => isset($o['rfq']['id'])
                 ? ($requestByRfq[$o['rfq']['id']] ?? $requestByRef[$o['rfq']['external_ref'] ?? ''] ?? null)
                 : null,
-        ])->save();
+        ]);
+        // Поставщик работает с НДС, а цену назвал без него — в 1С с НДС (отметка на поставщике, 24.12.2026).
+        $row->vat_percent = app(SupplierVatService::class)->percentFor($row);
+        $row->save();
         // Не оригинал — на разбор снабжению; то же предложение, уже разобранное раньше (продлённое,
         // повторённое), наследует решение.
         if (($row->kind ?? 'original') !== 'original' && $row->review_status === null) {
