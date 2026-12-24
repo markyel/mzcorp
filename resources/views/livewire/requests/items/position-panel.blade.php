@@ -123,6 +123,9 @@
                     @if($ci && trim($query) === '' && $cards !== [])
                         <div class="pos-hint">С этим же артикулом в каталоге ещё {{ count($cards) }} — проверьте, та ли карточка</div>
                     @endif
+                    @if(! $ci && trim($query) === '' && $this->likely !== null)
+                        <div class="pos-hint">Вероятно, {{ $this->likely['sku'] }}, но {{ $this->likely['by'] === \App\Services\Catalog\CardChoiceService::BY_ARTICLE ? 'этот артикул есть и у других карточек' : 'в каталоге есть не менее похожие' }} — выберите нужную</div>
+                    @endif
                     @if($cards !== [])
                         <div style="border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface)">
                             @foreach($cards as $card)

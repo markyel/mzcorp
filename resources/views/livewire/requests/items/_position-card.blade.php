@@ -306,17 +306,18 @@
                     {{-- Похожие карточки: приходят после открытия вкладки (loadNear). Верная среди них — примерно в четверти случаев. --}}
                     @if($canRow && ! $isExpanded && $state['similar'])
                         <div data-near="{{ $item->id }}" wire:key="near-{{ $item->id }}">
-                            <template x-if="(near[{{ $item->id }}] ?? []).length > 0">
+                            {{-- Вероятная карточка уже названа строкой выше — её в похожих не повторяем. --}}
+                            <template x-for="rest in [(near[{{ $item->id }}] ?? []).filter(c => c.sku !== @js($state['link']))].filter(l => l.length > 0)" :key="rest[0].sku">
                                 <button type="button" class="pos-link" style="font-weight: 400; overflow-wrap: anywhere" title="Открыть позицию: фото, цены и «Привязать»" x-on:click="$wire.togglePositionExpand({{ $item->id }})">
-                                    {{ $state['near'] }}: <span class="mono" style="font-weight: 600" x-text="near[{{ $item->id }}][0].sku"></span> <span x-text="near[{{ $item->id }}][0].name"></span><span x-text="near[{{ $item->id }}].length > 1 ? ' и ещё ' + (near[{{ $item->id }}].length - 1) : ''"></span>
+                                    {{ $state['near'] }}: <span class="mono" style="font-weight: 600" x-text="rest[0].sku"></span> <span x-text="rest[0].name"></span><span x-text="rest.length > 1 ? ' и ещё ' + (rest.length - 1) : ''"></span>
                                 </button>
                             </template>
                         </div>
                     @endif
                 </div>
                 @if($canRow && ! $isExpanded)
-                    @if($hint)
-                        <button type="button" class="btn btn-sm pos-sky" style="flex: none" wire:click="linkItemCatalogBySku({{ $item->id }}, @js($hint['card']->sku))" wire:loading.attr="disabled" wire:target="linkItemCatalogBySku">Привязать</button>
+                    @if($state['link'])
+                        <button type="button" class="btn btn-sm pos-sky" style="flex: none" wire:click="linkItemCatalogBySku({{ $item->id }}, @js($state['link']))" wire:loading.attr="disabled" wire:target="linkItemCatalogBySku">Привязать</button>
                     @else
                         <div x-data="{ sku: @js($mylinkSku ?? '') }" style="display: flex; gap: 6px; flex: none">
                             <input type="text" class="pos-in" style="width: 98px; height: 28px; padding: 0 8px" placeholder="M-артикул" aria-label="M-артикул для привязки" x-model.trim="sku" @keydown.enter.prevent="if (sku) $wire.linkItemCatalogBySku({{ $item->id }}, sku)">

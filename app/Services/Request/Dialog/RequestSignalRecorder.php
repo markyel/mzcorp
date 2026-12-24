@@ -115,6 +115,22 @@ class RequestSignalRecorder
         }
     }
 
+    /** Подбор предложил карточку на подтверждение. Повторный подбор с тем же итогом — не новость. */
+    public static function itemSuggested(RequestItem $it, \App\Models\CatalogItem $card, string $by): void
+    {
+        try {
+            $last = RequestSignal::query()->where('request_item_id', $it->id)->where('kind', RequestSignal::ITEM_SUGGESTED)->latest('id')->first();
+        } catch (Throwable) {
+            $last = null;
+        }
+        if ($last !== null && (int) ($last->payload['catalog_item_id'] ?? 0) === (int) $card->id) {
+            return;
+        }
+        self::record((int) $it->request_id, RequestSignal::ITEM_SUGGESTED, (int) $it->id, [
+            'name' => mb_substr((string) $it->parsed_name, 0, 300), 'article' => $it->parsed_article, 'catalog_item_id' => (int) $card->id, 'sku' => $card->sku, 'by' => $by,
+        ]);
+    }
+
     public static function itemDeleted(RequestItem $it): void
     {
         self::record((int) $it->request_id, RequestSignal::ITEM_DELETED, (int) $it->id, ['name' => mb_substr((string) $it->parsed_name, 0, 300), 'catalog_item_id' => $it->catalog_item_id]);

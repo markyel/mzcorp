@@ -156,6 +156,13 @@ class PositionPanel extends Component
         return array_values(array_filter(array_map(fn (int $id) => $cards->get($id), $ids)));
     }
 
+    /** Карточка, которую осталось подтвердить. @return array{sku: string, name: string, by: string}|null */
+    #[Computed]
+    public function likely(): ?array
+    {
+        return CardChoiceService::likely($this->item);
+    }
+
     /** @return list<CatalogItem> найденное по запросу; без запроса — карточки, названные в позиции, и похожие */
     #[Computed]
     public function candidates(): array
@@ -174,6 +181,10 @@ class PositionPanel extends Component
         $hints = app(CatalogHintService::class);
         $exact = CatalogItem::query()->whereIn('id', array_map(fn ($h) => $h['card']->id, $hints->exact(collect([$item]))[$item->id] ?? []))->get()->all();
         $similar = $this->similarReady ? ($hints->near(collect([$item]))[$item->id] ?? []) : [];
+        // Подбор назвал вероятную — она первая, с соперницами; названное в позиции — следом.
+        if ($this->likely !== null) {
+            $exact = [...$this->cardsToTell()->all(), ...$exact];
+        }
 
         return collect([...$exact, ...$similar])->unique('id')->values()->all();
     }
@@ -266,12 +277,13 @@ class PositionPanel extends Component
 
         return $item->catalog_item_id !== null
             ? collect($this->sameArticle === [] ? [] : [$item->catalogItem, ...$this->sameArticle])->filter()->values()
-            : CatalogItem::query()->where('is_active', true)->whereIn('id', CardChoiceService::cardIds($item))->get();
+            : CatalogItem::query()->where('is_active', true)->whereIn('id', $ids = CardChoiceService::cardIds($item))->get()
+                ->sortBy(fn (CatalogItem $c) => array_search((int) $c->id, $ids, true))->values();
     }
 
     private function changed(string $message): void
     {
-        unset($this->item, $this->sameArticle, $this->candidates, $this->questions);
+        unset($this->item, $this->sameArticle, $this->likely, $this->candidates, $this->questions);
         $this->fillFields();
         $this->dispatch('item-relinked');
         $this->dispatch('toast', message: $message, type: 'success');

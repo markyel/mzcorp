@@ -232,6 +232,34 @@ class PositionPanelTest extends TestCase
         $this->assertNull(CardChoiceService::payload($this->item(), [], []));
     }
 
+    public function test_a_doubtful_card_waits_for_confirmation(): void
+    {
+        DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Преобразователь 7,5кВт']);
+        $this->cards(['Преобразователь 7,5кВт', 'Преобразователь 7,5кВт с фильтром']);
+        $cards = CatalogItem::query()->whereIn('id', [21, 22])->get();
+        $put = fn (string $by) => DB::table('request_items')->where('id', 10)->update(['quality_assessment_payload' => json_encode([
+            'catalog_choice' => CardChoiceService::likelyPayload($this->item(), $cards[1], [$cards[0]], $by)])]);
+        $state = fn (?array $hint = null) => app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()), false, $hint);
+
+        $put(CardChoiceService::BY_NAME);
+        $s = $state();
+        $this->assertSame(['Вероятно, M00022 — подтвердите', 'Преобразователь 7,5кВт с фильтром', 'M00022', 'Похожа и', true], [$s['title'], $s['why'], $s['link'], $s['near'], $s['similar']]);
+        $this->assertSame(['no', 'confirm'], $s['flags']);
+        $this->assertSame([22, 21], array_map(fn ($c) => $c->id, app(CatalogHintService::class)->near(collect([$this->item()]))[10]), 'вероятная — первой');
+
+        // Артикул общий: сама подсказка «артикул есть в каталоге» вероятную не перебивает, названный M-артикул — перебивает.
+        $put(CardChoiceService::BY_ARTICLE);
+        $this->assertSame(['M00022', 'С этим же артикулом'], [($s = $state(['card' => $cards[0], 'by' => 'article', 'code' => 'HD5L']))['link'], $s['near']]);
+        $this->assertSame('M00021', $state(['card' => $cards[0], 'by' => 'sku', 'code' => 'M00021'])['link']);
+
+        $panel = $this->panel()->assertSee('Вероятно, M00022, но этот артикул есть и у других карточек');
+        $this->assertSame([22, 21], array_map(fn ($c) => $c->id, $panel->instance()->candidates()));
+        $panel->call('link', 22);
+        $this->assertSame(22, (int) $this->item()->catalog_item_id);
+        $this->assertNull(CardChoiceService::likely($this->item()));
+        $this->assertSame(22, \App\Services\Catalog\CatalogResolutionService::confirmedCard($this->item()));
+    }
+
     public function test_variants_of_one_part_are_named_as_a_choice(): void
     {
         DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Отводка дверей']);

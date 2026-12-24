@@ -5,6 +5,8 @@ namespace App\Services\Catalog;
 use App\Models\CatalogItem;
 use App\Models\RequestItem;
 use App\Services\Catalog\CatalogImportService;
+use App\Services\Request\Dialog\RequestSignalRecorder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -36,6 +38,12 @@ class CatalogResolutionService
      * токены пропускаем — их подберёт C-step (поиск по name).
      */
     private const MIN_ARTICLE_TOKEN_LEN = 4;
+
+    /** Среди скольких ближайших по смыслу карточек искать не менее похожую на выбранную (так мерили 24.12.2026). */
+    private const RIVALS_AMONG = 25;
+
+    /** Последний matchByArticle нашёл карточку, но оставил её на подтверждение: искать дальше по названию не нужно. */
+    private bool $leftToConfirm = false;
 
     /** Один артикул бывает у десятков карточек (кнопки одной серии) — больше не разбираем. */
     private const MAX_SAME_ARTICLE = 60;
@@ -99,10 +107,14 @@ class CatalogResolutionService
      * `parsed_article` может содержать несколько токенов через ", " или "/".
      * Берём первый, который успешно сматчится.
      *
+     * Артикул у нескольких карточек — не привязываем, а предлагаем менеджеру ($mayAsk; из 59 таких в КП оказалась другая
+     * у 22, 24.12.2026): false, карточки — в catalog_choice.
+     *
      * Возвращает true если применили апдейт.
      */
-    public function matchByArticle(RequestItem $item): bool
+    public function matchByArticle(RequestItem $item, bool $mayAsk = true): bool
     {
+        $this->leftToConfirm = false;
         if ($item->catalog_item_id !== null) {
             return false;
         }
@@ -213,43 +225,18 @@ class CatalogResolutionService
             // Postgres: pattern такой же как в normalizeArticle (cyrillic-fold
             // делать в SQL не нужно — на стороне Postgres сравниваем raw vs
             // raw, fold уже отработал в clientskй $norm и при импорте).
-            // Digit-only signature — устойчивый сигнал для multi-OEM поиска
-            // когда буквы не совпадают (cyrillic vs Latin или Vision OCR ошибки).
-            // Применяем только когда цифр ≥8 (защита от ложных совпадений
-            // на коротких числовых обрывках типа «GAA638»).
-            $digitSig = preg_replace('/\D/', '', $norm) ?? '';
-            $useDigitSig = strlen($digitSig) >= 8;
-
-            $cards = CatalogItem::query()
-                ->where('is_active', true)
-                ->when($rejected !== [], fn ($q) => $q->whereNotIn('id', $rejected))
-                ->where(function ($q) use ($norm, $digitSig, $useDigitSig) {
-                    $q->where('sku', $norm)
-                        ->orWhere('brand_article_normalized', $norm)
-                        // EXISTS по массиву articles[] — точное совпадение
-                        // полной normalized-формы любого из артикулов товара.
-                        ->orWhereRaw(
-                            "EXISTS (SELECT 1 FROM jsonb_array_elements_text(articles) AS a
-                                     WHERE upper(regexp_replace(a, '[\\s\\-_./]', '', 'g')) = ?)",
-                            [$norm]
-                        );
-                    if ($useDigitSig) {
-                        // EXISTS по digit-only сигнатуре. Это «спасает» case'ы
-                        // когда буквенная часть отличается: Vision OCR
-                        // «EMMA.687255.008-04» vs catalog «ЕИЛА.687255.008-04»
-                        // (галлюцинация букв), или Latin-vs-Cyrillic letters
-                        // где cyrillic-fold не покрывает (И, Л, Я и т.п.).
-                        // Цифровая часть однозначна.
-                        $q->orWhereRaw(
-                            "EXISTS (SELECT 1 FROM jsonb_array_elements_text(articles) AS a
-                                     WHERE regexp_replace(a, '\\D', '', 'g') = ?)",
-                            [$digitSig]
-                        );
-                    }
-                })
-                ->orderBy('sku')->limit(self::MAX_SAME_ARTICLE)->get();
+            $cards = $this->cardsWithArticle($norm, $rejected);
+            // Клиент назвал наш M-артикул — это она, у кого бы ещё он ни стоял в артикулах.
+            $named = $cards->firstWhere('sku', $norm);
             $cards = $this->rankSameArticle($item, $cards);
-            $catalog = $cards->first();
+            $confirmed = $cards->first(fn (CatalogItem $c) => (int) $c->id === self::confirmedCard($item));
+            if ($mayAsk && $named === null && $confirmed === null && self::confirmsDoubtful() && CatalogDesignationMatcher::ambiguous($cards)) {
+                $this->askToConfirm($item, $cards->first(), $cards->slice(1)->values()->all(), CardChoiceService::BY_ARTICLE);
+                $this->leftToConfirm = true;
+
+                return false;
+            }
+            $catalog = $confirmed ?? $named ?? $cards->first();
             if ($catalog === null) {
                 // Шаг D: выученный алиас — менеджеры уже повторно привязывали
                 // этот код к конкретной M-позиции руками (LearnedAliasService).
@@ -295,7 +282,7 @@ class CatalogResolutionService
                     'matched_token_normalized' => $norm,
                     'same_article_cards' => $cards->count(),
                     // Остальные с этим артикулом — менеджеру на выбор (CardChoiceService::sameArticleIds).
-                    'same_article_ids' => $cards->slice(1, CardChoiceService::MAX_SAME_ARTICLE)->map(fn (CatalogItem $c) => (int) $c->id)->values()->all(),
+                    'same_article_ids' => $cards->reject(fn (CatalogItem $c) => $c->id === $catalog->id)->take(CardChoiceService::MAX_SAME_ARTICLE)->map(fn (CatalogItem $c) => (int) $c->id)->values()->all(),
                 ],
             )) {
                 continue;
@@ -314,6 +301,51 @@ class CatalogResolutionService
         }
 
         return false;
+    }
+
+    /**
+     * Действующие карточки с таким артикулом: своим, одним из articles[] или с теми же цифрами.
+     *
+     * @param  list<int>  $rejected  снятые менеджером
+     * @return \Illuminate\Support\Collection<int, CatalogItem>
+     */
+    protected function cardsWithArticle(string $norm, array $rejected): \Illuminate\Support\Collection
+    {
+        // Digit-only signature — устойчивый сигнал для multi-OEM поиска
+        // когда буквы не совпадают (cyrillic vs Latin или Vision OCR ошибки).
+        // Применяем только когда цифр ≥8 (защита от ложных совпадений
+        // на коротких числовых обрывках типа «GAA638»).
+        $digitSig = preg_replace('/\D/', '', $norm) ?? '';
+        $useDigitSig = strlen($digitSig) >= 8;
+
+        return CatalogItem::query()
+            ->where('is_active', true)
+            ->when($rejected !== [], fn ($q) => $q->whereNotIn('id', $rejected))
+            ->where(function ($q) use ($norm, $digitSig, $useDigitSig) {
+                $q->where('sku', $norm)
+                    ->orWhere('brand_article_normalized', $norm)
+                    // EXISTS по массиву articles[] — точное совпадение
+                    // полной normalized-формы любого из артикулов товара.
+                    ->orWhereRaw(
+                        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(articles) AS a
+                                 WHERE upper(regexp_replace(a, '[\\s\\-_./]', '', 'g')) = ?)",
+                        [$norm]
+                    );
+                if ($useDigitSig) {
+                    // EXISTS по digit-only сигнатуре. Это «спасает» case'ы
+                    // когда буквенная часть отличается: Vision OCR
+                    // «EMMA.687255.008-04» vs catalog «ЕИЛА.687255.008-04»
+                    // (галлюцинация букв), или Latin-vs-Cyrillic letters
+                    // где cyrillic-fold не покрывает (И, Л, Я и т.п.).
+                    // Цифровая часть однозначна.
+                    $q->orWhereRaw(
+                        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(articles) AS a
+                                 WHERE regexp_replace(a, '\\D', '', 'g') = ?)",
+                        [$digitSig]
+                    );
+                }
+            })
+            ->orderBy('sku')->limit(self::MAX_SAME_ARTICLE)->get();
     }
 
     /**
@@ -443,6 +475,64 @@ class CatalogResolutionService
         }
     }
 
+    /** Сомнительные карточки предлагаем на подтверждение, а не привязываем. */
+    private static function confirmsDoubtful(): bool
+    {
+        return (bool) app_setting('catalog.name_match.confirm_doubtful', config('services.catalog_name_match.confirm_doubtful', true));
+    }
+
+    /**
+     * Карточки, не менее похожие на просьбу клиента, чем выбранная моделью; есть хоть одна — выбор сомнителен.
+     * Поиск не удался — не сомневаемся: привязываем, как раньше.
+     *
+     * @return list<CatalogItem>
+     */
+    private function rivals(RequestItem $item, CatalogItem $catalog, CatalogEmbeddingService $svc): array
+    {
+        $pick = self::followReplacement($catalog);
+        $rejected = self::rejectedCards($item);
+        // Снятую менеджером карточку не предлагаем: её отсеет applyCatalogToItem. Поставленную им — не переспрашиваем.
+        if (! self::confirmsDoubtful() || array_intersect([(int) $catalog->id, (int) $pick->id], $rejected) !== [] || self::confirmedCard($item) === (int) $pick->id) {
+            return [];
+        }
+        try {
+            $near = array_column($svc->nearestByMeaning([$svc->buildQueryText($item)], self::RIVALS_AMONG)[0] ?? [], 'catalog_id');
+            $cards = CatalogItem::query()->where('is_active', true)->whereIn('id', $near)->get()
+                ->map(fn (CatalogItem $c) => self::followReplacement($c))->unique('id')
+                ->reject(fn (CatalogItem $c) => in_array((int) $c->id, $rejected, true))->values();
+
+            return app(CatalogDesignationMatcher::class)->rivals($item, $pick, $cards,
+                (float) app_setting('catalog.name_match.confirm_gap', config('services.catalog_name_match.confirm_gap', 0.05)));
+        } catch (\Throwable $e) {
+            Log::warning('CatalogResolutionService: check for equally similar cards failed (non-fatal)', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Карточка вероятная, но не наверняка — не привязываем: в позиции «Вероятно, M…» и кнопка «Привязать».
+     *
+     * @param  list<CatalogItem>  $rivals
+     */
+    private function askToConfirm(RequestItem $item, CatalogItem $pick, array $rivals, string $by): void
+    {
+        $payload = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
+        $choice = CardChoiceService::likelyPayload($item, $pick, $rivals, $by);
+        if (Arr::except((array) ($payload['catalog_choice'] ?? []), 'at') == Arr::except($choice, 'at')) {
+            return; // повторный подбор решил то же — заявку не трогаем
+        }
+        unset($payload['catalog_missing']);
+        $payload['catalog_choice'] = $choice;
+        $item->quality_assessment_payload = $payload;
+        $item->save();
+        RequestSignalRecorder::itemSuggested($item, $pick, $by);
+
+        Log::info('CatalogResolutionService: card left to confirm', [
+            'request_item_id' => $item->id, 'catalog_sku' => $pick->sku, 'by' => $by, 'rivals' => array_map(fn (CatalogItem $c) => $c->sku, array_slice($rivals, 0, 3)),
+        ]);
+    }
+
     public function matchByName(RequestItem $item): bool
     {
         if ($item->catalog_item_id !== null) {
@@ -505,6 +595,13 @@ class CatalogResolutionService
         $catalog = $match['catalog'];
         $similarity = (float) $match['similarity'];
 
+        $rivals = $this->rivals($item, $catalog, $svc);
+        if ($rivals !== []) {
+            $this->askToConfirm($item, self::followReplacement($catalog), $rivals, CardChoiceService::BY_NAME);
+
+            return false;
+        }
+
         $extra = [
             // Backwards-compat: имя поля «name_vector_similarity», хотя теперь
             // это blended score (code+trgm+vector). Для UI / диагностики
@@ -551,7 +648,7 @@ class CatalogResolutionService
             return true;
         }
 
-        return $this->matchByName($item);
+        return ! $this->leftToConfirm && $this->matchByName($item);
     }
 
     /**
@@ -595,7 +692,7 @@ class CatalogResolutionService
                         $matchedB++;
                         continue;
                     }
-                    if ($this->matchByName($item)) {
+                    if (! $this->leftToConfirm && $this->matchByName($item)) {
                         $matchedC++;
                     }
                 }
@@ -704,7 +801,8 @@ class CatalogResolutionService
 
         $previous = $item->catalog_item_id;
         $item->catalog_item_id = null;
-        if (! $this->matchByArticle($item)) {
+        // Карточка уже стоит, и по догадке: ближайшая из карточек с названным артикулом точнее её — не спрашиваем.
+        if (! $this->matchByArticle($item, mayAsk: false)) {
             $item->catalog_item_id = $previous;
             $item->syncOriginalAttribute('catalog_item_id');
 
@@ -818,6 +916,23 @@ class CatalogResolutionService
         $item->save();
 
         return true;
+    }
+
+    /** Карточка, которую менеджер сам поставил этой позиции последней и не снимал: «Подобрать заново» о ней не переспрашивает. */
+    public static function confirmedCard(RequestItem $item): ?int
+    {
+        $card = null;
+        foreach ((array) (($item->quality_assessment_payload ?? [])['manual_edits'] ?? []) as $edit) {
+            if (is_array($edit) && ! empty($edit['by_user_id'])) {
+                $card = match ($edit['action'] ?? '') {
+                    'link' => (int) ($edit['new']['catalog_item_id'] ?? 0) ?: null,
+                    'unbind' => null,
+                    default => $card,
+                };
+            }
+        }
+
+        return $card;
     }
 
     /**

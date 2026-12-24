@@ -18,6 +18,7 @@ class PositionRowState
     /** Фильтры в том порядке, в каком стоят над списком. */
     public const FILTERS = [
         'no' => 'Без карточки',
+        'confirm' => 'Подтвердить карточку',
         'ask' => 'Не хватает данных',
         'wait' => 'Ждём клиента',
         'answered' => 'Клиент ответил',
@@ -42,7 +43,7 @@ class PositionRowState
     /**
      * @param  array{card: \App\Models\CatalogItem, by: string, code: string}|null  $hint  карточка, названная в позиции (CatalogHintService::exact)
      * @param  string|null  $quote  состояние по КП (QuoteCoverageService::itemMarks)
-     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int, similar: bool, near: string, sameArticle: int}  similar — в строке показать похожие карточки, near — как их назвать; sameArticle — сколько ещё карточек с тем же артикулом
+     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int, similar: bool, near: string, link: ?string, sameArticle: int}  similar — в строке показать похожие карточки, near — как их назвать; link — M-артикул для кнопки «Привязать»; sameArticle — сколько ещё карточек с тем же артикулом
      */
     public function of(RequestItem $item, bool $awaitingSupplier = false, ?array $hint = null, ?string $quote = null): array
     {
@@ -51,12 +52,17 @@ class PositionRowState
         $waiting = $questions->filter(fn (ClarificationQuestion $q) => ! self::hasAnswer($q) && in_array($q->batch?->status, ['sent', 'answered'], true));
         $answered = $questions->filter(fn (ClarificationQuestion $q) => self::hasAnswer($q))->count();
         $missing = $linked ? [] : $this->missing($item);
+        // Клиент сам назвал M-артикул — это вернее, чем вероятная карточка.
+        $likely = $linked || ($hint['by'] ?? null) === 'sku' || $item->quality_assessment_status === QualityAssessmentStatus::InternalCatalogNotFound->value ? null : CardChoiceService::likely($item);
 
         $flags = [];
         if (! $linked) {
             $flags[] = 'no';
         }
-        if ($missing !== [] && $waiting->isEmpty() && $hint === null) {
+        if ($likely !== null) {
+            $flags[] = 'confirm';
+        }
+        if ($missing !== [] && $waiting->isEmpty() && $hint === null && $likely === null) {
             $flags[] = 'ask';
         }
         if ($waiting->isNotEmpty()) {
@@ -76,10 +82,15 @@ class PositionRowState
             $flags[] = 'quoted';
         }
 
-        [$title, $why, $tone] = $linked ? [null, null, 'neutral'] : $this->unlinked($item, $waiting, $awaitingSupplier, $hint, $missing);
+        [$title, $why, $tone] = match (true) {
+            $linked => [null, null, 'neutral'],
+            $likely !== null => ['Вероятно, '.$likely['sku'].' — подтвердите', $likely['name'], 'warn'],
+            default => $this->unlinked($item, $waiting, $awaitingSupplier, $hint, $missing),
+        };
 
-        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered, 'similar' => in_array($title, [self::NOT_FOUND, self::SEVERAL], true),
+        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered, 'similar' => $likely !== null || in_array($title, [self::NOT_FOUND, self::SEVERAL], true), 'link' => $likely['sku'] ?? $hint['card']->sku ?? null,
             'near' => match (true) {
+                $likely !== null => $likely['by'] === CardChoiceService::BY_ARTICLE ? 'С этим же артикулом' : 'Похожа и',
                 $title === self::SEVERAL => 'Например',
                 ($warning = CardChoiceService::pickWarning($item)) !== null => 'Может подойти, но '.$warning,
                 default => 'Похожие в каталоге',

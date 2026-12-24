@@ -15,6 +15,7 @@ class RequestSignal extends Model
     // Позиции — правки менеджера и разбора.
     public const ITEM_ADDED = 'item_added';
     public const ITEM_MATCHED = 'item_matched';       // позиция сопоставлена с каталогом (перематч) — опознана
+    public const ITEM_SUGGESTED = 'item_suggested';   // подбор не уверен: карточка предложена менеджеру на подтверждение
     public const ITEM_UNMATCHED = 'item_unmatched';
     public const ITEM_RENAMED = 'item_renamed';
     public const ITEM_QTY = 'item_qty';

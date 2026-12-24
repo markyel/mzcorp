@@ -112,6 +112,30 @@ class DesignationMatchTest extends TestCase
         $this->assertSame(1, self::matcher([1 => 3])->rank(self::item('Микровыключатель', '6124004'), $cards)[0]['card']->id);
     }
 
+    public function test_an_equally_similar_card_makes_the_choice_doubtful(): void
+    {
+        $this->catalog([
+            1 => 'Частотный преобразователь HD5L-4T7P5 7,5кВт',
+            2 => 'Частотный преобразователь HD5L-4T7P5 7,5кВт в комплекте с фильтром',
+            3 => 'Частотный преобразователь HD5L-4T015 15кВт',
+        ]);
+        $all = CatalogItem::query()->get();
+        $item = self::item('Частотный преобразователь HD5L-4T7P5 7,5кВт');
+
+        $this->assertSame([2], array_map(fn ($c) => $c->id, self::matcher()->rivals($item, $all->find(1), $all, 0.05)));
+        $this->assertSame([], self::matcher()->rivals(self::item('Частотный преобразователь HD5L-4T015 15кВт'), $all->find(3), $all, 0.05));
+    }
+
+    public function test_a_duplicate_or_marked_down_card_does_not_compete_with_the_main_one(): void
+    {
+        $cards = fn (string ...$names) => collect($names)->map(fn ($n, $i) => (new CatalogItem)->forceFill(['id' => $i + 1, 'name' => $n]));
+
+        $this->assertTrue(CatalogDesignationMatcher::ambiguous($cards('Ролик (аналог)', 'Ролик (стандартный)')));
+        $this->assertFalse(CatalogDesignationMatcher::ambiguous($cards('Конвертер DCSS5-E', 'Конвертер DCSS5-E (УЦЕНЕННЫЙ ТОВАР)')));
+        $this->assertFalse(CatalogDesignationMatcher::ambiguous($cards('Ролик')));
+        $this->assertFalse(CatalogDesignationMatcher::ambiguous(collect()));
+    }
+
     public function test_past_quotes_need_two_requests_and_a_majority(): void
     {
         $this->catalog([1 => 'Кнопка приказа "2" круглая', 2 => 'Ролик каретки D=74мм']);
@@ -137,6 +161,11 @@ class DesignationMatchTest extends TestCase
         $this->assertSame(MatchPath::BrandArticle, $path('E_name_code', null));
         $this->assertSame(MatchPath::BrandArticle, $path('F_past_quotes', 'DHG-161'));
         $this->assertSame(MatchPath::NameMatch, $path('F_past_quotes', null));
+
+        // Предложенная на подтверждение — той же сложности, что найденная; подтвердили — не «ручная».
+        $likely = ['catalog_choice' => ['kind' => 'likely', 'by' => 'name']];
+        $this->assertSame(MatchPath::NameMatch, MatchPath::detect($likely, null, null, null, 'Плата этажная'));
+        $this->assertSame(MatchPath::NameMatch, MatchPath::detect($likely + ['catalog_match' => ['method' => 'manual_link']], 1, null, null, 'Плата этажная'));
     }
 
     public function test_index_follows_the_catalog(): void

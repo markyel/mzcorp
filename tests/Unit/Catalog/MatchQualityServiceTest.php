@@ -51,6 +51,7 @@ class MatchQualityServiceTest extends TestCase
             $t->timestamps();
         });
         (require database_path('migrations/2026_12_24_200000_create_catalog_match_quality_weeks_table.php'))->up();
+        (require database_path('migrations/2026_12_24_210000_add_suggested_to_catalog_match_quality_weeks.php'))->up();
     }
 
     protected function tearDown(): void
@@ -87,12 +88,15 @@ class MatchQualityServiceTest extends TestCase
         $this->item(7, 'Ролик', null, [], [$auto(5)]);                                              // без КП — не считаем
         $this->item(8, 'Ролик', null, [5], [$auto(5)], source: 'cited_quote');                      // не из письма клиента
 
-        $this->assertSame([
-            'sku' => ['matched' => 1, 'other' => 0, 'missed' => 0],
-            'article' => ['matched' => 1, 'other' => 1, 'missed' => 0],
-            'name_numbers' => ['matched' => 0, 'other' => 0, 'missed' => 1],
-            'name' => ['matched' => 1, 'other' => 0, 'missed' => 1],
-        ], app(MatchQualityService::class)->count(CarbonImmutable::parse('2026-12-21'), CarbonImmutable::parse('2026-12-28')));
+        // Предложена на подтверждение: менеджер согласился; менеджер выбрал другую.
+        $this->item(9, 'Реле', 'H3Y-5', [5], [['2026-12-22 11:00:00', 3, 5]]);
+        $this->item(10, 'Реле', 'H3Y-6', [6], [['2026-12-22 11:00:00', 3, 6]]);
+        foreach ([9, 10] as $id) {
+            DB::table('request_signals')->insert(['kind' => 'item_suggested', 'at' => '2026-12-22 10:01:00', 'request_item_id' => $id, 'payload' => json_encode(['catalog_item_id' => 5])]);
+        }
+
+        $n = fn (int $matched, int $other, int $missed, int $suggested = 0, int $right = 0) => ['matched' => $matched, 'other' => $other, 'missed' => $missed, 'suggested' => $suggested, 'suggested_right' => $right];
+        $this->assertSame(['sku' => $n(1, 0, 0), 'article' => $n(1, 1, 0, 2, 1), 'name_numbers' => $n(0, 0, 1), 'name' => $n(1, 0, 1)], app(MatchQualityService::class)->count(CarbonImmutable::parse('2026-12-21'), CarbonImmutable::parse('2026-12-28')));
     }
 
     public function test_recent_weeks_are_recounted_in_place_and_shown_on_the_page(): void

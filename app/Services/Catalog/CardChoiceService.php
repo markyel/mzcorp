@@ -12,7 +12,7 @@ use Illuminate\Support\Collection;
  * клиента: признак, которым они различаются, а клиент о нём не сказал (24.12.2026).
  *
  * Хранится в quality_assessment_payload:
- *   catalog_choice = {kind: variants | close, cards: [id], warnings: [brand | article] — у первой карточки, of: отпечаток
+ *   catalog_choice = {kind: variants | close | likely (первая — вероятная, by: article | name, sku, name), cards: [id], warnings: [brand | article] — у первой карточки, of: отпечаток
  *   названия и артикула};
  *   catalog_match.same_article_ids — другие карточки с тем же артикулом, когда одна из них уже поставлена.
  */
@@ -23,6 +23,17 @@ class CardChoiceService
 
     /** Ближайшие, ни одну из которых подбор не поставил; первая может быть подсказкой второго взгляда (warnings). */
     public const CLOSE = 'close';
+
+    /** Подбор выбрал первую, но уверен не вполне: рядом не менее похожие. Привязывает менеджер. */
+    public const LIKELY = 'likely';
+
+    /** Почему сомнение: артикул общий у нескольких карточек / есть не менее похожая карточка. */
+    public const BY_ARTICLE = 'article';
+
+    public const BY_NAME = 'name';
+
+    /** Сколько не менее похожих карточек показать рядом с вероятной. */
+    private const MAX_RIVALS = 3;
 
     /** Сколько других карточек с тем же артикулом держать в позиции. */
     public const MAX_SAME_ARTICLE = 8;
@@ -73,6 +84,43 @@ class CardChoiceService
             'of' => self::fingerprint($item),
             'at' => now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Вероятная карточка и соперницы.
+     *
+     * @param  list<CatalogItem>  $rivals
+     * @return array{kind: string, by: string, cards: list<int>, sku: string, name: string, of: string, at: string}
+     */
+    public static function likelyPayload(RequestItem $item, CatalogItem $pick, array $rivals, string $by): array
+    {
+        $rivals = array_slice($rivals, 0, $by === self::BY_ARTICLE ? self::MAX_SAME_ARTICLE : self::MAX_RIVALS);
+
+        return [
+            'kind' => self::LIKELY,
+            'by' => $by,
+            'cards' => array_values(array_unique(array_map(fn (CatalogItem $c) => (int) $c->id, [$pick, ...$rivals]))),
+            'sku' => (string) $pick->sku,
+            'name' => mb_substr((string) $pick->name, 0, 250),
+            'of' => self::fingerprint($item),
+            'at' => now()->toIso8601String(),
+        ];
+    }
+
+    /** Карточка, которую осталось подтвердить; менеджер её снял или позицию поправили — null. @return array{sku: string, name: string, by: string}|null */
+    public static function likely(RequestItem $item): ?array
+    {
+        $choice = ($item->quality_assessment_payload ?? [])['catalog_choice'] ?? [];
+        $ids = self::cardIds($item, self::LIKELY);
+
+        return $ids === [] || $ids[0] !== (int) ($choice['cards'][0] ?? 0) ? null
+            : ['sku' => (string) ($choice['sku'] ?? ''), 'name' => (string) ($choice['name'] ?? ''), 'by' => (string) ($choice['by'] ?? self::BY_NAME)];
+    }
+
+    /** Кроме этих карточек показывать нечего: варианты одной детали или карточки с одним артикулом. */
+    public static function complete(RequestItem $item): bool
+    {
+        return self::cardIds($item, self::VARIANTS) !== [] || (self::likely($item)['by'] ?? null) === self::BY_ARTICLE;
     }
 
     /**

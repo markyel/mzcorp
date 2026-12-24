@@ -533,6 +533,11 @@ return [
         // Второй взгляд: ничего не подошло — модель смотрит карточки, у которых не сошёлся бренд или артикул; подсказка
         // менеджеру, сама не привязывает.
         'second_look_enabled' => (bool) env('CATALOG_NAME_MATCH_SECOND_LOOK', true),
+        // Сомнительную карточку не привязывать, а предлагать менеджеру на подтверждение: один артикул у нескольких карточек
+        // или в каталоге есть не менее похожая. gap — на сколько выбранная должна опережать соседнюю по счёту
+        // CatalogDesignationMatcher::rank. Сверка с КП за 10–24.12.2026: ниже 0,05 — 62 верных и 32 чужих, выше — 122 и 12.
+        'confirm_doubtful' => (bool) env('CATALOG_NAME_MATCH_CONFIRM_DOUBTFUL', true),
+        'confirm_gap' => (float) env('CATALOG_NAME_MATCH_CONFIRM_GAP', 0.05),
         // Только для проверки на истории (catalog:name-match-eval): формулировки с request_item_id < N.
         'phrases_before_item_id' => null,
     ],

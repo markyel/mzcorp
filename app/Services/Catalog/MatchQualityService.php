@@ -56,11 +56,12 @@ class MatchQualityService
     /**
      * Позиции, пришедшие в [from, to), по которым в КП есть карточка.
      *
-     * @return array<string, array{matched: int, other: int, missed: int}> вид запроса => счёт
+     * @return array<string, array{matched: int, other: int, missed: int, suggested: int, suggested_right: int}> вид
+     *         запроса => счёт; suggested — подбор не поставил сам, а предложил карточку на подтверждение
      */
     public function count(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $out = array_map(fn () => ['matched' => 0, 'other' => 0, 'missed' => 0], self::KINDS);
+        $out = array_map(fn () => ['matched' => 0, 'other' => 0, 'missed' => 0, 'suggested' => 0, 'suggested_right' => 0], self::KINDS);
         $quoted = DB::table('request_items as i')
             ->join('outbound_quote_items as o', 'o.matched_request_item_id', '=', 'i.id')
             ->whereNotNull('o.matched_catalog_item_id')
@@ -72,13 +73,21 @@ class MatchQualityService
             return $out;
         }
 
-        $auto = $this->firstAutoCards($quoted);
-        $final = $this->replacements($quoted->flatten(1)->pluck('card')->merge($auto)->unique());
+        $auto = $this->firstAutoCards($quoted, [RequestSignal::ITEM_ADDED, RequestSignal::ITEM_MATCHED]);
+        $offered = $this->firstAutoCards($quoted, [RequestSignal::ITEM_SUGGESTED], byAnyone: true);
+        $final = $this->replacements($quoted->flatten(1)->pluck('card')->merge($auto)->merge($offered)->unique());
         foreach ($quoted as $id => $lines) {
-            $card = $auto[$id] ?? null;
-            $result = $card === null ? 'missed'
-                : ($lines->contains(fn ($l) => ($final[$l->card] ?? $l->card) === ($final[$card] ?? $card)) ? 'matched' : 'other');
-            $out[self::kind((string) $lines[0]->parsed_name, (string) $lines[0]->parsed_article)][$result]++;
+            $quotedIt = fn (int $card) => $lines->contains(fn ($l) => ($final[$l->card] ?? $l->card) === ($final[$card] ?? $card));
+            $kind = self::kind((string) $lines[0]->parsed_name, (string) $lines[0]->parsed_article);
+            $result = match (true) {
+                isset($auto[$id]) => $quotedIt($auto[$id]) ? 'matched' : 'other',
+                isset($offered[$id]) => 'suggested',
+                default => 'missed',
+            };
+            $out[$kind][$result]++;
+            if ($result === 'suggested' && $quotedIt($offered[$id])) {
+                $out[$kind]['suggested_right']++;
+            }
         }
 
         return $out;
@@ -98,7 +107,7 @@ class MatchQualityService
     /**
      * Для страницы: итог за последние недели и доля верных по каждой неделе.
      *
-     * @return array{kinds: array<string, array{label: string, quoted: int, matched: int, other: int, missed: int, weeks: array<string, ?int>}>, weeks: list<string>, summed: int, counted_at: ?\Illuminate\Support\Carbon}
+     * @return array{kinds: array<string, array{label: string, quoted: int, matched: int, other: int, missed: int, suggested: int, suggested_right: int, weeks: array<string, ?int>}>, weeks: list<string>, summed: int, counted_at: ?\Illuminate\Support\Carbon}
      */
     public function table(int $weeks = 8, int $summed = 4): array
     {
@@ -111,6 +120,8 @@ class MatchQualityService
             'matched' => $sum->sum('matched'),
             'other' => $sum->sum('other'),
             'missed' => $sum->sum('missed'),
+            'suggested' => $sum->sum('suggested'),
+            'suggested_right' => $sum->sum('suggested_right'),
             'weeks' => array_combine($all, array_map(function (string $w) use ($mine) {
                 $at = $mine->filter(fn ($r) => $r->week_start->toDateString() === $w);
                 $n = $at->sum(fn ($r) => $r->quoted());
@@ -128,18 +139,20 @@ class MatchQualityService
     }
 
     /**
-     * Первая карточка, которую поставила система до первого КП с этой позицией.
+     * Первая карточка, которую поставила (или предложила) система до первого КП с этой позицией.
      *
      * @param  Collection<int, Collection<int, object>>  $quoted
+     * @param  list<string>  $kinds  виды сигналов
+     * @param  bool  $byAnyone  и там, где подбор запустил менеджер
      * @return array<int, int> request_item_id => catalog_item_id
      */
-    private function firstAutoCards(Collection $quoted): array
+    private function firstAutoCards(Collection $quoted, array $kinds, bool $byAnyone = false): array
     {
         $first = $quoted->map(fn (Collection $lines) => (string) $lines->min('quoted_at'));
         $auto = [];
         foreach ($first->keys()->chunk(1000) as $ids) {
-            $signals = RequestSignal::query()->whereIn('request_item_id', $ids)->whereNull('user_id')
-                ->whereIn('kind', [RequestSignal::ITEM_ADDED, RequestSignal::ITEM_MATCHED])
+            $signals = RequestSignal::query()->whereIn('request_item_id', $ids)
+                ->when(! $byAnyone, fn ($q) => $q->whereNull('user_id'))->whereIn('kind', $kinds)
                 ->orderBy('at')->orderBy('id')->get(['id', 'request_item_id', 'at', 'payload']);
             foreach ($signals as $s) {
                 $card = (int) ($s->payload['catalog_item_id'] ?? 0);

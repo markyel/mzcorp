@@ -61,6 +61,31 @@ class CatalogDesignationMatcher
     }
 
     /**
+     * Карточки, не менее похожие на просьбу, чем выбранная: есть хоть одна — выбор сомнителен.
+     *
+     * @param  Collection<int, CatalogItem>  $near  ближайшие по смыслу
+     * @return list<CatalogItem> ближайшая первой
+     */
+    public function rivals(RequestItem $item, CatalogItem $pick, Collection $near, float $gap): array
+    {
+        $ranked = $this->rank($item, $near->reject(fn (CatalogItem $c) => $c->id === $pick->id)->push($pick)->values());
+        $mine = collect($ranked)->first(fn (array $r) => $r['card']->id === $pick->id)['score'];
+
+        return array_values(array_column(array_filter($ranked, fn (array $r) => $r['card']->id !== $pick->id && $mine - $r['score'] < $gap), 'card'));
+    }
+
+    /**
+     * Один артикул у нескольких карточек — выбор за менеджером. Дубль и уценённая карточка основной не соперник.
+     *
+     * @param  Collection<int, CatalogItem>  $cards
+     */
+    public static function ambiguous(Collection $cards): bool
+    {
+        return $cards->reject(fn (CatalogItem $c) => preg_match(self::SECONDARY, (string) $c->name) === 1)->count() > 1
+            || ($cards->count() > 1 && $cards->every(fn (CatalogItem $c) => preg_match(self::SECONDARY, (string) $c->name) === 1));
+    }
+
+    /**
      * Карточки, в названии которых стоит код клиента. sure — ставить без модели: карточка одна, деталь та же
      * (шкив ограничителя ≠ ограничитель), ни одно обозначение не противоречит. Иначе — кандидаты для модели.
      *

@@ -22,8 +22,8 @@ class CatalogMatchQualityCommand extends Command
         $weeks = $quality->recount((int) ($this->option('weeks') ?: MatchQualityService::RECOUNT_WEEKS));
         $table = $quality->table();
         $this->info("Пересчитано недель: {$weeks}.");
-        $this->table(['Что прислал клиент', 'С КП', 'Верно', 'Другая', 'Не подобрала'], array_map(
-            fn (array $k) => [$k['label'], $k['quoted'], $k['matched'], $k['other'], $k['missed']], $table['kinds'],
+        $this->table(['Что прислал клиент', 'С КП', 'Верно', 'Другая', 'Предложена', 'из них верно', 'Не подобрала'], array_map(
+            fn (array $k) => [$k['label'], $k['quoted'], $k['matched'], $k['other'], $k['suggested'], $k['suggested_right'], $k['missed']], $table['kinds'],
         ));
 
         return self::SUCCESS;

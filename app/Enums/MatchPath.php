@@ -143,6 +143,11 @@ enum MatchPath: string
             return self::InternalSku;
         }
 
+        // Подбор нашёл карточку, но оставил её на подтверждение — сложность как у найденной, и после подтверждения тоже.
+        if (in_array($method, [null, 'manual_link'], true) && ($payload['catalog_choice']['kind'] ?? null) === 'likely') {
+            return ($payload['catalog_choice']['by'] ?? null) === 'article' ? self::BrandArticle : self::NameMatch;
+        }
+
         // (2) Автомат-резолвер успешно сматчил → берём прямой результат.
         $matched = match ($method) {
             'A_internal_sku' => self::InternalSku,

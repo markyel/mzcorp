@@ -120,7 +120,7 @@ class CatalogHintService
 
     /**
      * Что показать у позиции без карточки: сначала карточки, между которыми остановился подбор (CardChoiceService),
-     * затем похожие по смыслу. Варианты одной детали — только они: подходит каждая, остальное отвлекает.
+     * затем похожие по смыслу. Варианты одной детали или карточки с одним артикулом — только они, остальное отвлекает.
      *
      * @param  Collection<int, RequestItem>  $items  без карточки каталога
      * @return array<int, list<CatalogItem>> request_item_id => карточки
@@ -132,7 +132,7 @@ class CatalogHintService
         $cards = CatalogItem::query()->where('is_active', true)->whereIn('id', array_merge([], ...array_values($chosen)))->get()->keyBy('id');
         $own = array_map(fn (array $ids) => array_values(array_filter(array_map(fn (int $id) => $cards->get($id), $ids))), $chosen);
 
-        $similar = $this->similarRemembered($items->reject(fn (RequestItem $it) => $own[$it->id] !== [] && CardChoiceService::cardIds($it, CardChoiceService::VARIANTS) !== []));
+        $similar = $this->similarRemembered($items->reject(fn (RequestItem $it) => $own[$it->id] !== [] && CardChoiceService::complete($it)));
         $out = [];
         foreach ($own as $id => $list) {
             $out[$id] = collect([...$list, ...($similar[$id] ?? [])])->unique('id')->values()->all();

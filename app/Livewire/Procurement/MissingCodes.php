@@ -85,6 +85,9 @@ class MissingCodes extends Component
             where ri.is_active
               and ri.catalog_item_id is null
               and ri.match_path = 'brand_article'
+              -- артикул в каталоге есть, у нескольких карточек: ждёт подтверждения менеджера (CardChoiceService)
+              and not (coalesce(ri.quality_assessment_payload->'catalog_choice'->>'kind', '') = 'likely'
+                   and coalesce(ri.quality_assessment_payload->'catalog_choice'->>'by', '') = 'article')
               and coalesce(trim(ri.parsed_article), '') != ''
         ";
         $bindings = [];
