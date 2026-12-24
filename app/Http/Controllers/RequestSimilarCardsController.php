@@ -21,7 +21,7 @@ class RequestSimilarCardsController extends Controller
         $items = $request->items()->where('is_active', true)->whereNull('catalog_item_id')->with(['brand:id,name', 'kbCategory'])->get();
         $rows = array_map(
             fn (array $cards) => array_map(fn (CatalogItem $c) => ['sku' => $c->sku, 'name' => $c->name], $cards),
-            array_filter($hints->similarRemembered($items)),
+            array_filter($hints->near($items)),
         );
 
         return response()->json((object) $rows)->header('Cache-Control', 'private, no-store');

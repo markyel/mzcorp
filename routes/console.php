@@ -169,6 +169,13 @@ Schedule::command('catalog:terms-sync')
     ->onOneServer()
     ->runInBackground();
 
+// Точность автоподбора карточек против КП по неделям — «Аудит матчинга».
+Schedule::command('catalog:match-quality')
+    ->dailyAt('05:10')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Справочник опознания деталей учится на письмах-уточнениях менеджеров (вопрос в 3 письмах — подсказка).
 Schedule::command('identification:learn')
     ->dailyAt('04:40')

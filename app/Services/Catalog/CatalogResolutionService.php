@@ -248,7 +248,8 @@ class CatalogResolutionService
                     }
                 })
                 ->orderBy('sku')->limit(self::MAX_SAME_ARTICLE)->get();
-            $catalog = $this->chooseSameArticle($item, $cards);
+            $cards = $this->rankSameArticle($item, $cards);
+            $catalog = $cards->first();
             if ($catalog === null) {
                 // Шаг D: выученный алиас — менеджеры уже повторно привязывали
                 // этот код к конкретной M-позиции руками (LearnedAliasService).
@@ -293,6 +294,8 @@ class CatalogResolutionService
                     'matched_token' => $tok,
                     'matched_token_normalized' => $norm,
                     'same_article_cards' => $cards->count(),
+                    // Остальные с этим артикулом — менеджеру на выбор (CardChoiceService::sameArticleIds).
+                    'same_article_ids' => $cards->slice(1, CardChoiceService::MAX_SAME_ARTICLE)->map(fn (CatalogItem $c) => (int) $c->id)->values()->all(),
                 ],
             )) {
                 continue;
@@ -319,20 +322,21 @@ class CatalogResolutionService
      * угадывает хуже этого счёта: 4 из 9 против 6.
      *
      * @param  \Illuminate\Support\Collection<int, CatalogItem>  $cards
+     * @return \Illuminate\Support\Collection<int, CatalogItem>  лучшая первой
      */
-    private function chooseSameArticle(RequestItem $item, \Illuminate\Support\Collection $cards): ?CatalogItem
+    private function rankSameArticle(RequestItem $item, \Illuminate\Support\Collection $cards): \Illuminate\Support\Collection
     {
         if ($cards->count() <= 1) {
-            return $cards->first();
+            return $cards;
         }
         try {
             $cards = $cards->map(fn (CatalogItem $c) => self::followReplacement($c))->unique('id')->values();
 
-            return app(CatalogDesignationMatcher::class)->rank($item, $cards)[0]['card'];
+            return collect(array_column(app(CatalogDesignationMatcher::class)->rank($item, $cards), 'card'));
         } catch (\Throwable $e) {
             Log::warning('CatalogResolutionService: choice among cards with one article failed (non-fatal)', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
 
-            return $cards->first();
+            return $cards;
         }
     }
 
@@ -415,6 +419,30 @@ class CatalogResolutionService
         return true;
     }
 
+    /**
+     * Карточка из группы вариантов не определилась текстом клиента — записываем, чего не хватает (позиция покажет вопрос
+     * клиенту), вместо молчаливого «не привязано»; и карточки, между которыми подбор остановился (CardChoiceService).
+     */
+    private function rememberChoice(RequestItem $item, CatalogEmbeddingService $svc): void
+    {
+        $payload = $before = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
+        if ($svc->lastMissing !== []) {
+            $payload['catalog_missing'] = ['at' => now()->toIso8601String(), 'items' => $svc->lastMissing];
+        }
+        try {
+            $choice = CardChoiceService::payload($item, $svc->lastVariants, $svc->lastClosest(), $svc->lastPick['warnings'] ?? []);
+            unset($payload['catalog_choice']);
+            if ($choice !== null) {
+                $payload['catalog_choice'] = $choice;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('CatalogResolutionService: card choice failed (non-fatal)', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
+        }
+        if ($payload !== $before) {
+            $item->forceFill(['quality_assessment_payload' => $payload])->saveQuietly();
+        }
+    }
+
     public function matchByName(RequestItem $item): bool
     {
         if ($item->catalog_item_id !== null) {
@@ -468,13 +496,7 @@ class CatalogResolutionService
         $svc = app(\App\Services\Catalog\CatalogEmbeddingService::class);
         $match = $svc->matchByRequestItem($item, designated: $designated);
         if ($match === null) {
-            // Карточка из группы вариантов не определилась текстом клиента — записываем, чего не хватает
-            // (карточка позиции покажет вопрос клиенту), вместо молчаливого «не привязано».
-            if ($svc->lastMissing !== []) {
-                $payload = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
-                $payload['catalog_missing'] = ['at' => now()->toIso8601String(), 'items' => $svc->lastMissing];
-                $item->forceFill(['quality_assessment_payload' => $payload])->saveQuietly();
-            }
+            $this->rememberChoice($item, $svc);
 
             return false;
         }
@@ -762,7 +784,7 @@ class CatalogResolutionService
         }
 
         $payload = is_array($item->quality_assessment_payload) ? $item->quality_assessment_payload : [];
-        unset($payload['catalog_missing']); // позиция привязана — «не хватает» больше не актуально
+        unset($payload['catalog_missing'], $payload['catalog_choice']); // позиция привязана — «не хватает» больше не актуально
 
         // Маркер метода для DB-аналитики и точечного rollback'а.
         $payload['catalog_match'] = array_merge([

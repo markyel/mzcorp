@@ -83,7 +83,7 @@
         </div>
 
         {{-- Карточка каталога --}}
-        <div style="grid-column: span 4; display: flex; flex-direction: column; gap: 8px; min-width: 0" x-data="{ replace: false }">
+        <div style="grid-column: span 4; display: flex; flex-direction: column; gap: 8px; min-width: 0" x-data="{ replace: @js($ci !== null && $this->sameArticle !== []) }">
             <label class="pos-lab" style="margin: 0" for="pos-find-{{ $itemId }}">Карточка каталога</label>
             @if($ci)
                 <div style="border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); padding: 12px; display: flex; flex-direction: column; gap: 10px">
@@ -120,6 +120,9 @@
                 <div @if($ci) x-show="replace" x-cloak @endif style="display: flex; flex-direction: column; gap: 8px">
                     <input id="pos-find-{{ $itemId }}" x-ref="find" type="search" class="pos-in" autocomplete="off" wire:model.live.debounce.400ms="query" placeholder="M-артикул, артикул производителя или название">
                     @php $cards = $this->candidates; @endphp
+                    @if($ci && trim($query) === '' && $cards !== [])
+                        <div class="pos-hint">С этим же артикулом в каталоге ещё {{ count($cards) }} — проверьте, та ли карточка</div>
+                    @endif
                     @if($cards !== [])
                         <div style="border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface)">
                             @foreach($cards as $card)

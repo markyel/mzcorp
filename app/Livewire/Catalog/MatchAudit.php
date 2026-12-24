@@ -103,6 +103,13 @@ class MatchAudit extends Component
         return $q;
     }
 
+    /** Точность автоподбора по неделям (считает catalog:match-quality ночью). */
+    #[Computed]
+    public function quality(): array
+    {
+        return app(\App\Services\Catalog\MatchQualityService::class)->table();
+    }
+
     #[Computed]
     public function total(): int
     {

@@ -9,6 +9,8 @@
         «Исправить» переставит каталог позиции на тот, что в КП.
     </p>
 
+    @include('livewire.catalog._quality', ['q' => $this->quality])
+
     {{-- Фильтры --}}
     <div class="flex items-center gap-3 mb-3 flex-wrap">
         <input type="search" wire:model.live.debounce.400ms="search"

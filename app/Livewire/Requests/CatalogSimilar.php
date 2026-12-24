@@ -34,7 +34,7 @@ class CatalogSimilar extends Component
         }
 
         // Галочку сняли и поставили — не считаем заново; правка названия или артикула — считаем.
-        $cards = app(CatalogHintService::class)->similarRemembered($items);
+        $cards = app(CatalogHintService::class)->near($items);
 
         return $items->map(fn (RequestItem $it) => [
             'id' => (int) $it->id, 'name' => (string) $it->parsed_name,

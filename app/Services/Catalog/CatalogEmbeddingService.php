@@ -1302,19 +1302,36 @@ class CatalogEmbeddingService
      */
     public array $lastMissing = [];
 
+    /** @var list<CatalogItem> подходящие варианты одной детали, между которыми не выбрать без ответа клиента (вместе с lastMissing) */
+    public array $lastVariants = [];
+
     /** @var list<array<string, mixed>> кандидаты, прошедшие фильтры, — для поиска соседей, когда модель отклонила всех */
     private array $lastSafe = [];
+
+    /** @var list<array<string, mixed>> кандидаты, у которых не сошёлся бренд или артикул: warnings — чем именно */
+    private array $lastDoubtful = [];
+
+    /** @var array{catalog: CatalogItem, warnings: list<string>}|null подсказка второго взгляда: деталь похожа, а бренд или артикул другой */
+    public ?array $lastPick = null;
 
     public function matchByRequestItem(RequestItem $item, ?float $thresholdOverride = null, array $designated = []): ?array
     {
         $this->lastMissing = [];
+        $this->lastVariants = [];
         $this->lastSafe = [];
+        $this->lastDoubtful = [];
+        $this->lastPick = null;
         $match = $this->matchByRequestItemRaw($item, $thresholdOverride, $designated);
         if (! (bool) app_setting('catalog.name_match.variants_enabled', config('services.catalog_name_match.variants_enabled', true))) {
             return $match;
         }
         if ($match === null) {
-            return $this->rescueBySibling($item);
+            $match = $this->rescueBySibling($item);
+            if ($match === null && $this->lastMissing === []) {
+                $this->lookAgain($item);
+            }
+
+            return $match;
         }
 
         // Варианты одной модели: сверяем существенные признаки соседних карточек с текстом клиента.
@@ -1327,6 +1344,7 @@ class CatalogEmbeddingService
         }
         if ($variant['catalog'] === null) {
             $this->lastMissing = $variant['missing'];
+            $this->lastVariants = $variant['cards'] ?? [];
 
             return null;
         }
@@ -1363,6 +1381,7 @@ class CatalogEmbeddingService
         if ($variant['catalog'] === null) {
             if ((float) $top['similarity'] >= 0.85) {
                 $this->lastMissing = $variant['missing'];
+                $this->lastVariants = $variant['cards'] ?? [];
             }
 
             return null;
@@ -1384,6 +1403,41 @@ class CatalogEmbeddingService
             ['catalog' => $sibling, 'similarity' => (float) $top['similarity'], 'method' => 'sibling'],
             llmValidation: 'approved_sibling', llmReason: $decision['reason'] ?? null,
         ) + ['variant_resolved' => true];
+    }
+
+    /**
+     * Ближайшие карточки, когда подбор ничего не поставил: названная вторым взглядом, две лучшие из подходящих по бренду
+     * и артикулу, а без второго взгляда — ещё лучшая из неподходящих. Вместе с похожими по смыслу верная карточка есть
+     * среди них в 27–30 % случаев против 16 % у одних похожих (63 позиции с КП, 24.12.2026).
+     *
+     * @return list<CatalogItem>
+     */
+    public function lastClosest(): array
+    {
+        $pick = $this->lastPick !== null ? [$this->lastPick] : [];
+
+        return array_column([...$pick, ...array_slice($this->lastSafe, 0, 2), ...($pick === [] ? array_slice($this->lastDoubtful, 0, 1) : [])], 'catalog');
+    }
+
+    /**
+     * Второй взгляд: среди карточек с тем же брендом и артикулом ничего не подошло — модель смотрит те, у которых бренд
+     * или артикул не сошёлся, с пометкой, чем именно. Клиент часто называет бренд лифта вместо изготовителя детали и
+     * номер своей базы вместо артикула. Только подсказка менеджеру, сам не привязывает: из 9 названных карточек в КП
+     * стояли 3 (100 неподобранных позиций, 24.12.2026).
+     */
+    private function lookAgain(RequestItem $item): void
+    {
+        if ($this->lastDoubtful === [] || ! (bool) app_setting('catalog.name_match.second_look_enabled', config('services.catalog_name_match.second_look_enabled', true))) {
+            return;
+        }
+        $pick = $this->rerankCandidatesWithLlm($item, $this->lastDoubtful);
+        if ($pick === null || $pick['index'] === -1) {
+            return;
+        }
+        $this->lastPick = $this->lastDoubtful[$pick['index']];
+        Log::info('CatalogEmbeddingService: second look suggests a card', [
+            'request_item_id' => $item->id, 'sku' => $this->lastPick['catalog']->sku, 'warnings' => $this->lastPick['warnings'], 'reason' => $pick['reason'],
+        ]);
     }
 
     /** @param  list<CatalogItem>  $designated  карточки, подобранные по обозначениям (CatalogDesignationMatcher) */
@@ -1437,18 +1491,20 @@ class CatalogEmbeddingService
             config('services.catalog_name_match.brand_relevance_gate', false),
         );
         $applyBrandFilter = $brandHardFilter && (! $brandGate || $this->brandIsReliable($item));
-        $safe = [];
+        $safe = $doubtful = [];
         foreach ($allCandidates as $c) {
             if ((float) $c['similarity'] < $threshold) {
                 continue;
             }
-            if ($applyBrandFilter && ! $this->isBrandSafe($item, $c['catalog'])) {
-                continue;
+            $warnings = array_keys(array_filter([
+                'brand' => $applyBrandFilter && ! $this->isBrandSafe($item, $c['catalog']),
+                'article' => ! $this->isArticleSafe($item->parsed_article, $c['catalog']->brand_article, $c['catalog']->name),
+            ]));
+            if ($warnings === []) {
+                $safe[] = $c;
+            } else {
+                $doubtful[] = $c + ['warnings' => $warnings];
             }
-            if (! $this->isArticleSafe($item->parsed_article, $c['catalog']->brand_article, $c['catalog']->name)) {
-                continue;
-            }
-            $safe[] = $c;
         }
         // Карточки по обозначениям фильтры бренда и артикула не проходят: код клиента часто стоит в названии карточки, а
         // бренд — марка лифта, не детали. Их всегда проверяет модель (vector_score нет).
@@ -1459,6 +1515,11 @@ class CatalogEmbeddingService
             }
         }
         $this->lastSafe = $safe;
+        // На второй взгляд — кроме уже показанных модели и тех, что прямо противоречат сказанному (символ, сторона, вольты).
+        $shown = array_map(fn ($c) => (int) $c['catalog']->id, $safe);
+        $asked = PositionDesignations::of((string) $item->parsed_name, (string) $item->parsed_article);
+        $this->lastDoubtful = array_values(array_filter($doubtful, fn ($c) => ! in_array((int) $c['catalog']->id, $shown, true)
+            && ! CatalogDesignationMatcher::contradicts($asked, $c['catalog'])));
         if ($safe === []) {
             Log::info('CatalogEmbeddingService: all candidates filtered out by safety', [
                 'request_item_id' => $item->id,
@@ -1844,6 +1905,7 @@ class CatalogEmbeddingService
                 // Категория кандидата — part_type (человекочитаемо, без зависимости
                 // от таксономии). Для LLM-сверки класса детали.
                 'category' => $cat->part_type,
+                'warnings' => (array) ($c['warnings'] ?? []),
             ];
         }
         // Как клиенты называли кандидатов — подсказка модели, не доказательство (catalog_client_phrases).
@@ -1894,7 +1956,9 @@ class CatalogEmbeddingService
         try {
             $result = $this->chat->chat(
                 [
-                    ['role' => 'system', 'content' => \App\Prompts\Catalog\RerankCatalogMatchPrompt::systemMessage()],
+                    ['role' => 'system', 'content' => \App\Prompts\Catalog\RerankCatalogMatchPrompt::systemMessage(
+                        doubtful: array_filter(array_column($payload, 'warnings')) !== [],
+                    )],
                     ['role' => 'user', 'content' => \App\Prompts\Catalog\RerankCatalogMatchPrompt::userMessage(
                         $item->brand?->name ?: $item->parsed_brand,
                         $item->parsed_name,

@@ -530,6 +530,9 @@ return [
         // Подбор по обозначениям (CatalogDesignationMatcher): код в названии карточки, прошлые КП, надпись кнопки,
         // напряжение, размеры — до поиска по похожести.
         'designations_enabled' => (bool) env('CATALOG_NAME_MATCH_DESIGNATIONS', true),
+        // Второй взгляд: ничего не подошло — модель смотрит карточки, у которых не сошёлся бренд или артикул; подсказка
+        // менеджеру, сама не привязывает.
+        'second_look_enabled' => (bool) env('CATALOG_NAME_MATCH_SECOND_LOOK', true),
         // Только для проверки на истории (catalog:name-match-eval): формулировки с request_item_id < N.
         'phrases_before_item_id' => null,
     ],

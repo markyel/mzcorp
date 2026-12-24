@@ -22,9 +22,35 @@ namespace App\Prompts\Catalog;
  */
 class RerankCatalogMatchPrompt
 {
-    public static function systemMessage(): string
+    private const WARNINGS = ['brand' => 'бренд не тот, что назвал клиент', 'article' => 'артикул не совпадает с названным клиентом'];
+
+    /** @param  bool  $doubtful  у кандидатов не сошёлся бренд или артикул (второй взгляд) */
+    public static function systemMessage(bool $doubtful = false): string
     {
-        return <<<'PROMPT'
+        return self::BASE.($doubtful ? "\n\n".self::DOUBTFUL : '');
+    }
+
+    private const DOUBTFUL = <<<'PROMPT'
+═══ ЭТИ КАНДИДАТЫ — С ОТЛИЧИЕМ ═══
+
+У каждого кандидата есть строка «ВНИМАНИЕ»: бренд или артикул не такой, как
+назвал клиент. Само по себе это не отказ и отменяет правило о бренде выше:
+  • клиент называет марку лифта, а в карточке — изготовитель детали;
+  • «артикул» клиента — номер из его базы, код продавца, обозначение
+    установки или каталожный номер другой фирмы на ту же деталь.
+
+Но и выбирать можно только при СОВПАДЕНИИ ПО СУЩЕСТВУ: та же деталь И то, что
+отличает её от похожих, — модель или код в названии, размеры, набор
+параметров, надпись, назначение вместе с узлом. Верни null, если:
+  • совпало только общее название («Плата управления», «Вкладыш башмака»,
+    «Кнопка вызова») и отличительных признаков у клиента нет;
+  • артикул клиента — обозначение модели или серии, а у кандидата модель
+    другая (OVFR02A ≠ OVFR03B, 6205 ≠ 6206);
+  • деталь зависит от марки лифта (плата, кнопка, башмак, ролик двери), марки
+    разные, а код или размеры не совпали.
+PROMPT;
+
+    private const BASE = <<<'PROMPT'
 Ты — экспертный валидатор для каталога лифтового и эскалаторного оборудования.
 Тебе дан запрос клиента (бренд, название, артикул) и НЕСКОЛЬКО кандидатов из
 каталога. Задача: выбрать ОДНОГО кандидата, который точно соответствует
@@ -202,10 +228,9 @@ class RerankCatalogMatchPrompt
 
 best_index — индекс кандидата (0-based) или null.
 PROMPT;
-    }
 
     /**
-     * @param  list<array{brand: ?string, name: ?string, brand_article: ?string, sku: string, similarity: float, method: string, category?: ?string}>  $candidates
+     * @param  list<array{brand: ?string, name: ?string, brand_article: ?string, sku: string, similarity: float, method: string, category?: ?string, warnings?: list<string>}>  $candidates
      */
     public static function userMessage(
         ?string $requestBrand,
@@ -235,6 +260,9 @@ PROMPT;
                 $c['similarity'],
                 $c['method'],
             );
+            if (! empty($c['warnings'])) {
+                $lines[] = '  ВНИМАНИЕ:        '.implode('; ', array_map(fn ($w) => self::WARNINGS[$w] ?? $w, $c['warnings']));
+            }
             if (! empty($c['client_examples'])) {
                 $lines[] = '  Клиенты называли: «'.implode('»; «', $c['client_examples']).'»';
             }

@@ -260,6 +260,10 @@
                 @if($ci?->name)
                     <button type="button" class="pos-name" style="font-weight: 400" @click="catOpen = ! catOpen" title="Вся карточка товара — под позицией">{{ $ci->name }}</button>
                 @endif
+                {{-- Подбор поставил ближайшую к словам клиента, но тот же артикул есть и у других карточек. --}}
+                @if($canRow && ! $isExpanded && $state['sameArticle'] > 0)
+                    <button type="button" class="pos-link" style="font-weight: 400" wire:click="togglePositionExpand({{ $item->id }})">С этим артикулом ещё {{ $state['sameArticle'] }} {{ trans_choice('карточка|карточки|карточек', $state['sameArticle'], [], 'ru') }}</button>
+                @endif
             </div>
 
             {{-- Цена и наличие --}}
@@ -304,7 +308,7 @@
                         <div data-near="{{ $item->id }}" wire:key="near-{{ $item->id }}">
                             <template x-if="(near[{{ $item->id }}] ?? []).length > 0">
                                 <button type="button" class="pos-link" style="font-weight: 400; overflow-wrap: anywhere" title="Открыть позицию: фото, цены и «Привязать»" x-on:click="$wire.togglePositionExpand({{ $item->id }})">
-                                    Похожие в каталоге: <span class="mono" style="font-weight: 600" x-text="near[{{ $item->id }}][0].sku"></span> <span x-text="near[{{ $item->id }}][0].name"></span><span x-text="near[{{ $item->id }}].length > 1 ? ' и ещё ' + (near[{{ $item->id }}].length - 1) : ''"></span>
+                                    {{ $state['near'] }}: <span class="mono" style="font-weight: 600" x-text="near[{{ $item->id }}][0].sku"></span> <span x-text="near[{{ $item->id }}][0].name"></span><span x-text="near[{{ $item->id }}].length > 1 ? ' и ещё ' + (near[{{ $item->id }}].length - 1) : ''"></span>
                                 </button>
                             </template>
                         </div>

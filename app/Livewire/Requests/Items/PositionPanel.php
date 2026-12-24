@@ -4,6 +4,7 @@ namespace App\Livewire\Requests\Items;
 
 use App\Models\CatalogItem;
 use App\Models\RequestItem;
+use App\Services\Catalog\CardChoiceService;
 use App\Services\Catalog\CatalogHintService;
 use App\Services\Catalog\CatalogSearchService;
 use App\Services\Catalog\IdentificationHintService;
@@ -11,6 +12,7 @@ use App\Services\Catalog\RequestItemEditor;
 use App\Services\Kb\PositionSlotResolver;
 use App\Services\Request\ClarificationQuestionText;
 use App\Services\Supplier\RequestItemEnglishName;
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -144,6 +146,16 @@ class PositionPanel extends Component
         $this->similarReady = true;
     }
 
+    /** Другие карточки с тем же артикулом: подбор поставил ближайшую к словам клиента, решает менеджер. @return list<CatalogItem> */
+    #[Computed]
+    public function sameArticle(): array
+    {
+        $ids = CardChoiceService::sameArticleIds($this->item);
+        $cards = CatalogItem::query()->where('is_active', true)->whereIn('id', $ids)->get()->keyBy('id');
+
+        return array_values(array_filter(array_map(fn (int $id) => $cards->get($id), $ids)));
+    }
+
     /** @return list<CatalogItem> найденное по запросу; без запроса — карточки, названные в позиции, и похожие */
     #[Computed]
     public function candidates(): array
@@ -157,11 +169,11 @@ class PositionPanel extends Component
             return $ids->map(fn ($id) => $cards->get($id))->filter()->values()->all();
         }
         if ($item->catalog_item_id !== null) {
-            return [];
+            return $this->sameArticle;
         }
         $hints = app(CatalogHintService::class);
         $exact = CatalogItem::query()->whereIn('id', array_map(fn ($h) => $h['card']->id, $hints->exact(collect([$item]))[$item->id] ?? []))->get()->all();
-        $similar = $this->similarReady ? ($hints->similarRemembered(collect([$item]))[$item->id] ?? []) : [];
+        $similar = $this->similarReady ? ($hints->near(collect([$item]))[$item->id] ?? []) : [];
 
         return collect([...$exact, ...$similar])->unique('id')->values()->all();
     }
@@ -211,6 +223,12 @@ class PositionPanel extends Component
             $add('type:missing:'.$i, (string) ($m['name'] ?? ''), trim((string) ($m['question'] ?? '')).($options !== [] ? ' (в каталоге есть: '.implode(', ', $options).')' : ''));
         }
         $hint = app(IdentificationHintService::class)->forItem($item);
+        // Чем отличаются карточки на выбор, а клиент не сказал; о том же своими словами справочник уже не спрашивает.
+        $differ = array_filter(CardChoiceService::differences($item, $this->cardsToTell()), fn (array $d) => ! collect($hint['hints'] ?? [])
+            ->contains(fn (array $h) => $h['status'] === 'known' && CardChoiceService::asksSame($d['name'], $h['label'])));
+        foreach ($differ as $i => $d) {
+            $add('type:differ:'.$i, $d['name'], $d['question'].' (в каталоге есть: '.implode(', ', $d['options']).')');
+        }
         if ($hint !== null) {
             foreach ($hint['hints'] as $h) {
                 if ($h['status'] === 'known') {
@@ -218,6 +236,9 @@ class PositionPanel extends Component
                 }
             }
             foreach (IdentificationHintService::toAsk($hint) as $i => $h) {
+                if (collect($differ)->contains(fn (array $d) => CardChoiceService::asksSame($d['name'], $h['label']))) {
+                    continue;
+                }
                 $add('type:'.$hint['key'].':'.$i, $h['label'], $h['question']);
             }
         }
@@ -238,9 +259,19 @@ class PositionPanel extends Component
         return ['known' => array_values($known), 'ask' => array_values(array_filter($ask, fn ($a) => $a['label'] !== ''))];
     }
 
+    /** Карточки, между которыми выбирать: на них остановился подбор или у них общий артикул. @return Collection<int, CatalogItem> */
+    private function cardsToTell(): Collection
+    {
+        $item = $this->item;
+
+        return $item->catalog_item_id !== null
+            ? collect($this->sameArticle === [] ? [] : [$item->catalogItem, ...$this->sameArticle])->filter()->values()
+            : CatalogItem::query()->where('is_active', true)->whereIn('id', CardChoiceService::cardIds($item))->get();
+    }
+
     private function changed(string $message): void
     {
-        unset($this->item, $this->candidates, $this->questions);
+        unset($this->item, $this->sameArticle, $this->candidates, $this->questions);
         $this->fillFields();
         $this->dispatch('item-relinked');
         $this->dispatch('toast', message: $message, type: 'success');

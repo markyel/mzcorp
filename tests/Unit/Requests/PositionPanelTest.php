@@ -6,8 +6,10 @@ use App\Http\Controllers\RequestSimilarCardsController;
 use App\Livewire\Requests\Items\ClarificationPanel;
 use App\Livewire\Requests\Items\PositionPanel;
 use App\Livewire\Requests\SupplierDispatchPanel;
+use App\Models\CatalogItem;
 use App\Models\RequestItem;
 use App\Models\User;
+use App\Services\Catalog\CardChoiceService;
 use App\Services\Catalog\CatalogEmbeddingService;
 use App\Services\Catalog\CatalogHintService;
 use App\Services\Catalog\RequestItemEditor;
@@ -191,6 +193,74 @@ class PositionPanelTest extends TestCase
         $this->actingAs(User::query()->find(2));
         $this->expectException(HttpException::class);
         $ask();
+    }
+
+    /** @param  list<string>  $names  карточки 21, 22, … */
+    private function cards(array $names): void
+    {
+        foreach (array_values($names) as $i => $name) {
+            DB::table('catalog_items')->insert(['id' => 21 + $i, 'sku' => 'M000'.(21 + $i), 'name' => $name, 'is_active' => 1]);
+        }
+    }
+
+    public function test_cards_the_match_stopped_at_are_shown_with_what_to_ask(): void
+    {
+        DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Кнопка вызова Otis']);
+        $this->cards(['Кнопка вызова Otis 24В белая', 'Кнопка вызова Otis 110В красная', 'Плата Otis 48В']);
+        $cards = CatalogItem::query()->whereIn('id', [21, 22, 23])->get()->all();
+
+        $choice = CardChoiceService::payload($this->item(), [], [...$cards, $cards[0]], ['brand']);
+        $this->assertSame(['close', [21, 22, 23]], [$choice['kind'], $choice['cards']]);
+        DB::table('request_items')->where('id', 10)->update(['quality_assessment_payload' => json_encode(['catalog_choice' => $choice])]);
+        $state = app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()));
+        $this->assertSame(['Карточка не подобрана', 'Может подойти, но бренд другой'], [$state['title'], $state['near']], 'назвал второй взгляд — решает менеджер');
+        $this->assertSame([21, 22, 23], array_map(fn ($c) => $c->id, app(CatalogHintService::class)->near(collect([$this->item()]))[10]));
+
+        $this->assertSame([
+            ['name' => 'Напряжение', 'question' => 'Какое напряжение?', 'options' => ['24 В', '110 В']],
+            ['name' => 'Цвет', 'question' => 'Какой цвет?', 'options' => ['белый', 'красный']],
+        ], CardChoiceService::differences($this->item(), collect($cards)), 'плата — другая деталь, её напряжение не вариант');
+        $ask = collect($this->panel()->instance()->questions()['ask'])->keyBy('label');
+        $this->assertStringContainsString('(в каталоге есть: 24 В, 110 В)', $ask['Напряжение']['question']);
+        $this->assertFalse($ask->has('Цвет подсветки'), 'о цвете уже спрашиваем с вариантами из каталога');
+
+        // Клиент назвал напряжение — о нём не спрашиваем; название поправили — прежний выбор не показываем.
+        DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Кнопка вызова Otis 24В']);
+        $this->assertSame(['Цвет'], array_column(CardChoiceService::differences($this->item(), collect($cards)), 'name'));
+        $this->assertSame([], CardChoiceService::cardIds($this->item()));
+        $this->assertSame('Похожие в каталоге', app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()))['near']);
+        $this->assertNull(CardChoiceService::payload($this->item(), [], []));
+    }
+
+    public function test_variants_of_one_part_are_named_as_a_choice(): void
+    {
+        DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Отводка дверей']);
+        $this->cards(['Отводка дверей правая', 'Отводка дверей левая']);
+        $choice = CardChoiceService::payload($this->item(), CatalogItem::query()->whereIn('id', [21, 22])->get()->all(), []);
+        DB::table('request_items')->where('id', 10)->update(['quality_assessment_payload' => json_encode(['catalog_choice' => $choice,
+            'catalog_missing' => ['items' => [['name' => 'сторона', 'question' => 'Левое или правое исполнение?', 'options' => ['правая', 'левая']]]]])]);
+
+        $state = app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()));
+        $this->assertSame(['Подходит несколько карточек', 'Отличаются: сторона — правая, левая', true, 'Например'], [$state['title'], $state['why'], $state['similar'], $state['near']]);
+        $this->mock(CatalogEmbeddingService::class)->shouldNotReceive('nearestByMeaning');
+        $this->assertCount(2, app(CatalogHintService::class)->near(collect([$this->item()]))[10], 'подходит каждая — похожие не нужны');
+    }
+
+    public function test_other_cards_with_the_same_article_are_offered_for_a_linked_position(): void
+    {
+        $this->cards(['Кнопка вызова белая', 'Кнопка вызова красная']);
+        $match = fn (array $m) => DB::table('request_items')->where('id', 10)->update(['catalog_item_id' => 7, 'quality_assessment_payload' => json_encode(['catalog_match' => $m])]);
+        $match(['catalog_item_id' => 7, 'same_article_ids' => [21, 22]]);
+
+        $state = app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()));
+        $this->assertSame(2, $state['sameArticle']);
+        $this->panel()->assertSee('С этим же артикулом в каталоге ещё 2')->assertSee('M00021')->call('link', 22);
+        $this->assertSame(22, (int) $this->item()->catalog_item_id);
+
+        // Карточку сменили вручную — подсказки прежнего подбора к ней не относятся.
+        $match(['catalog_item_id' => 21, 'same_article_ids' => [21, 22]]);
+        $state = app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()));
+        $this->assertSame(0, $state['sameArticle']);
     }
 
     /** M03175: изготовитель «Олимп» первым, OTIS дальше — модель видела только первого и отклоняла карточку. */

@@ -47,7 +47,7 @@ class CatalogSiblingService
     /**
      * Сверить выбранную карточку с текстом клиента по признакам её соседей.
      *
-     * @return array{catalog: ?CatalogItem, missing: list<array{name: string, question: string, options: list<string>}>, changed: bool}
+     * @return array{catalog: ?CatalogItem, missing: list<array{name: string, question: string, options: list<string>}>, changed: bool, cards?: list<CatalogItem>}  cards — подходящие варианты, когда текстом клиента не различаются
      */
     public function resolve(RequestItem $item, CatalogItem $picked): array
     {
@@ -133,7 +133,7 @@ class CatalogSiblingService
                 'request_item_id' => $item->id, 'picked' => $picked->sku, 'remaining' => count($ids), 'missing' => array_column($missing, 'name'),
             ]);
 
-            return ['catalog' => null, 'missing' => $missing, 'changed' => false];
+            return ['catalog' => null, 'missing' => $missing, 'changed' => false, 'cards' => $remaining->pluck('catalog')->values()->all()];
         }
         if (in_array($picked->id, $ids, true)) {
             return $keep;

@@ -5,6 +5,7 @@ namespace App\Services\Request;
 use App\Enums\QualityAssessmentStatus;
 use App\Models\ClarificationQuestion;
 use App\Models\RequestItem;
+use App\Services\Catalog\CardChoiceService;
 use App\Services\Catalog\IdentificationHintService;
 use Illuminate\Support\Collection;
 
@@ -28,6 +29,10 @@ class PositionRowState
 
     private const NOT_FOUND = 'Карточка не подобрана';
 
+    private const SEVERAL = 'Подходит несколько карточек';
+
+    private const OPTIONS_SHOWN = 6;
+
     private const MISSING_SHOWN = 3;
 
     private const NO_ANSWER = ['', 'null', 'none', '—', '-', 'n/a'];
@@ -37,7 +42,7 @@ class PositionRowState
     /**
      * @param  array{card: \App\Models\CatalogItem, by: string, code: string}|null  $hint  карточка, названная в позиции (CatalogHintService::exact)
      * @param  string|null  $quote  состояние по КП (QuoteCoverageService::itemMarks)
-     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int, similar: bool}  similar — в строке показать похожие карточки
+     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int, similar: bool, near: string, sameArticle: int}  similar — в строке показать похожие карточки, near — как их назвать; sameArticle — сколько ещё карточек с тем же артикулом
      */
     public function of(RequestItem $item, bool $awaitingSupplier = false, ?array $hint = null, ?string $quote = null): array
     {
@@ -73,7 +78,12 @@ class PositionRowState
 
         [$title, $why, $tone] = $linked ? [null, null, 'neutral'] : $this->unlinked($item, $waiting, $awaitingSupplier, $hint, $missing);
 
-        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered, 'similar' => $title === self::NOT_FOUND];
+        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered, 'similar' => in_array($title, [self::NOT_FOUND, self::SEVERAL], true),
+            'near' => match (true) {
+                $title === self::SEVERAL => 'Например',
+                ($warning = CardChoiceService::pickWarning($item)) !== null => 'Может подойти, но '.$warning,
+                default => 'Похожие в каталоге',
+            }, 'sameArticle' => count(CardChoiceService::sameArticleIds($item))];
     }
 
     /**
@@ -116,8 +126,23 @@ class PositionRowState
         return match ($item->quality_assessment_status) {
             QualityAssessmentStatus::InternalCatalogPending->value => ['Карточка ещё не загружена', 'Появится после выгрузки каталога из 1С', 'info'],
             QualityAssessmentStatus::InternalCatalogNotFound->value => ['Нет в каталоге', $lack, 'neutral'],
-            default => [self::NOT_FOUND, $lack, 'warn'],
+            default => ($differ = $this->differ($item)) !== null ? [self::SEVERAL, $differ, 'warn'] : [self::NOT_FOUND, $lack, 'warn'],
         };
+    }
+
+    /** Подбор нашёл варианты одной детали и не знает, какой нужен: чем они отличаются — «сторона — правая, левая». */
+    private function differ(RequestItem $item): ?string
+    {
+        $stopped = (array) (($item->quality_assessment_payload ?? [])['catalog_missing']['items'] ?? []);
+        $parts = [];
+        foreach ($stopped as $m) {
+            $options = array_values(array_filter(array_map(fn ($o) => trim((string) $o), (array) ($m['options'] ?? []))));
+            if (count($options) > 1) {
+                $parts[] = trim((string) ($m['name'] ?? '')).' — '.implode(', ', array_slice($options, 0, self::OPTIONS_SHOWN)).(count($options) > self::OPTIONS_SHOWN ? ' и ещё '.(count($options) - self::OPTIONS_SHOWN) : '');
+            }
+        }
+
+        return $parts === [] ? null : 'Отличаются: '.implode('; ', $parts);
     }
 
     /**

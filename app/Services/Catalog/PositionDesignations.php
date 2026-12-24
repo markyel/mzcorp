@@ -263,6 +263,18 @@ final class PositionDesignations
         return false;
     }
 
+    /** Напряжение одной сети — одним числом: 230 и 240 В → 220. */
+    public static function network(int $volts): int
+    {
+        foreach (self::VOLT_SAME as $group) {
+            if (in_array($volts, $group, true)) {
+                return $group[0];
+            }
+        }
+
+        return $volts;
+    }
+
     /** @return array<string, int> */
     private static function contacts(string $text): array
     {
