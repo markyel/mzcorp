@@ -979,6 +979,22 @@ class PriceOffers extends Component
         return $this->allDeclines->filter(fn ($r) => $r['at'] && $r['at']->gte($since))->values();
     }
 
+    /** Вкладка открыта до 24.12.2026 и зовёт прежние кнопки «переписка» — обновляем страницу. Убрать после 10.01.2027. */
+    public function openDialog(): void
+    {
+        $this->js('window.location.reload()');
+    }
+
+    public function openDeclineDialog(): void
+    {
+        $this->js('window.location.reload()');
+    }
+
+    public function openMailDialog(): void
+    {
+        $this->js('window.location.reload()');
+    }
+
     /** Написали поставщику в окне переписки (SupplierThread): предложение ждёт ответа, запрос изменился. */
     #[On('qp-thread-answered')]
     public function onThreadAnswered(): void

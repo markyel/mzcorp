@@ -369,6 +369,16 @@ class HandmadeOffersTest extends TestCase
             ->call('close')->assertSet('mode', null)->assertDontSee('please send the nameplate');
     }
 
+    /** Страница открыта до выкладки окна: прежняя кнопка обновляет её, а не роняет. */
+    public function test_the_former_thread_buttons_of_a_page_left_open_reload_it(): void
+    {
+        $screen = $this->screen();
+        foreach ([['openDialog', 5], ['openDeclineDialog', 'd70-00-000005-M10001'], ['openMailDialog', 7]] as [$method, $id]) {
+            $screen->call($method, $id);
+            $this->assertStringContainsString('location.reload', json_encode($screen->effects['xjs'] ?? []));
+        }
+    }
+
     /** Написали поставщику из окна — предложение ждёт ответа, страница узнаёт об этом событием. */
     public function test_an_answer_from_the_window_marks_the_offer_as_asked(): void
     {
