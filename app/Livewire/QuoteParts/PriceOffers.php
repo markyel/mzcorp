@@ -205,7 +205,7 @@ class PriceOffers extends Component
         $skus = array_map('strval', array_keys($order));
         $rows = $this->query()->whereIn('sku', $skus)->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
         $declines = $this->allDeclines->whereIn('sku', $skus)->values();
-        $pending = $this->allPending->whereIn('sku', $skus)->values();
+        $pending = $this->allPending->concat($this->lingering)->whereIn('sku', $skus)->values();
         $seen = array_merge($rows->pluck('sku')->all(), $declines->pluck('sku')->all(), $pending->pluck('sku')->all());
         $mailSeeds = $this->mailOnlySeeds(\Illuminate\Support\Carbon::createFromTimestamp(0))
             ->filter(fn ($r) => in_array($r['sku'], $skus, true) && ! in_array($r['sku'], $seen, true));
@@ -459,7 +459,7 @@ class PriceOffers extends Component
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
             $this->positions, $this->closedPositions, $this->skusWithNewOffer, $this->repeatOfferIds, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
-            $this->handmade, $this->movedOut);
+            $this->handmade, $this->movedOut, $this->lingering);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
             $this->dispatch('price-choice-changed');
@@ -574,7 +574,7 @@ class PriceOffers extends Component
             return;
         }
         $this->forget();
-        unset($this->allPending, $this->pendingIndex, $this->windowRfqs, $this->answeredCandidates);
+        unset($this->allPending, $this->pendingIndex, $this->lapsedRows, $this->lingering, $this->windowRfqs, $this->answeredCandidates);
         $this->dispatch('toast', type: 'success', message: $action === 'accept' ? 'Цена учтена — теперь это предложение поставщика.' : 'Цену не учитываем.');
     }
 
@@ -621,7 +621,7 @@ class PriceOffers extends Component
             return;
         }
         $this->dispatch('toast', type: 'success', message: 'Запрос повторён: '.$row['supplier'].'.');
-        unset($this->allPending, $this->pendingIndex, $this->windowRfqs);
+        unset($this->allPending, $this->pendingIndex, $this->lapsedRows, $this->lingering, $this->windowRfqs);
         $this->forget();
     }
 
@@ -745,7 +745,7 @@ class PriceOffers extends Component
         $aliases = $this->requestAliases;
         $out = [];
         // Сначала запросы, которые ещё открыты; закрытые — только там, где открытого нет.
-        foreach ($this->allPending->concat($this->lapsedRows()) as $p) {
+        foreach ($this->allPending->concat($this->lapsedRows) as $p) {
             foreach (array_unique(array_filter([(string) $p['sku'], (string) ($aliases[$p['sku']]['sku'] ?? '')])) as $sku) {
                 $key = $sku.'|'.$p['supplier'];
                 if (! isset($out[$key]) || (empty($p['lapsed']) && empty($out[$key]['candidates']) && ! empty($p['candidates']))) {
@@ -764,7 +764,8 @@ class PriceOffers extends Component
      *
      * @return Collection<int, array<string, mixed>>
      */
-    private function lapsedRows(): Collection
+    #[Computed]
+    public function lapsedRows(): Collection
     {
         $names = $this->supplierNames;
         $rows = collect();
@@ -785,8 +786,12 @@ class PriceOffers extends Component
                         // Писал ли сам (без автоответов): «молчит» и «разговор шёл, цены нет» — разное.
                         'wrote' => collect($s['thread'] ?? [])->contains(fn ($m) => ($m['direction'] ?? '') === 'in' && empty($m['auto'])),
                         'at' => ! empty($s['sent_at']) ? \Illuminate\Support\Carbon::parse($s['sent_at']) : $rfq->created_at,
+                        'request_id' => $rfq->request_id,
+                        'request' => $rfq->request,
+                        'rfq_tag' => $rfq->tag,
                         'rfq_remote_id' => $rfq->remote_id,
                         'sku' => (string) $line['code'],
+                        'line_name' => $line['name'] ?? null,
                         'supplier' => (string) ($names[$key] ?? $key),
                         'key' => $key,
                         'letters' => count($s['letters'] ?? []) + count($s['thread'] ?? []),
@@ -799,6 +804,40 @@ class PriceOffers extends Component
         }
 
         return $rows->sortBy(fn ($r) => [$r['wrote'] ? 0 : 1, -($r['at']?->getTimestamp() ?? 0)])->values();
+    }
+
+    /**
+     * Позиции, где запрос закрылся по сроку, а поставщик писал: остаются в «Ждём ответа и отказы», пока заявка в работе
+     * (или запрос был без заявки — так запрашивает снабжение) и цены ещё нет (решение заказчика 24.12.2026). Период
+     * раздела на них не действует: запрос закрывается через неделю и больше после отправки. В карточке заявки — все.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    #[Computed]
+    public function lingering(): Collection
+    {
+        $rows = $this->lapsedRows->filter(fn ($r) => $r['wrote']);
+        if ($this->requestId !== null) {
+            return $this->withCatalog($rows, fn () => []);
+        }
+        $open = $this->allPending->pluck('sku')->flip();
+        $rows = $rows->filter(fn ($r) => ! isset($open[$r['sku']]) && ($this->readiness[$r['sku']]['offered'] ?? []) === []
+            && ($r['request_id'] === null || ($r['request'] !== null && ! $r['request']->status->isTerminal())));
+        if ($rows->isEmpty()) {
+            return collect();
+        }
+
+        // Спрашивали под кодом T-…, а потом появилась карточка — цена и завершение сбора могут быть у M-артикула.
+        $codes = $rows->pluck('sku')->unique()->filter(fn ($sku) => str_starts_with((string) $sku, 'T-'))->values();
+        $cards = $codes->isEmpty() ? collect() : \App\Models\RequestItem::query()->whereIn('quoteparts_code', $codes->all())->whereNotNull('catalog_item_id')
+            ->with('catalogItem:id,sku,is_price_actual')->get(['id', 'quoteparts_code', 'catalog_item_id'])->filter(fn ($i) => $i->catalogItem !== null)
+            ->groupBy('quoteparts_code')->map(fn ($g) => $g->pluck('catalogItem'));
+        $skus = $rows->pluck('sku')->merge($cards->flatten()->pluck('sku'))->unique()->values()->all();
+        $priced = QuotePartsOffer::query()->usable()->whereIn('sku', $skus)->toBase()->distinct()->pluck('sku')->flip();
+        $closed = $this->closedPositions;
+
+        return $this->withCatalog($rows, fn () => [])->reject(fn ($r) => $r['actual'] || isset($priced[$r['sku']])
+            || ($cards->get($r['sku']) ?? collect())->contains(fn ($c) => $c->is_price_actual || isset($priced[$c->sku]) || $closed->has($c->sku)))->values();
     }
 
     /**
@@ -908,7 +947,7 @@ class PriceOffers extends Component
             : $store->read($rfqs->pluck('id')->all());
         $requests = \App\Models\Request::query()->with('assignedUser:id,name')
             ->whereIn('id', $rfqs->pluck('request_id')->filter()->unique()->values())
-            ->get(['id', 'internal_code', 'client_name', 'subject', 'assigned_user_id'])->keyBy('id');
+            ->get(['id', 'internal_code', 'client_name', 'subject', 'assigned_user_id', 'status'])->keyBy('id');
 
         return $rfqs->each(function (object $r) use ($digests, $requests) {
             $r->snapshot = $digests[$r->id] ?? ['suppliers' => []];
@@ -999,7 +1038,7 @@ class PriceOffers extends Component
     #[On('qp-thread-answered')]
     public function onThreadAnswered(): void
     {
-        unset($this->allPending, $this->pendingIndex, $this->allDeclines, $this->windowRfqs, $this->answeredCandidates, $this->readiness, $this->groups);
+        unset($this->allPending, $this->pendingIndex, $this->lapsedRows, $this->lingering, $this->allDeclines, $this->windowRfqs, $this->answeredCandidates, $this->readiness, $this->groups);
         $this->forget();
     }
 
@@ -1325,6 +1364,9 @@ class PriceOffers extends Component
         // Ответили только письмом мимо QuoteParts — позиция тоже здесь, со строками писем (12.11.2026, M15073).
         $unanswered = $unanswered->merge($this->mailOnlySeeds($since)->reject(fn ($r) => in_array($r['sku'], $answered, true)
             || $unanswered->contains('sku', $r['sku'])));
+
+        // Запрос закрылся по сроку, а поставщик писал — позиция не пропадает.
+        $unanswered = $unanswered->merge($this->lingering->reject(fn ($r) => in_array($r['sku'], $answered, true) || $unanswered->contains('sku', $r['sku'])));
 
         // Единственное предложение перенесли на другую позицию: эта — без цены, но с экрана не пропадает.
         $unanswered = $unanswered->merge($this->movedOut->filter(fn ($r) => $r['at']->gte($since) && ! in_array($r['sku'], $answered, true)

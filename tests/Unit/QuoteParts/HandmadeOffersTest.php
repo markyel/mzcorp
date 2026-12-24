@@ -44,7 +44,7 @@ class HandmadeOffersTest extends TestCase
             'supplier_inquiries' => ['supplier_email', 'supplier_name', 'related_request_id'],
             'supplier_inquiry_items' => ['supplier_inquiry_id', 'request_item_id', 'catalog_item_id'],
             'request_items' => ['request_id', 'catalog_item_id', 'quoteparts_code', 'parsed_name', 'is_active', 'position'],
-            'requests' => ['internal_code', 'client_name', 'subject', 'assigned_user_id', 'closed_at', 'merged_into_id'],
+            'requests' => ['status', 'internal_code', 'client_name', 'subject', 'assigned_user_id', 'closed_at', 'merged_into_id'],
             'suppliers' => ['email', 'name', 'supplier_organization_id', 'contact_position', 'quoteparts_link_id'],
             'supplier_organizations' => ['name', 'qp_key', 'onec_code', 'onec_name', 'archived_at'],
             'supplier_groups' => ['name'], 'catalog_supplier_prices' => ['catalog_item_id', 'kind', 'supplier_name_1c', 'priced_at', 'price', 'currency'],
@@ -367,6 +367,27 @@ class HandmadeOffersTest extends TestCase
             ->dispatch('qp-thread-rfq', rfqRemoteId: 71, supplierKey: '00-000005', sku: 'M10001')
             ->assertSet('mode', 'rfq')->assertSee('please send the nameplate')->assertSee('Срок запроса вышел')
             ->call('close')->assertSet('mode', null)->assertDontSee('please send the nameplate');
+    }
+
+    /** Запрос закрылся по сроку: позиция остаётся, если поставщик писал, цены нет, а заявка в работе или её не было. */
+    public function test_a_position_of_a_lapsed_request_stays_while_it_still_needs_a_price(): void
+    {
+        DB::table('requests')->insert([['id' => 1, 'internal_code' => 'M-1', 'status' => 'in_progress'], ['id' => 2, 'internal_code' => 'M-2', 'status' => 'closed_lost']]);
+        foreach ([[4, 'M10004', 1], [5, 'M10005', 0]] as [$id, $sku, $actual]) {
+            DB::table('catalog_items')->insert(['id' => $id, 'sku' => $sku, 'name' => $sku, 'is_price_actual' => $actual, 'is_active' => 1]);
+        }
+        $wrote = [['direction' => 'in', 'at' => now()->subDays(19)->toIso8601String(), 'text' => 'Please send a photo']];
+        // M10001 — заявка в работе; M10002 — закрыта; M10003 — без заявки; M10004 — цена уже актуальна; M10005 — молчал.
+        foreach ([['M10001', 1, $wrote], ['M10002', 2, $wrote], ['M10003', null, $wrote], ['M10004', 1, $wrote], ['M10005', 1, []]] as $i => [$sku, $request, $thread]) {
+            QuotePartsRfq::query()->forceCreate(['remote_id' => 80 + $i, 'tag' => 'QP-'.$i, 'status' => 'closed', 'request_id' => $request, 'created_by_user_id' => 11, 'synced_at' => now(),
+                'snapshot' => ['suppliers' => [['external_id' => '00-000005', 'sent' => true, 'sent_at' => now()->subDays(20)->toIso8601String(), 'thread' => $thread,
+                    'lines' => [['code' => $sku, 'name' => 'x', 'status' => 'no_answer']]]]]]);
+        }
+
+        $screen = $this->screen();
+        $this->assertSame(['M10001', 'M10003'], $screen->instance()->waitItems->pluck('sku')->sort()->values()->all());
+        $screen->assertSee('писал, цены нет — срок вышел')->call('stopCollection', 'M10001');
+        $this->assertSame(['M10003'], $screen->instance()->waitItems->pluck('sku')->all());
     }
 
     /** Страница открыта до выкладки окна: прежняя кнопка обновляет её, а не роняет. */
