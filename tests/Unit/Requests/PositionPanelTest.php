@@ -2,12 +2,14 @@
 
 namespace Tests\Unit\Requests;
 
+use App\Http\Controllers\RequestSimilarCardsController;
 use App\Livewire\Requests\Items\ClarificationPanel;
 use App\Livewire\Requests\Items\PositionPanel;
 use App\Livewire\Requests\SupplierDispatchPanel;
 use App\Models\RequestItem;
 use App\Models\User;
 use App\Services\Catalog\CatalogEmbeddingService;
+use App\Services\Catalog\CatalogHintService;
 use App\Services\Catalog\RequestItemEditor;
 use App\Services\Request\ClarificationQuestionText;
 use App\Services\Request\PositionRowState;
@@ -18,6 +20,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 /**
@@ -156,6 +159,7 @@ class PositionPanelTest extends TestCase
         $this->assertSame(['no'], $of()['flags']);
         $this->assertSame('Карточка не подобрана', $of()['title']);
         $this->assertSame('Ждём предложение поставщика', $of(true)['title']);
+        $this->assertSame([true, false], [$of()['similar'], $of(true)['similar']], 'похожие — только там, где карточку ещё ищут');
         $this->assertSame(['no', 'supplier', 'open'], $of(true, null, 'open')['flags']);
         $this->assertSame(['no' => 2, 'supplier' => 1], PositionRowState::counts(collect([$of(), $of(true)])));
 
@@ -164,6 +168,37 @@ class PositionPanelTest extends TestCase
         $state = app(PositionRowState::class)->of($stopped);
         $this->assertSame('Не хватает: цвет подсветки, QR-код, размер и ещё 1', $state['why']);
         $this->assertContains('ask', $state['flags']);
+    }
+
+    /** MZ2026-07008: строка говорила «Карточка не подобрана», а форма запроса поставщикам показывала три похожие. */
+    public function test_rows_get_similar_cards_with_the_same_numbers_first(): void
+    {
+        config(['cache.default' => 'array']);
+        DB::table('request_items')->where('id', 10)->update(['parsed_name' => 'Цепочка RC 0,1 мкФ 100 Ом']);
+        DB::table('request_items')->insert(['id' => 11, 'request_id' => 5, 'position' => 2, 'parsed_name' => 'Кнопка', 'catalog_item_id' => 7, 'is_active' => 1]);
+        foreach ([21 => ['M05031', 'RC-цепочка 0,33мкФ 100 Ом'], 22 => ['M03175', 'RC - цепочка 0,1 мкф 100 ом'], 23 => ['M03127', 'Заглушка 0,33 мкФ/75 Ом']] as $id => [$sku, $name]) {
+            DB::table('catalog_items')->insert(['id' => $id, 'sku' => $sku, 'name' => $name, 'is_active' => 1]);
+        }
+        $near = $this->mock(CatalogEmbeddingService::class);
+        $near->shouldReceive('buildQueryText')->andReturn('x');
+        $near->shouldReceive('nearestByMeaning')->once()->andReturn([10 => array_map(fn ($id) => ['catalog_id' => $id, 'similarity' => .8], [21, 22, 23])]);
+
+        $ask = fn () => app(RequestSimilarCardsController::class)(\App\Models\Request::query()->find(5), app(CatalogHintService::class));
+        $rows = $ask()->getData(true);
+        $this->assertSame([10], array_keys($rows));
+        $this->assertSame(['M03175', 'M05031', 'M03127'], array_column($rows[10], 'sku'));
+
+        $this->actingAs(User::query()->find(2));
+        $this->expectException(HttpException::class);
+        $ask();
+    }
+
+    /** M03175: изготовитель «Олимп» первым, OTIS дальше — модель видела только первого и отклоняла карточку. */
+    public function test_the_match_check_sees_every_brand_of_a_card(): void
+    {
+        $card = (new \App\Models\CatalogItem)->forceFill(['brand' => 'Олимп', 'brands' => ['Олимп', ' олимп', null, 'OTIS']]);
+        $this->assertSame(['Олимп', 'OTIS'], CatalogEmbeddingService::brandNames($card));
+        $this->assertSame([], CatalogEmbeddingService::brandNames(new \App\Models\CatalogItem));
     }
 
     public function test_the_question_typed_at_the_position_goes_to_the_letter(): void

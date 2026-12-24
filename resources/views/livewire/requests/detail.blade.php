@@ -1014,7 +1014,21 @@
                                  data-gallery="{{ json_encode($positionsGallery, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}"
                                  x-on:clarification-drafts.window="setDrafts($event.detail.drafts, $event.detail.seq)"
                                  x-on:position-opened.window="reveal($event.detail.id)"
+                                 @if($canEditItems)
+                                     x-init="loadNear()" x-on:item-edited.window="loadNear()"
+                                 @endif
                                  x-data="{
+                                     near: {},
+                                     {{-- Похожие карточки к строкам без карточки. Не вышло — строка остаётся как была. --}}
+                                     loadNear() {
+                                         this.$nextTick(() => {
+                                             if (! this.$root.querySelector('[data-near]')) return;
+                                             fetch('{{ route('requests.similar-cards', $req) }}', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                                                 .then(r => r.ok && ! r.redirected ? r.json() : Promise.reject(r.status))
+                                                 .then(rows => { this.near = rows; })
+                                                 .catch(() => {});
+                                         });
+                                     },
                                      selected: [],
                                      filter: 'all',
                                      find: '',

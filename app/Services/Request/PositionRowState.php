@@ -26,6 +26,8 @@ class PositionRowState
         'quoted' => 'В КП',
     ];
 
+    private const NOT_FOUND = 'Карточка не подобрана';
+
     private const MISSING_SHOWN = 3;
 
     private const NO_ANSWER = ['', 'null', 'none', '—', '-', 'n/a'];
@@ -35,7 +37,7 @@ class PositionRowState
     /**
      * @param  array{card: \App\Models\CatalogItem, by: string, code: string}|null  $hint  карточка, названная в позиции (CatalogHintService::exact)
      * @param  string|null  $quote  состояние по КП (QuoteCoverageService::itemMarks)
-     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int}
+     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int, similar: bool}  similar — в строке показать похожие карточки
      */
     public function of(RequestItem $item, bool $awaitingSupplier = false, ?array $hint = null, ?string $quote = null): array
     {
@@ -71,7 +73,7 @@ class PositionRowState
 
         [$title, $why, $tone] = $linked ? [null, null, 'neutral'] : $this->unlinked($item, $waiting, $awaitingSupplier, $hint, $missing);
 
-        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered];
+        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered, 'similar' => $title === self::NOT_FOUND];
     }
 
     /**
@@ -114,7 +116,7 @@ class PositionRowState
         return match ($item->quality_assessment_status) {
             QualityAssessmentStatus::InternalCatalogPending->value => ['Карточка ещё не загружена', 'Появится после выгрузки каталога из 1С', 'info'],
             QualityAssessmentStatus::InternalCatalogNotFound->value => ['Нет в каталоге', $lack, 'neutral'],
-            default => ['Карточка не подобрана', $lack, 'warn'],
+            default => [self::NOT_FOUND, $lack, 'warn'],
         };
     }
 

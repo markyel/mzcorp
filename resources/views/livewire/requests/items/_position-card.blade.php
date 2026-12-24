@@ -299,6 +299,16 @@
                 <div style="flex: 1; min-width: 0; font-size: 13px; line-height: 1.35">
                     <div style="font-weight: 500; color: {{ $toneColor }}">{{ $state['title'] }}</div>
                     @if($state['why'])<div style="margin-top: 1px; color: var(--fg-2); overflow-wrap: anywhere">{{ $state['why'] }}</div>@endif
+                    {{-- Похожие карточки: приходят после открытия вкладки (loadNear). Верная среди них — примерно в четверти случаев. --}}
+                    @if($canRow && ! $isExpanded && $state['similar'])
+                        <div data-near="{{ $item->id }}" wire:key="near-{{ $item->id }}">
+                            <template x-if="(near[{{ $item->id }}] ?? []).length > 0">
+                                <button type="button" class="pos-link" style="font-weight: 400; overflow-wrap: anywhere" title="Открыть позицию: фото, цены и «Привязать»" x-on:click="$wire.togglePositionExpand({{ $item->id }})">
+                                    Похожие в каталоге: <span class="mono" style="font-weight: 600" x-text="near[{{ $item->id }}][0].sku"></span> <span x-text="near[{{ $item->id }}][0].name"></span><span x-text="near[{{ $item->id }}].length > 1 ? ' и ещё ' + (near[{{ $item->id }}].length - 1) : ''"></span>
+                                </button>
+                            </template>
+                        </div>
+                    @endif
                 </div>
                 @if($canRow && ! $isExpanded)
                     @if($hint)

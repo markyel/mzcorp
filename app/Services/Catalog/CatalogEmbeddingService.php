@@ -43,6 +43,9 @@ class CatalogEmbeddingService
      */
     private const MAX_EMBED_BRANDS = 8;
 
+    /** Брендов карточки в промпте проверки: «зонтичные» списки из десятков имён режем. */
+    private const MAX_PROMPT_BRANDS = 12;
+
     public function __construct(
         private readonly OpenAIEmbeddingService $embedder,
         private readonly OpenAIChatService $chat,
@@ -96,6 +99,17 @@ class CatalogEmbeddingService
      */
     private function buildBrandLine(CatalogItem $item): string
     {
+        return implode(', ', array_slice(self::brandNames($item), 0, self::MAX_EMBED_BRANDS));
+    }
+
+    /**
+     * Все бренды карточки без повторов, основной первым. Основной — часто изготовитель аналога, а бренд, который
+     * называет клиент, стоит дальше (M03175: Олимп, OTIS; MZ2026-07008) — поэтому модели отдаём весь список.
+     *
+     * @return list<string>
+     */
+    public static function brandNames(CatalogItem $item): array
+    {
         $seen = [];
         $out = [];
         $push = function ($b) use (&$seen, &$out) {
@@ -121,11 +135,7 @@ class CatalogEmbeddingService
             }
         }
 
-        if ($out === []) {
-            return '';
-        }
-
-        return implode(', ', array_slice($out, 0, self::MAX_EMBED_BRANDS));
+        return $out;
     }
 
     /**
@@ -1816,7 +1826,7 @@ class CatalogEmbeddingService
             /** @var CatalogItem $cat */
             $cat = $c['catalog'];
             $payload[] = [
-                'brand' => $cat->brand,
+                'brand' => implode(', ', array_slice(self::brandNames($cat), 0, self::MAX_PROMPT_BRANDS)),
                 'name' => $cat->name,
                 'brand_article' => $cat->brand_article,
                 'sku' => (string) $cat->sku,
@@ -1947,7 +1957,7 @@ class CatalogEmbeddingService
                         $item->brand?->name ?: $item->parsed_brand,
                         $item->parsed_name,
                         $clientArticle,
-                        $catalog->brand,
+                        implode(', ', array_slice(self::brandNames($catalog), 0, self::MAX_PROMPT_BRANDS)),
                         $catalog->name,
                         $catalog->brand_article,
                         (string) $catalog->sku,

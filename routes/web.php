@@ -219,6 +219,9 @@ Route::middleware('auth')->group(function () {
             [CorrespondencePdfController::class, 'export'])
             ->name('requests.correspondence.export');
 
+        // Похожие карточки каталога к позициям без карточки — строки вкладки «Позиции» дочитывают их после открытия.
+        Route::get('/dashboard/requests/{request}/similar-cards', \App\Http\Controllers\RequestSimilarCardsController::class)
+            ->name('requests.similar-cards');
         // Тело письма переписки — документ для iframe карточки заявки (partials/email-body).
         Route::get('/dashboard/requests/{request}/letters/{letter}/body', [\App\Http\Controllers\RequestLetterController::class, 'show'])
             ->whereNumber('letter')
