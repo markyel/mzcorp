@@ -9,8 +9,8 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * Полная карточка товара каталога под позицией заявки. Подключается с lazy: данные и разметка — когда карточку
- * раскрыли («📦 «название»»), а не для всех позиций сразу.
+ * Полная карточка товара каталога под позицией заявки. Отдаётся отдельным запросом (CatalogItemCardController), когда
+ * карточку раскрыли («📦 «название»»), а не для всех позиций сразу.
  */
 class ItemCard extends Component
 {
@@ -20,11 +20,6 @@ class ItemCard extends Component
     public function mount(int $catalogItemId): void
     {
         $this->catalogItemId = $catalogItemId;
-    }
-
-    public function placeholder(): string
-    {
-        return '<div class="text-[12.5px] text-fg-3" style="padding:10px 4px">Загружаю карточку товара…</div>';
     }
 
     public function render()

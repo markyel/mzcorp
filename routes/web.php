@@ -282,6 +282,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard/catalog/search', function () {
             return view('catalog.search');
         })->name('catalog.search');
+        // Карточка товара под позицией заявки — кусок разметки, приходит по клику «📦 «название»».
+        Route::get('/dashboard/catalog/{id}/card', \App\Http\Controllers\Catalog\CatalogItemCardController::class)
+            ->whereNumber('id')
+            ->name('catalog.item-card');
 
         // Раздел «Обновления» (changelog) — лента важных изменений системы.
         // Доступен на чтение ВСЕМ ролям без разделения. Публикация — ниже,

@@ -8,7 +8,8 @@
      Ожидаемые переменные:
        $item — RequestItem с eager-loaded brand, kbCategory, catalogItem,
                imageAttachment, clarificationQuestions.batch
-       $slots — array от PositionSlotResolver::resolve($item)
+       $slots — array от PositionSlotResolver::resolve($item); нужен только раскрытой карточке
+       $hintService — IdentificationHintService, один на список (справочник типов читается один раз)
        $isImageAttachment — closure для проверки картинки
        $canEditItems — bool
        $items — Collection всех позиций (для merge sub-menu в dropdown)
@@ -172,7 +173,7 @@
             <div class="relative w-10 h-10 shrink-0">
                 <button type="button"
                         @if(($galleryIndex ?? null) !== null && ! empty($galleryItems ?? null))
-                            x-on:click="$dispatch('open-image', { items: @js($galleryItems), index: {{ $galleryIndex }} })"
+                            x-on:click="$dispatch('open-image', { items: JSON.parse($el.closest('[data-gallery]').dataset.gallery), index: {{ $galleryIndex }} })"
                         @else
                             x-on:click="$dispatch('open-image', { src: @js($itemPreviewUrl), name: @js($itemImg->filename), dl: @js($itemDownloadUrl) })"
                         @endif
@@ -279,7 +280,7 @@
             {{-- Не привязана и вариантов нет — что нужно для опознания детали этого типа (справочник «Опознание»).
                  Позиция проверена (IdentificationCoverageService): ✓ что уже есть (из названия, письма, с фото),
                  ◐ неполно, ❔ нет данных. Не проверена ещё — что обычно нужно. Готовые вопросы — в развёрнутой карточке. --}}
-            @php $idHint = ! $ci && $catalogMissing === [] ? app(\App\Services\Catalog\IdentificationHintService::class)->forItem($item) : null; @endphp
+            @php $idHint = ! $ci && $catalogMissing === [] ? $hintService->forItem($item) : null; @endphp
             @if($idHint && $idHint['checked'])
                 @php
                     $idSources = ['name' => 'в названии', 'article' => 'артикул', 'photo' => 'с фото', 'letter' => 'из письма'];
@@ -548,66 +549,15 @@
             {{ $total !== null ? number_format($total, 2, '.', ' ') . ' ₽' : '—' }}
         </div>
 
-        {{-- Actions menu (⋯) — реюз dropdown из _item-row.blade.php --}}
+        {{-- Меню «⋮» — одно на весь список (_position-menu): копия у каждой позиции давала четверть разметки вкладки. --}}
         @if(($canEditItems ?? false))
-            <div x-data="{ open: false }" class="relative" @click.outside="open = false">
-                <button type="button" @click="open = !open"
-                        class="text-fg-2 hover:text-fg-1 text-[16px] leading-none px-1 w-full text-center"
-                        title="Действия">⋮</button>
-                <div x-show="open" x-cloak x-transition.origin.top.right
-                     class="absolute right-0 top-full mt-1 z-30 w-[220px] py-1 bg-surface border border-border rounded-md shadow-lg text-left text-[12.5px]">
-                    @if($item->parsed_name)
-                        <button type="button"
-                                @click="open = false; $wire.dispatch('open-item-edit', { itemId: {{ $item->id }} })"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">📝 Редактировать…</button>
-                    @endif
-                    @if($item->parsed_name || $item->parsed_article)
-                        <button type="button"
-                                @click="open = false; $wire.refreshItemCatalog({{ $item->id }})"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">🔄 Обновить из каталога</button>
-                    @endif
-                    @if($item->catalog_item_id)
-                        <button type="button"
-                                @click="open = false; $wire.unbindItemCatalog({{ $item->id }})"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">🔓 Отвязать от каталога</button>
-                    @endif
-                    @if($item->parsed_name || $item->parsed_article)
-                        <button type="button"
-                                @click="open = false; $wire.dispatch('open-catalog-similar', { itemId: {{ $item->id }} })"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">🔍 Похожие из каталога…</button>
-                    @endif
-                    <button type="button"
-                            @click="open = false; $wire.dispatch('open-catalog-link', { itemId: {{ $item->id }} })"
-                            class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">🔗 Привязать вручную…</button>
-                    <button type="button"
-                            @click="open = false; varOpen = true"
-                            class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1"
-                            title="Предложить клиенту другой бренд или модель на выбор — цена из каталога">➕ Добавить вариант…</button>
-                    <button type="button"
-                            @click="open = false; $wire.dispatch('open-photo-rebind', { itemId: {{ $item->id }} })"
-                            class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">📷 Сменить фото…</button>
-                    @if($qaStatus === 'internal_catalog_pending')
-                        <button type="button"
-                                @click="open = false"
-                                wire:click="markItemCatalogNotFound({{ $item->id }})"
-                                wire:confirm="Подтвердить, что SKU «{{ $item->parsed_article }}» отсутствует в каталоге?"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">❌ Нет в каталоге</button>
-                    @endif
-                    <div class="my-1 border-t border-border-subtle"></div>
-                    @if(! $item->is_active)
-                        <button type="button"
-                                @click="open = false"
-                                wire:click="restoreItem({{ $item->id }})"
-                                class="block w-full text-left px-3 py-1.5 hover:bg-surface-2 text-fg-1">↩ Восстановить позицию</button>
-                    @else
-                    <button type="button"
-                            @click="open = false"
-                            wire:click="softDeleteItem({{ $item->id }})"
-                            wire:confirm="Удалить позицию «{{ \Illuminate\Support\Str::limit($item->parsed_name ?: 'позиция #' . $item->position, 40) }}»?"
-                            class="block w-full text-left px-3 py-1.5 hover:bg-red-50 text-red-700">🗑 Удалить позицию</button>
-                    @endif
-                </div>
-            </div>
+            <button type="button" data-row-menu="{{ $item->id }}"
+                    data-flags="{{ ($item->parsed_name ? 'n' : '').($item->parsed_name || $item->parsed_article ? 'a' : '').($item->catalog_item_id ? 'c' : '').($qaStatus === 'internal_catalog_pending' ? 'p' : '').($item->is_active ? 'v' : '') }}"
+                    data-article="{{ $item->parsed_article }}"
+                    data-label="{{ \Illuminate\Support\Str::limit($item->parsed_name ?: 'позиция #' . $item->position, 40) }}"
+                    @click="toggleRowMenu($el)"
+                    class="text-fg-2 hover:text-fg-1 text-[16px] leading-none px-1 w-full text-center"
+                    title="Действия">⋮</button>
         @else
             <span class="text-fg-4 text-center">⋮</span>
         @endif
@@ -648,7 +598,11 @@
     {{-- ВАРИАНТЫ НА ВЫБОР (07.12.2026): строки 2, 3… в тех же колонках, что позиция; цена и остаток — из каталога.
          Поставщикам не уходят, позицией не считаются; клиент берёт один — по счёту или отметкой менеджера. --}}
     @if($hasVariants || ($canEditItems ?? false))
-        <div x-show="{{ $hasVariants ? 'true' : 'varOpen' }}" x-cloak style="border-top:1px dashed var(--border,#e4e4e7)">
+        {{-- Вариантов нет — строка ввода собирается, только когда её открыли (template). Ключ меняется с первым вариантом:
+             блок заменяется целиком, а не сшивается с открытой строкой. --}}
+        <div wire:key="item-variants-{{ $item->id }}-{{ $hasVariants ? 1 : 0 }}">
+        {!! $hasVariants ? '' : '<template x-if="varOpen">' !!}
+        <div style="border-top:1px dashed var(--border,#e4e4e7)">
             @foreach($variants as $variant)
                 @php
                     $vci = $variant->catalogItem;
@@ -754,6 +708,8 @@
                 </div>
             @endif
         </div>
+        {!! $hasVariants ? '' : '</template>' !!}
+        </div>
     @endif
 
     {{-- ====== EXPANDED-ONLY CONTENT ====== --}}
@@ -841,7 +797,7 @@
                  'tpl' => 'Уточните, пожалуйста, требуемое количество.'],
             ];
             $itemNameJs = trim((string) ($item->parsed_name ?: 'позиция #' . $item->position));
-            $typeHint = app(\App\Services\Catalog\IdentificationHintService::class)->forItem($item);
+            $typeHint = $hintService->forItem($item);
             if ($typeHint !== null && \App\Services\Catalog\IdentificationHintService::toAsk($typeHint) === []) {
                 $typeHint = null; // всё нужное для опознания уже есть
             }
@@ -911,12 +867,13 @@
     {{-- Раскрываемая полная карточка товара каталога (как в разделе «Каталог»).
          Toggle — клик по «📦 «название»» выше. Full-width под позицией. --}}
     @if($ci)
-        <div x-show="catOpen" x-cloak
+        {{-- Карточка приходит отдельным запросом, когда её раскрыли (loadCard, CatalogItemCardController). Вложенный
+             компонент у каждой позиции, даже ленивый, стоил серверу 0,8 мс, браузеру — запуска ещё 60 компонентов. --}}
+        <div x-show="catOpen" x-cloak x-effect="catOpen && loadCard($el)" wire:ignore
+             wire:key="item-card-{{ $item->id }}-{{ $ci->id }}" data-card-url="{{ route('catalog.item-card', $ci->id) }}"
              class="border-t border-border-subtle px-3 pb-3 pt-1"
              style="background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--sky-500); overflow-x: auto;">
-            {{-- lazy: карточка грузится, когда её раскрыли. Раньше сервер собирал все карточки сразу — на заявке в
-                 60 позиций это 2 МБ и полсекунды на каждый клик по вкладке (24.12.2026). --}}
-            <livewire:catalog.item-card :catalog-item-id="$ci->id" :key="'item-card-'.$item->id.'-'.$ci->id" lazy />
+            <div class="text-[12.5px] text-fg-3" style="padding:10px 4px">Загружаю карточку товара…</div>
         </div>
     @endif
 </div>

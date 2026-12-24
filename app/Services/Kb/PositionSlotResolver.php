@@ -151,6 +151,7 @@ class PositionSlotResolver
      */
     public function aggregateProgress(Collection $items): array
     {
+        $this->loadParametersFor($items->where('is_active', true)->pluck('identification_category_id')->filter()->map(fn ($id) => (int) $id)->unique()->all());
         $filled = 0;
         $total = 0;
         foreach ($items as $item) {
@@ -177,38 +178,49 @@ class PositionSlotResolver
      */
     private function kbParametersForCategory(int $categoryId): array
     {
-        if (isset($this->kbParamsCache[$categoryId])) {
-            return $this->kbParamsCache[$categoryId];
+        $this->loadParametersFor([$categoryId]);
+
+        return $this->kbParamsCache[$categoryId];
+    }
+
+    /**
+     * Параметры категорий одним набором запросов: у заявки в 68 позиций 13 категорий — было 39 запросов.
+     *
+     * @param  array<int, int>  $categoryIds
+     */
+    private function loadParametersFor(array $categoryIds): void
+    {
+        $categoryIds = array_values(array_diff($categoryIds, array_keys($this->kbParamsCache)));
+        if ($categoryIds === []) {
+            return;
         }
 
         $rules = IdentificationRule::query()
             ->with('alternatives')
-            ->where('category_id', $categoryId)
+            ->whereIn('category_id', $categoryIds)
             ->where('is_active', true)
             ->get();
 
-        $paramIds = [];
+        $paramIds = array_fill_keys($categoryIds, []);
         foreach ($rules as $rule) {
             foreach ($rule->alternatives as $alt) {
                 $ids = is_array($alt->required_parameter_ids) ? $alt->required_parameter_ids : [];
                 foreach ($ids as $id) {
-                    $paramIds[(int) $id] = true;
+                    $paramIds[(int) $rule->category_id][(int) $id] = true;
                 }
             }
         }
 
-        if (empty($paramIds)) {
-            return $this->kbParamsCache[$categoryId] = [];
-        }
-
-        $params = IdentificationParameter::query()
-            ->whereIn('id', array_keys($paramIds))
+        $all = array_keys(array_replace([], ...array_values($paramIds)));
+        $params = $all === [] ? collect() : IdentificationParameter::query()
+            ->whereIn('id', $all)
             ->where('is_active', true)
             ->orderBy('id')
-            ->get()
-            ->all();
+            ->get();
 
-        return $this->kbParamsCache[$categoryId] = $params;
+        foreach ($paramIds as $categoryId => $ids) {
+            $this->kbParamsCache[$categoryId] = $params->filter(fn ($p) => isset($ids[(int) $p->id]))->values()->all();
+        }
     }
 
     /**

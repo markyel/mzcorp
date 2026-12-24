@@ -2367,7 +2367,31 @@
                                     }
                                 }
                             @endphp
-                            <div class="p-[8px] bg-app" x-data="{ selected: [] }">
+                            {{-- Отступы шаблона в разметке списка — четверть её веса (60 позиций — 350 КБ): режем перед отдачей,
+                                 текст внутри textarea и pre не трогаем. --}}
+                            @php ob_start(); @endphp
+                            <div class="p-[8px] bg-app" style="position:relative" wire:key="positions-list-{{ $req->id }}"
+                                 data-gallery="{{ json_encode($positionsGallery, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}"
+                                 x-data="{
+                                     selected: [],
+                                     rowMenuOpen: false,
+                                     rowMenu: { id: null, flags: '', article: '', label: '', top: 0, right: 0 },
+                                     toggleRowMenu(btn) {
+                                         const id = Number(btn.dataset.rowMenu);
+                                         if (this.rowMenuOpen && this.rowMenu.id === id) { this.rowMenuOpen = false; return; }
+                                         const box = btn.closest('[data-gallery]').getBoundingClientRect(), b = btn.getBoundingClientRect();
+                                         this.rowMenu = { id, flags: btn.dataset.flags, article: btn.dataset.article, label: btn.dataset.label, top: b.bottom - box.top + 4, right: box.right - b.right };
+                                         this.rowMenuOpen = true;
+                                     },
+                                     loadCard(el) {
+                                         if (el.dataset.loaded) return;
+                                         el.dataset.loaded = '1';
+                                         fetch(el.dataset.cardUrl, { credentials: 'same-origin' })
+                                             .then(r => r.ok && ! r.redirected ? r.text() : Promise.reject(r.status))
+                                             .then(html => { el.innerHTML = html; })
+                                             .catch(() => { delete el.dataset.loaded; el.textContent = 'Не удалось загрузить карточку товара — закройте и раскройте ещё раз.'; });
+                                     },
+                                 }">
                             {{-- Действия над отмеченными позициями (чекбоксы в карточках, 07.12.2026): варианты на выбор
                                  клиенту — открыть строку нового варианта у каждой / убрать все; удалить позиции разом. --}}
                             @if($canEditItems)
@@ -2395,6 +2419,7 @@
                                 $isInhChild = $req->isInheritanceChild();
                                 $requestedSupplierItemIds = $this->requestedItemIds;
                                 $quoteMarks = $this->quoteMarks;
+                                $hintService = app(\App\Services\Catalog\IdentificationHintService::class);
                                 // «разделить по КП»: сверху без КП (нет в КП, ответим позже), ниже остальное; порядок и номера — прежние.
                                 $quoteGroups = [['title' => null, 'items' => $items]];
                                 if ($splitByQuote && $quoteMarks !== []) {
@@ -2413,7 +2438,8 @@
                             @endif
                             @foreach($_group['items'] as $item)
                                 @php
-                                    $slots = $slotResolver->resolve($item);
+                                    $_expanded = (bool) ($expandedPositions[$item->id] ?? false);
+                                    $slots = $_expanded ? $slotResolver->resolve($item) : [];
                                     $inhLinkForItem = $inhLinksMap->get($item->id);
                                 @endphp
                                 @include('livewire.requests.items._position-card', [
@@ -2422,7 +2448,8 @@
                                     'isImageAttachment' => $isImageAttachment,
                                     'canEditItems' => $canEditItems,
                                     'items' => $items,
-                                    'expanded' => (bool) ($expandedPositions[$item->id] ?? false),
+                                    'expanded' => $_expanded,
+                                    'hintService' => $hintService,
                                     'galleryIndex' => $positionsItemIdx[$item->id] ?? null,
                                     'galleryItems' => $positionsGallery,
                                     'inheritanceLink' => $inhLinkForItem,
@@ -2432,7 +2459,11 @@
                                 ])
                             @endforeach
                             @endforeach
+                            @if($canEditItems)
+                                @include('livewire.requests.items._position-menu')
+                            @endif
                             </div>
+                            @php echo \App\Support\HtmlIndent::strip((string) ob_get_clean()); @endphp
 
                             {{-- 04c .htimeline — раунды batches'ов: одна строка
                                  на batch (синий dot, «Морозов А. спросил по позициям:

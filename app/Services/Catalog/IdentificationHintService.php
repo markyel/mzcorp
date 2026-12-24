@@ -21,12 +21,15 @@ class IdentificationHintService
 {
     private const CACHE_KEY = 'identification:types:v2';
 
+    /** @var array<int, array<string, mixed>>|null справочник, прочитанный этим экземпляром: кэш лежит в базе */
+    private ?array $types = null;
+
     /**
      * @return array{key: string, name: string, hints: list<array{label: string, question: string}>}|null
      */
     public function forName(?string $name): ?array
     {
-        return self::typeOf((string) $name, $this->types());
+        return self::typeOf((string) $name, $this->types ??= $this->types());
     }
 
     /**

@@ -6,7 +6,7 @@
     $open = $this->isClosed ? collect() : $this->uncovered;
     $done = $this->resolved;
     $labels = \App\Services\Quotes\QuoteCoverageService::LABELS;
-    $remainder = $this->remainder;
+    $remainder = $done->isNotEmpty() ? $this->remainder : null; // ссылка на неё — только у закрытых отметкой
     $prices = $open->isNotEmpty() ? $this->prices : [];
     $priceLabels = \App\Services\Quotes\QuoteCoverageService::PRICE_LABELS;
     [$later, $active] = $open->partition(fn ($it) => $it->quote_deferred_at !== null

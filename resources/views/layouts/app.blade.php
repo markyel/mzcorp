@@ -134,6 +134,48 @@
                 });
             </script>
 
+            {{-- Кнопки «скопировать» (x-copy-button) — один обработчик на страницу. Перехват на погружении: клик не
+                 доходит до строки, внутри которой стоит кнопка. --}}
+            <script>
+                document.addEventListener('click', function (e) {
+                    const btn = e.target.closest ? e.target.closest('[data-copy]') : null;
+                    if (!btn) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (btn.dataset.copied) return;
+                    const text = btn.dataset.copy;
+                    const idle = ['bg-app', 'border-border', 'text-fg-3', 'hover:bg-surface-2', 'hover:text-fg-1'];
+                    const done = ['bg-emerald-50', 'border-emerald-300', 'text-emerald-700'];
+                    const finish = function () {
+                        const title = btn.title;
+                        btn.dataset.copied = '1';
+                        btn.textContent = '✓';
+                        btn.title = '✓ скопировано';
+                        btn.classList.remove(...idle);
+                        btn.classList.add(...done);
+                        setTimeout(function () {
+                            delete btn.dataset.copied;
+                            btn.textContent = '📋';
+                            btn.title = title;
+                            btn.classList.remove(...done);
+                            btn.classList.add(...idle);
+                        }, 1500);
+                    };
+                    const legacy = function () {
+                        const ta = document.createElement('textarea');
+                        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+                        document.body.appendChild(ta); ta.select();
+                        try { document.execCommand('copy'); finish(); } catch (err) {}
+                        document.body.removeChild(ta);
+                    };
+                    if (navigator.clipboard && window.isSecureContext) {
+                        navigator.clipboard.writeText(text).then(finish).catch(legacy);
+                    } else {
+                        legacy();
+                    }
+                }, true);
+            </script>
+
             {{-- Heartbeat присутствия: пока вкладка видима, шлём лёгкий ping
                  раз в минуту. Бэкенд (HeartbeatController) дедупит по минуте.
                  Питает раздел «Использование системы» (метрика времени). --}}
