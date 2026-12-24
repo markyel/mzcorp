@@ -162,6 +162,13 @@ Schedule::command('catalog:client-phrases-sync')
     ->onOneServer()
     ->runInBackground();
 
+// Обозначения карточек каталога для подбора: загрузка каталога обновляет изменившиеся сама, ночью — сверка всего каталога.
+Schedule::command('catalog:terms-sync')
+    ->dailyAt('04:40')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 // Справочник опознания деталей учится на письмах-уточнениях менеджеров (вопрос в 3 письмах — подсказка).
 Schedule::command('identification:learn')
     ->dailyAt('04:40')

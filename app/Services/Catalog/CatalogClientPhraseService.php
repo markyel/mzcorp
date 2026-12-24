@@ -145,7 +145,7 @@ class CatalogClientPhraseService
             ->whereRaw("length(coalesce(request_items.parsed_name, '')) >= 5")
             ->where(function ($q) {
                 $q->whereRaw("request_items.quality_assessment_payload->'catalog_match'->>'method' in ('".implode("','", self::CONFIRMED_METHODS)."')")
-                    ->orWhere(fn ($w) => $w->whereRaw("request_items.quality_assessment_payload->'catalog_match'->>'method' in ('C_name_vector', 'C_exact_name')")
+                    ->orWhere(fn ($w) => $w->whereRaw("request_items.quality_assessment_payload->'catalog_match'->>'method' in ('C_name_vector', 'C_exact_name', 'E_name_code', 'F_past_quotes')")
                         ->whereExists(fn ($e) => $e->selectRaw('1')->from('outbound_quote_items as l')
                             ->join('outbound_quotes as q', 'q.id', '=', 'l.outbound_quote_id')
                             ->whereColumn('q.request_id', 'request_items.request_id')

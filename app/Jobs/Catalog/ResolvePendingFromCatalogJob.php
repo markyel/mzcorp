@@ -79,6 +79,13 @@ class ResolvePendingFromCatalogJob implements ShouldQueue, ShouldBeUnique
 
     public function handle(): void
     {
+        // Обозначения новых и переименованных карточек — до подбора: он ищет по ним.
+        try {
+            app(\App\Services\Catalog\CatalogTermIndex::class)->sync($this->changedSkus);
+        } catch (\Throwable $e) {
+            Log::warning('ResolvePendingFromCatalogJob: term index sync failed (non-fatal)', ['error' => $e->getMessage()]);
+        }
+
         $totalDispatched = 0;
         $chunks = 0;
 

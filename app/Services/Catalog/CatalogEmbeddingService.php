@@ -1305,11 +1305,11 @@ class CatalogEmbeddingService
     /** @var list<array<string, mixed>> кандидаты, прошедшие фильтры, — для поиска соседей, когда модель отклонила всех */
     private array $lastSafe = [];
 
-    public function matchByRequestItem(RequestItem $item, ?float $thresholdOverride = null): ?array
+    public function matchByRequestItem(RequestItem $item, ?float $thresholdOverride = null, array $designated = []): ?array
     {
         $this->lastMissing = [];
         $this->lastSafe = [];
-        $match = $this->matchByRequestItemRaw($item, $thresholdOverride);
+        $match = $this->matchByRequestItemRaw($item, $thresholdOverride, $designated);
         if (! (bool) app_setting('catalog.name_match.variants_enabled', config('services.catalog_name_match.variants_enabled', true))) {
             return $match;
         }
@@ -1386,7 +1386,8 @@ class CatalogEmbeddingService
         ) + ['variant_resolved' => true];
     }
 
-    private function matchByRequestItemRaw(RequestItem $item, ?float $thresholdOverride = null): ?array
+    /** @param  list<CatalogItem>  $designated  карточки, подобранные по обозначениям (CatalogDesignationMatcher) */
+    private function matchByRequestItemRaw(RequestItem $item, ?float $thresholdOverride = null, array $designated = []): ?array
     {
         $threshold = $thresholdOverride ?? (float) app_setting(
             'catalog.name_match.threshold',
@@ -1412,7 +1413,7 @@ class CatalogEmbeddingService
         $allCandidates = $this->withClientPhraseCandidates(
             $item, $queryText, $this->topNByQueryText($queryText, $topN, $item->id, $item->parsed_name),
         );
-        if ($allCandidates === []) {
+        if ($allCandidates === [] && $designated === []) {
             return null;
         }
 
@@ -1448,6 +1449,14 @@ class CatalogEmbeddingService
                 continue;
             }
             $safe[] = $c;
+        }
+        // Карточки по обозначениям фильтры бренда и артикула не проходят: код клиента часто стоит в названии карточки, а
+        // бренд — марка лифта, не детали. Их всегда проверяет модель (vector_score нет).
+        $known = array_map(fn ($c) => (int) $c['catalog']->id, $safe);
+        foreach ($designated as $card) {
+            if (! in_array((int) $card->id, $known, true)) {
+                $safe[] = ['catalog' => $card, 'similarity' => $threshold, 'method' => 'designation'];
+            }
         }
         $this->lastSafe = $safe;
         if ($safe === []) {

@@ -527,6 +527,9 @@ return [
         // Варианты одной модели (CatalogSiblingService): соседнюю карточку выбирают признаки из текста клиента
         // (символ кнопки, сторона, цвет, «с/без»); не названный признак — «не хватает: …» вместо догадки.
         'variants_enabled' => (bool) env('CATALOG_NAME_MATCH_VARIANTS', true),
+        // Подбор по обозначениям (CatalogDesignationMatcher): код в названии карточки, прошлые КП, надпись кнопки,
+        // напряжение, размеры — до поиска по похожести.
+        'designations_enabled' => (bool) env('CATALOG_NAME_MATCH_DESIGNATIONS', true),
         // Только для проверки на истории (catalog:name-match-eval): формулировки с request_item_id < N.
         'phrases_before_item_id' => null,
     ],

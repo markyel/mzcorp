@@ -148,6 +148,8 @@ enum MatchPath: string
             'A_internal_sku' => self::InternalSku,
             'B_brand_article' => self::BrandArticle,
             'C_name_vector' => self::NameMatch,
+            'E_name_code' => self::BrandArticle, // код клиента стоит в названии карточки
+            'F_past_quotes' => is_string($parsedArticle) && trim($parsedArticle) !== '' ? self::BrandArticle : self::NameMatch,
             'manual_link' => self::Manual,
             default => null,
         };

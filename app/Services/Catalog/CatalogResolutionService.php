@@ -37,6 +37,12 @@ class CatalogResolutionService
      */
     private const MIN_ARTICLE_TOKEN_LEN = 4;
 
+    /** Один артикул бывает у десятков карточек (кнопки одной серии) — больше не разбираем. */
+    private const MAX_SAME_ARTICLE = 60;
+
+    /** Сколько карточек по обозначениям добавить к кандидатам модели. */
+    private const DESIGNATION_CANDIDATES = 5;
+
     /**
      * Use-case A: резолв одной позиции, помеченной internal_catalog_pending.
      * Если в каталоге найден M-SKU — заполняем catalog_item_id, выставляем
@@ -214,7 +220,7 @@ class CatalogResolutionService
             $digitSig = preg_replace('/\D/', '', $norm) ?? '';
             $useDigitSig = strlen($digitSig) >= 8;
 
-            $catalog = CatalogItem::query()
+            $cards = CatalogItem::query()
                 ->where('is_active', true)
                 ->when($rejected !== [], fn ($q) => $q->whereNotIn('id', $rejected))
                 ->where(function ($q) use ($norm, $digitSig, $useDigitSig) {
@@ -241,7 +247,8 @@ class CatalogResolutionService
                         );
                     }
                 })
-                ->first();
+                ->orderBy('sku')->limit(self::MAX_SAME_ARTICLE)->get();
+            $catalog = $this->chooseSameArticle($item, $cards);
             if ($catalog === null) {
                 // Шаг D: выученный алиас — менеджеры уже повторно привязывали
                 // этот код к конкретной M-позиции руками (LearnedAliasService).
@@ -285,6 +292,7 @@ class CatalogResolutionService
                     // и не различает эти случаи.
                     'matched_token' => $tok,
                     'matched_token_normalized' => $norm,
+                    'same_article_cards' => $cards->count(),
                 ],
             )) {
                 continue;
@@ -303,6 +311,52 @@ class CatalogResolutionService
         }
 
         return false;
+    }
+
+    /**
+     * Один артикул у нескольких карточек (исполнения, аналоги, надписи кнопок): берём ту, что ближе к словам клиента и
+     * к прошлым КП. Раньше бралась первая попавшаяся. Модель на почти одинаковых карточках (Megadyne и Megadelta)
+     * угадывает хуже этого счёта: 4 из 9 против 6.
+     *
+     * @param  \Illuminate\Support\Collection<int, CatalogItem>  $cards
+     */
+    private function chooseSameArticle(RequestItem $item, \Illuminate\Support\Collection $cards): ?CatalogItem
+    {
+        if ($cards->count() <= 1) {
+            return $cards->first();
+        }
+        try {
+            $cards = $cards->map(fn (CatalogItem $c) => self::followReplacement($c))->unique('id')->values();
+
+            return app(CatalogDesignationMatcher::class)->rank($item, $cards)[0]['card'];
+        } catch (\Throwable $e) {
+            Log::warning('CatalogResolutionService: choice among cards with one article failed (non-fatal)', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
+
+            return $cards->first();
+        }
+    }
+
+    /**
+     * Карточка по обозначениям, без модели: код уже не раз выдавали этой карточкой или он стоит в её названии, деталь
+     * та же и ничего не противоречит.
+     */
+    private function matchByDesignations(RequestItem $item, CatalogDesignationMatcher $matcher): bool
+    {
+        if (($past = $matcher->byPastQuotes($item)) !== null) {
+            return $this->applyCatalogToItem($item, $past['card'], promoteStatus: false, matchMethod: 'F_past_quotes', extraPayload: ['past_quotes' => $past['quotes'], 'past_by' => $past['by']]);
+        }
+        $code = $matcher->byNameCode($item);
+
+        return $code !== null && $code['sure']
+            && $this->applyCatalogToItem($item, $code['cards'][0], promoteStatus: false, matchMethod: 'E_name_code', extraPayload: ['matched_token' => $code['code']]);
+    }
+
+    /** @return list<CatalogItem> кандидаты для модели: сначала с кодом клиента, затем ближайшие по обозначениям */
+    private function designationCandidates(RequestItem $item, CatalogDesignationMatcher $matcher): array
+    {
+        $cards = [...array_slice($matcher->byNameCode($item)['cards'] ?? [], 0, self::DESIGNATION_CANDIDATES), ...$matcher->similar($item, self::DESIGNATION_CANDIDATES)];
+
+        return array_values(collect($cards)->unique('id')->all());
     }
 
     /**
@@ -388,12 +442,31 @@ class CatalogResolutionService
             return true;
         }
 
+        // Сначала понимаем, что просят (код, надпись, напряжение, размеры), и ищем по этому; общая похожесть — потом.
+        $designated = [];
+        if ((bool) app_setting('catalog.name_match.designations_enabled', config('services.catalog_name_match.designations_enabled', true))) {
+            try {
+                $matcher = app(CatalogDesignationMatcher::class);
+                if ($this->matchByDesignations($item, $matcher)) {
+                    Log::info('CatalogResolutionService: item matched (E:designations)', [
+                        'request_item_id' => $item->id, 'catalog_item_id' => $item->catalog_item_id,
+                        'method' => $item->quality_assessment_payload['catalog_match']['method'] ?? null,
+                    ]);
+
+                    return true;
+                }
+                $designated = $this->designationCandidates($item, $matcher);
+            } catch (\Throwable $e) {
+                Log::warning('CatalogResolutionService: designations failed (non-fatal)', ['request_item_id' => $item->id, 'error' => $e->getMessage()]);
+            }
+        }
+
         if (! (bool) app_setting('catalog.name_match.enabled', config('services.catalog_name_match.enabled', true))) {
             return false;
         }
 
         $svc = app(\App\Services\Catalog\CatalogEmbeddingService::class);
-        $match = $svc->matchByRequestItem($item);
+        $match = $svc->matchByRequestItem($item, designated: $designated);
         if ($match === null) {
             // Карточка из группы вариантов не определилась текстом клиента — записываем, чего не хватает
             // (карточка позиции покажет вопрос клиенту), вместо молчаливого «не привязано».
@@ -682,7 +755,8 @@ class CatalogResolutionService
         // M-2026-17149: «Кнопка закрытия» по двум фото без надписей получила
         // «Silver Elevator, Korea» от M22474, и бренд остался после отвязки.
         $brandInherited = false;
-        if (empty($item->parsed_brand) && $matchMethod !== 'C_name_vector') {
+        // Прошлые КП по одному названию (F_past_quotes, past_by = name) — такая же догадка.
+        if (empty($item->parsed_brand) && $matchMethod !== 'C_name_vector' && ($extraPayload['past_by'] ?? null) !== 'name') {
             $item->parsed_brand = \App\Support\HouseBrand::filter($catalog->brand);
             $brandInherited = $item->parsed_brand !== null;
         }

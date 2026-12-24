@@ -188,12 +188,13 @@ class CatalogSiblingService
         $up = mb_strtoupper(str_replace(['ё', 'Ё'], 'Е', $text));
         $out = array_fill_keys(array_keys(self::FEATURES), ['values' => [], 'display' => null]);
 
-        // Надпись / символ кнопки: в кавычках; у клиента — ещё «этаж 2», «символ 1», «маркировкой 7» и слова-надписи.
+        // Надпись / символ кнопки: в кавычках; у клиента — ещё «этаж 2», «символ 1», «маркировкой 7», «нумерацией 0» и слова-надписи.
+        // «Маркировка 6-41И1» — код, не символ.
         $labels = [];
         if (preg_match_all('/["«“„]([^"»”“]{1,40})["»”“]/u', $up, $m)) {
             $labels = array_merge($labels, $m[1]);
         }
-        if (! $catalogName && preg_match_all('/(?:ЭТАЖ\p{L}*|СИМВОЛ\p{L}*|МАРКИРОВК\p{L}*|№)\s*(-?\d{1,2})(?![\d\p{L}])/u', $up, $m)) {
+        if (! $catalogName && preg_match_all('/(?:ЭТАЖ\p{L}*|СИМВОЛ\p{L}*|МАРКИРОВК\p{L}*|НУМЕРАЦ\p{L}*|ЦИФР\p{L}*|НАДПИС\p{L}*|№)[\s:]*(-?\d{1,2})(?![\d\p{L}]|-\d)/u', $up, $m)) {
             $labels = array_merge($labels, $m[1]);
         }
         if (! $catalogName && preg_match_all('/(?<![\d\p{L}-])(-?\d{1,2})\s*(?:-?Й\s+)?ЭТАЖ/u', $up, $m)) {
