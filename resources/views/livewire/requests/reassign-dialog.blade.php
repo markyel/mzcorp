@@ -1,12 +1,7 @@
 @php $managers = $this->managers; @endphp
 
-{{-- Корневой div получает flex-1, чтобы trigger-кнопка ровно делила место
-     с соседом «⏸ Пауза» в parent flex-row. --}}
-<div class="flex-1">
-    <button type="button"
-            wire:click="show"
-            class="btn btn-sm w-full">⊘ Переподчинить</button>
-
+{{-- Открывается из меню «Ещё» в шапке заявки: open-reassign-dialog. --}}
+<div>
     @if($open)
         <div style="position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 24px;"
              wire:mousedown.self="close">

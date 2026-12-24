@@ -8,11 +8,8 @@
     $sameEmail = fn ($a, $b) => mb_strtolower(trim((string) $a)) === mb_strtolower(trim((string) $b));
 @endphp
 
-<div class="flex-1">
-    <button type="button"
-            wire:click="show"
-            class="btn btn-sm w-full">⊌ Объединить заявки</button>
-
+{{-- Открывается из меню «Ещё» в шапке заявки: open-merge-dialog. --}}
+<div>
     @if($open)
         <div style="position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 24px;"
              wire:mousedown.self="close">

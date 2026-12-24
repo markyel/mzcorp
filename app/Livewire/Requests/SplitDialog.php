@@ -10,6 +10,7 @@ use App\Models\RequestItem;
 use App\Models\User;
 use App\Services\Request\RequestSplitService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
@@ -53,6 +54,7 @@ class SplitDialog extends Component
         return RequestModel::findOrFail($this->requestId);
     }
 
+    #[On('open-split-dialog')]
     public function show(): void
     {
         $this->selectedEmailIds = [];

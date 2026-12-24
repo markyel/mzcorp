@@ -7,6 +7,7 @@ use App\Models\Request as RequestModel;
 use App\Models\User;
 use App\Services\Request\ReassignService;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
@@ -42,6 +43,7 @@ class ReassignDialog extends Component
         return RequestModel::findOrFail($this->requestId);
     }
 
+    #[On('open-reassign-dialog')]
     public function show(): void
     {
         // Сброс состояния перед открытием.

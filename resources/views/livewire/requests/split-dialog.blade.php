@@ -6,13 +6,8 @@
     $countByEmail = $this->itemCountByEmail;
 @endphp
 
-{{-- flex-1 — чтобы trigger ровно делил место в parent flex-row action-панели. --}}
-<div class="flex-1">
-    <button type="button"
-            wire:click="show"
-            class="btn btn-sm w-full"
-            title="Вынести часть переписки и позиций в отдельную заявку">✂ Разъединить заявку</button>
-
+{{-- Открывается из меню «Ещё» в шапке заявки: open-split-dialog. --}}
+<div>
     @if($open)
         <div style="position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 24px;"
              wire:mousedown.self="close">
