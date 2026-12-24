@@ -41,6 +41,10 @@
 .rh-v small{font-size:12px;font-weight:400;color:var(--fg-2)}
 .rh .chip{font-size:12px}
 .rh-links{display:flex;flex-wrap:wrap;gap:4px 20px;padding:10px 20px;border-top:1px solid var(--border-subtle);font-size:12px;color:var(--fg-2)}
+.rh-lg{display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px 6px}
+.rh-tag{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:var(--bg-app);font-weight:500;color:var(--fg-2)}
+.rh-tag.is-sticky{background:var(--violet-50);color:var(--violet-700)}
+.rh-tag.is-twin{background:var(--amber-50);color:var(--amber-700)}
 .rh-links a{font-family:var(--font-mono);color:var(--sky-700);white-space:nowrap}
 .rh-links a:hover{text-decoration:underline}
 .rh-links a.is-closed{color:var(--fg-3)}

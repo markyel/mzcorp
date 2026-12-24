@@ -228,10 +228,11 @@
         <div class="rh-links">
             @foreach($linkGroups as $g)
                 {{-- Без wire:navigate: после перехода внутри одной страницы вкладки и диалоги перестают отвечать. --}}
-                <span x-data="{ all: false }" title="{{ $g['title'] }}">{{ \Illuminate\Support\Str::ucfirst($g['label']) }}:
+                <span class="rh-lg" x-data="{ all: false }"><span class="rh-tag {{ $g['tone'] ? 'is-'.$g['tone'] : '' }}" title="{{ $g['title'] }}"><x-action-icon :name="$g['icon']" size="13" />{{ $g['label'] }}</span>
                     @foreach($g['links'] as $i => $l)<span @if($i >= 4) x-show="all" x-cloak @endif><a href="{{ route('requests.show', $l['request']) }}" title="{{ $l['title'] }}" class="{{ $l['request']->status->isTerminal() ? 'is-closed' : '' }}">{{ $l['request']->internal_code }}</a>{{ $loop->last ? '' : ', ' }}</span>@endforeach
                     @if(count($g['links']) > 4)<button type="button" class="rh-link" x-show="! all" x-on:click="all = true">ещё {{ count($g['links']) - 4 }}</button>@endif
-                    @if($canUnlink && $g['label'] === 'продолжение архивной')<button type="button" class="rh-link" wire:click="unlinkInheritance" title="Если заявка по ошибке считается продолжением архивной"
+                    @if($g['note'])<span>{{ $g['note'] }}</span>@endif
+                    @if($canUnlink && $g['key'] === 'parent')<button type="button" class="rh-link" wire:click="unlinkInheritance" title="Если заявка по ошибке считается продолжением архивной"
                         wire:confirm="Отвязать эту заявку от архивной {{ $req->inheritanceParent?->internal_code }}? Связи позиций будут деактивированы (история сохранится).">отвязать</button>@endif
                 </span>
             @endforeach

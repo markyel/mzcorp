@@ -53,13 +53,16 @@ class RequestCardLinksTest extends TestCase
         $twin = $this->req(4);
         $link = ['request' => $twin, 'forward' => true, 'reverse' => false];
 
-        $this->assertSame(['тот же клиент' => ['M-4'], 'повторы' => ['M-4'], 'объединены с этой' => ['M-2']],
+        $this->assertSame(['Sticky: тот же клиент' => ['M-4'], 'Повторы' => ['M-4'], 'Объединены с этой' => ['M-2']],
             $this->line($main, ['kind' => 'client'], [$link], ['twins' => collect([$twin])]));
-        $this->assertSame(['объединена с' => ['M-1']], $this->line(Request::find(2)));
-        $this->assertSame(['продолжение архивной' => ['M-1']], $this->line($child));
+        $this->assertSame(['Объединена с' => ['M-1']], $this->line(Request::find(2)));
+        $this->assertSame(['Продолжение архивной' => ['M-1']], $this->line($child));
         $main->forceFill(['inheritance_role' => 'parent']);
-        $this->assertSame(['продолжена в' => ['M-3'], 'объединены с этой' => ['M-2']], $this->line($main));
-        $this->assertSame(['повтор заявки' => ['M-1']], $this->line($twin, [], [], ['of' => $main]));
+        $this->assertSame(['Продолжена в' => ['M-3'], 'Объединены с этой' => ['M-2']], $this->line($main));
+        $this->assertSame(['Близнец' => ['M-1']], $this->line($twin, [], [], ['of' => $main]));
+
+        $g = (new RequestCardLinks)->groups($twin, [], collect(), ['of' => $main, 'ground' => \App\Enums\TwinGround::Similar, 'similarity' => 73, 'twins' => collect()]);
+        $this->assertSame('похожие названия (эксперимент), 73%', $g[0]['note'], 'основание видно без наведения');
     }
 
     public function test_a_letter_to_the_manager_is_told_beside_the_name(): void
@@ -67,7 +70,8 @@ class RequestCardLinksTest extends TestCase
         $links = new RequestCardLinks;
         $this->assertSame('письмо пришло в личный ящик менеджера', $links->managerHint(['kind' => 'direct_mailbox']));
         $this->assertNull($links->managerHint(['kind' => 'client']));
+        $this->assertSame('тот же товар', $links->managerHint(['kind' => 'catalog', 'legacy' => true]));
         $other = ['request' => $this->req(5), 'forward' => false, 'reverse' => true];
-        $this->assertSame(['у того же менеджера' => ['M-5']], $this->line($this->req(6), ['kind' => 'direct_mailbox'], [$other]));
+        $this->assertSame(['Sticky: у того же менеджера' => ['M-5']], $this->line($this->req(6), ['kind' => 'direct_mailbox'], [$other]));
     }
 }

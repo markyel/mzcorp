@@ -9,7 +9,8 @@ use Illuminate\Support\Collection;
  * Строка «Связанные заявки» в шапке карточки: одним списком то, что раньше стояло пятью отдельными блоками —
  * общий менеджер (sticky), продолжение архивной, повторы, объединённые. Пустых групп нет.
  *
- * Группа: label, title, links = [['request' => Request, 'title' => string]].
+ * Группа: key, label, icon (x-action-icon), tone (sticky | twin | ''), title, note (основание — видно сразу),
+ * links = [['request' => Request, 'title' => string]].
  */
 class RequestCardLinks
 {
@@ -25,7 +26,11 @@ class RequestCardLinks
     /** Пояснение у имени менеджера, когда заявка назначена по адресу письма, а не по связанной заявке. */
     public function managerHint(array $sticky): ?string
     {
-        return in_array($sticky['kind'] ?? null, ['direct_mailbox', 'addressed_mailbox'], true) ? self::STICKY[$sticky['kind']][0] : null;
+        $kind = $sticky['kind'] ?? null;
+        // legacy — основание записано, а связанной заявки нет: показать его больше негде.
+        $alone = in_array($kind, ['direct_mailbox', 'addressed_mailbox'], true) || (($sticky['legacy'] ?? false) && isset(self::STICKY[$kind]));
+
+        return $alone ? self::STICKY[$kind][0] : null;
     }
 
     /**
@@ -36,19 +41,25 @@ class RequestCardLinks
     public function groups(Request $request, array $sticky, Collection $connections, array $twins): array
     {
         $out = [];
-        $add = function (string $label, string $title, iterable $requests, ?callable $hint = null) use (&$out) {
+        $add = function (string $key, string $label, string $title, iterable $requests, ?callable $hint = null, ?string $note = null) use (&$out) {
             $links = [];
             foreach ($requests as $r) {
                 $links[] = ['request' => $r, 'title' => $hint ? $hint($r) : $r->status->label()];
             }
             if ($links !== []) {
-                $out[] = compact('label', 'title', 'links');
+                [$icon, $tone] = match ($key) {
+                    'sticky' => ['pin', 'sticky'],
+                    'twin', 'twins' => ['copy', 'twin'],
+                    'parent', 'children' => ['back', 'sticky'],
+                    default => ['merge', ''],
+                };
+                $out[] = compact('key', 'label', 'icon', 'tone', 'title', 'note', 'links');
             }
         };
 
         $by = $connections->keyBy(fn ($c) => $c['request']->id);
         [$label, $title] = self::STICKY[$sticky['kind'] ?? ''] ?? ['у того же менеджера', 'Заявки, из-за которых эта попала к тому же менеджеру, — и наоборот'];
-        $add($this->managerHint($sticky) ? 'у того же менеджера' : $label, $title, $connections->pluck('request'), function ($r) use ($by) {
+        $add('sticky', 'Sticky: '.($this->managerHint($sticky) ? 'у того же менеджера' : $label), $title, $connections->pluck('request'), function ($r) use ($by) {
             $c = $by[$r->id];
             $how = match (true) {
                 $c['forward'] && $c['reverse'] => 'Назначены одному менеджеру друг из-за друга',
@@ -60,23 +71,23 @@ class RequestCardLinks
         });
 
         if ($request->isInheritanceChild() && $request->inheritanceParent) {
-            $add('продолжение архивной', 'Клиент вернулся к тем же позициям', [$request->inheritanceParent]);
+            $add('parent', 'Продолжение архивной', 'Клиент вернулся к тем же позициям', [$request->inheritanceParent]);
         } elseif ($request->isInheritanceParent()) {
-            $add('продолжена в', 'Новые заявки по тем же позициям', $request->inheritanceChildren()->orderByDesc('created_at')->get(['id', 'internal_code', 'status']));
+            $add('children', 'Продолжена в', 'Новые заявки по тем же позициям', $request->inheritanceChildren()->orderByDesc('created_at')->get(['id', 'internal_code', 'status']));
         }
 
         $who = fn ($r) => implode(' · ', array_filter([$r->client_email, $r->status->label()]));
         if ($twins['of']) {
-            $ground = $twins['ground'] ? ': '.$twins['ground']->label().($twins['similarity'] !== null ? ', '.$twins['similarity'].'%' : '') : '';
-            $add('повтор заявки', 'Тот же состав пришёл раньше — один спрос, поэтому тот же менеджер'.$ground, [$twins['of']], $who);
+            $ground = $twins['ground'] ? $twins['ground']->label().($twins['similarity'] !== null ? ', '.$twins['similarity'].'%' : '') : null;
+            $add('twin', 'Близнец', 'Тот же состав пришёл раньше — один спрос, поэтому тот же менеджер', [$twins['of']], $who, $ground);
         }
-        $add('повторы', 'Позже пришли заявки с тем же составом — они у того же менеджера', $twins['twins'], $who);
+        $add('twins', 'Повторы', 'Позже пришли заявки с тем же составом — они у того же менеджера', $twins['twins'], $who);
 
         $merged = fn ($r) => implode(' · ', array_filter([$r->client_name, $r->merged_at?->format('d.m.Y H:i')]));
-        $add('объединены с этой', 'Их письма и позиции перенесены сюда',
+        $add('merged', 'Объединены с этой', 'Их письма и позиции перенесены сюда',
             $request->mergedFrom()->orderByDesc('merged_at')->orderByDesc('id')->get(['id', 'internal_code', 'merged_at', 'client_name', 'status']), $merged);
         if ($request->merged_into_id && ($into = Request::find($request->merged_into_id))) {
-            $add('объединена с', 'Письма и позиции этой заявки — там', [$into],
+            $add('into', 'Объединена с', 'Письма и позиции этой заявки — там', [$into],
                 fn ($r) => implode(' · ', array_filter([$r->client_name, $request->merged_at?->format('d.m.Y H:i')])));
         }
 
