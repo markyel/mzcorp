@@ -276,7 +276,7 @@ class PriceOffers extends Component
     /** Раздел позиции в карточке заявки — как в «Актуализации цен»: new / closed / ready / wait (цвет шапки, кнопки). */
     public function cardSection(array $it): string
     {
-        $pos = $this->positions->get($it['sku']);
+        $pos = $this->positionOf((string) $it['sku']);
         if ($pos?->closed_at) {
             return $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($pos->closed_at) && ! isset($this->repeatOfferIds[$r['id']])) ? 'new' : 'closed';
         }
@@ -509,7 +509,7 @@ class PriceOffers extends Component
     private function forget(): void
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
-            $this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
+            $this->positions, $this->closedPositions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
             $this->handmade, $this->movedOut);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
@@ -1641,7 +1641,39 @@ class PriceOffers extends Component
     /** Артикулы, по которым сбор цен завершён. */
     private function closedSkus(): array
     {
-        return $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null)->keys()->all();
+        return $this->closedPositions->keys()->all();
+    }
+
+    /**
+     * Завершённые позиции по артикулу. Новая позиция T-…, уже привязанная к карточке, — и под её M-артикулом: предложения
+     * в базе остаются с T-кодом, а на экране они у M-артикула, и сбор, прекращённый под T-кодом, ронял страницу
+     * (T-N8ZXP4 → M35157, 24.12.2026). Своя строка у M-артикула главнее.
+     *
+     * @return Collection<string, PricePosition>
+     */
+    #[Computed]
+    public function closedPositions(): Collection
+    {
+        $closed = $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null);
+        if ($closed->isEmpty()) {
+            return $closed;
+        }
+        $linked = QuotePartsOffer::query()->join('catalog_items as ci', 'ci.id', '=', 'quoteparts_offers.catalog_item_id')
+            ->whereIn('quoteparts_offers.sku', $closed->keys()->all())->whereColumn('ci.sku', '!=', 'quoteparts_offers.sku')
+            ->distinct()->toBase()->get(['quoteparts_offers.sku as code', 'ci.sku as sku']);
+        foreach ($linked as $l) {
+            if (! $this->positions->has($l->sku) && ! $closed->has($l->sku)) {
+                $closed->put($l->sku, $closed[$l->code]);
+            }
+        }
+
+        return $closed;
+    }
+
+    /** Строка снабжения по позиции на экране: своя, иначе завершённая под прежним кодом T-…. */
+    public function positionOf(string $sku): ?PricePosition
+    {
+        return $this->positions->get($sku) ?? $this->closedPositions->get($sku);
     }
 
     /**
@@ -1653,7 +1685,7 @@ class PriceOffers extends Component
     #[Computed]
     public function newItems(): Collection
     {
-        $closed = $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null);
+        $closed = $this->closedPositions;
         if ($closed->isEmpty()) {
             return collect();
         }
@@ -1662,7 +1694,7 @@ class PriceOffers extends Component
             ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
 
         return $this->byAuthor($this->itemsFrom($rows, $this->allDeclines->whereIn('sku', $closed->keys()->all()))
-            ->filter(fn ($it) => $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($closed[$it['sku']]->closed_at) && ! isset($this->repeatOfferIds[$r['id']])))
+            ->filter(fn ($it) => $it['offers']->contains(fn ($r) => $r['created'] && ($at = $closed->get($it['sku'])?->closed_at) !== null && $r['created']->gt($at) && ! isset($this->repeatOfferIds[$r['id']])))
             ->values());
     }
 
@@ -1676,7 +1708,7 @@ class PriceOffers extends Component
     #[Computed]
     public function repeatOfferIds(): array
     {
-        $closed = $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null);
+        $closed = $this->closedPositions;
         if ($closed->isEmpty()) {
             return [];
         }
@@ -1752,7 +1784,7 @@ class PriceOffers extends Component
     #[Computed]
     public function closedItems(): Collection
     {
-        $closed = $this->positions->filter(fn (PricePosition $p) => $p->closed_at !== null);
+        $closed = $this->closedPositions;
         if (trim($this->q) === '' || $closed->isEmpty()) {
             return collect();
         }
@@ -1770,10 +1802,10 @@ class PriceOffers extends Component
     /** «Вернуть в работу»: позиция с завершённым сбором цен снова в «Готово» / «Ждём». */
     public function reopen(string $sku): void
     {
-        if (! app(PriceActualizationService::class)->reopen($sku, auth()->user())) {
+        if (! app(PriceActualizationService::class)->reopen((string) ($this->positionOf($sku)?->sku ?? $sku), auth()->user())) {
             return;
         }
-        unset($this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->closedItems, $this->bar);
+        unset($this->positions, $this->closedPositions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->closedItems, $this->bar);
         $this->dispatch('toast', type: 'success', message: $sku.': сбор цен снова открыт — позиция вернулась в список.');
     }
 
@@ -1866,7 +1898,7 @@ class PriceOffers extends Component
     {
         $closed = $this->closedSkus();
         // Убрана потому, что отказали все, а потом снова запросили (есть кого ждать) — снова ждём ответа.
-        $reasked = fn ($it) => ($this->positions->get($it['sku'])?->closed_offer['reason'] ?? null) === PriceActualizationService::REFUSED
+        $reasked = fn ($it) => ($this->positionOf((string) $it['sku'])?->closed_offer['reason'] ?? null) === PriceActualizationService::REFUSED
             && $this->waitingFor($it) !== [];
 
         return $this->sorted($this->byAuthor($this->items->reject(fn ($it) => in_array($it['sku'], $closed, true) && ! $reasked($it))->values()));

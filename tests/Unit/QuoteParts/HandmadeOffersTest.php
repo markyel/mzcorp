@@ -251,6 +251,24 @@ class HandmadeOffersTest extends TestCase
         $this->assertEqualsCanonicalizing(['M10001', 'M10003'], $this->screen()->instance()->waitItems->pluck('sku')->all());
     }
 
+    /** 24.12.2026, T-N8ZXP4 → M35157: сбор прекратили под T-кодом уже привязанной позиции — раздел падал с 500. */
+    public function test_a_position_stopped_under_its_former_code_does_not_break_the_page(): void
+    {
+        $offer = $this->sync($this->remote(['item_code' => 'T-AAAAAA', 'kind' => 'original']));
+        $offer->forceFill(['catalog_item_id' => 3, 'created_at' => now()->subHours(3)])->save();
+        PricePosition::query()->create(['sku' => 'T-AAAAAA', 'closed_at' => now()->subHour(), 'closed_by_user_id' => 11, 'closed_offer' => ['reason' => 'x']]);
+
+        $page = $this->screen()->assertOk();
+        $this->assertSame([], $page->instance()->screenItems()->pluck('sku')->all(), 'сбор прекращён — с экрана ушла и под M-артикулом');
+
+        // Новое предложение после — вернулась; «Вернуть в работу» открывает прежнюю строку.
+        $offer->forceFill(['created_at' => now()])->save();
+        $page = $this->screen()->assertOk();
+        $this->assertSame(['M10003'], $page->instance()->newItems->pluck('sku')->all());
+        $page->call('reopen', 'M10003');
+        $this->assertNull(PricePosition::query()->where('sku', 'T-AAAAAA')->value('closed_at'));
+    }
+
     /** @return list<array<int, mixed>> строки файла для 1С: артикул, код поставщика, цена, дата, валюта, выбор, комментарий */
     private function sheet(string $path): array
     {

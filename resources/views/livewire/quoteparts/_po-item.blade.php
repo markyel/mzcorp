@@ -8,7 +8,7 @@
     $tz = config('app.timezone');
     $card = $it['cid'] ? ($this->openCards[$it['cid']] ?? null) : null;
     $last = $it['cid'] ? $this->lastPurchases->get($it['cid']) : null;
-    $pos = $this->positions->get($it['sku']);
+    $pos = $this->positionOf((string) $it['sku']);
     ['chosen' => $chosen] = $this->stateOf($it);
     $live = $it['offers']->reject(fn ($r) => $r['stale'] || ($r['ignored'] ?? false));
     // «Лучшее» — самое дешёвое из оригиналов, когда их хотя бы два.
