@@ -75,10 +75,10 @@ class BotThreadService
     }
 
     /** @param  list<array{path: string, name: string, mime: ?string, size: int}>  $files сохранённые файлы клиента */
-    public function fromClient(MessengerChat $chat, Request $request, string $text, array $files = []): void
+    public function fromClient(MessengerChat $chat, Request $request, string $text, array $files = []): ?MessengerMessage
     {
         self::adopt($chat, $request);
-        MessengerMessage::create([
+        $message = MessengerMessage::create([
             'messenger_chat_id' => $chat->id,
             'request_id' => $request->id,
             'direction' => 'in',
@@ -97,6 +97,8 @@ class BotThreadService
                 Log::warning('BotThreadService: manager notify failed', ['request_id' => $request->id, 'error' => $e->getMessage()]);
             }
         }
+
+        return $message;
     }
 
     /**

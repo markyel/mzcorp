@@ -20,6 +20,7 @@ use Livewire\WithFileUploads;
  */
 class MessengerDialog extends Component
 {
+    use Concerns\ActsOnMessengerMessages;
     use WithFileUploads;
 
     public int $requestId;

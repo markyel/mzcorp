@@ -42,11 +42,17 @@ final class BotNewNeed
     {
         $text = trim($text);
         // Платёжка, карточка предприятия, подписанный счёт — по этой же сделке.
-        if (preg_match(self::ABOUT_DEAL, $text.' '.implode(' ', $fileNames)) === 1) {
+        if (self::aboutDeal($text.' '.implode(' ', $fileNames))) {
             return false;
         }
 
         return $fileNames !== [] || BotPriceService::skusIn($text) !== [] || preg_match(self::NEED, $text) === 1;
+    }
+
+    /** Про счёт, оплату, доставку, документы — не новая деталь. */
+    public static function aboutDeal(string $text): bool
+    {
+        return preg_match(self::ABOUT_DEAL, $text) === 1;
     }
 
     /** Сообщение менеджера ждёт ответа клиента. */

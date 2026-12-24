@@ -20,7 +20,10 @@
     $canMarkReseller = $req->client_email && ($req->isAccessibleBy(auth()->user()) || auth()->user()?->hasRole('manager'));
     $canSeeMail = auth()->user()?->hasAnyRole(['manager', 'head_of_sales', 'admin', 'director']);
     $canMerge = $canFlag && ! in_array($req->status, [RequestStatus::Paused, RequestStatus::ClosedWon, RequestStatus::ClosedLost, RequestStatus::Pending, RequestStatus::Paid], true);
-    $canSplitHere = $canSplit && ! $req->status->isTerminal() && $req->status !== RequestStatus::Pending && $thread->count() >= 2;
+    $canSplitHere = $canSplit && ! $req->status->isTerminal() && $req->status !== RequestStatus::Pending
+        && ($thread->count() >= 2 || ($req->messenger_chat_id && \App\Models\MessengerMessage::query()->where('request_id', $req->id)->fromClient()->exists()));
+    // «КП отправлено» нажато вручную, а ни КП, ни счёта в системе нет — отметку можно снять.
+    $quoteMark = $canManage ? app(\App\Services\Request\ManualQuoteMark::class)->find($req) : null;
     $canUnlink = $canFlag && $req->isInheritanceChild();
     $working = ! $req->status->isTerminal() && $req->status !== RequestStatus::Paused;
 
@@ -156,7 +159,7 @@
                 <div class="rh-set" role="group" aria-label="Заявка">
                     @if($canReassign)<button type="button" class="btn" wire:click="$dispatch('open-reassign-dialog')" title="Передать другому менеджеру"><x-action-icon name="person" />Переподчинить</button>@endif
                     @if($canMerge)<button type="button" class="btn" wire:click="$dispatch('open-merge-dialog')" title="Перенести сюда письма и позиции другой заявки"><x-action-icon name="merge" />Объединить</button>@endif
-                    @if($canSplitHere)<button type="button" class="btn" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем и позиций в отдельную заявку"><x-action-icon name="split" />Разъединить</button>@endif
+                    @if($canSplitHere)<button type="button" class="btn" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем, сообщений мессенджера и позиций в отдельную заявку"><x-action-icon name="split" />Разъединить</button>@endif
                 </div>
             @endif
         </div>
@@ -168,6 +171,7 @@
             <span class="rh-v">
                 <span class="chip {{ $badge['chipClass'] }}"><span class="dot"></span>{{ $badge['label'] }}</span>
                 @if($badge['label'] !== $req->status->label())<small title="Заявка дошла до «{{ $badge['label'] }}», а работа сейчас идёт здесь">сейчас: {{ $req->status->label() }}</small>@endif
+                @if($quoteMark)<button type="button" class="btn btn-sm" style="height: 24px; padding: 0 8px; font-size: 11.5px" wire:click="undoQuoteMark" wire:loading.attr="disabled" wire:confirm="Снять отметку «{{ $req->peak_status->label() }}»? Её поставили вручную {{ $quoteMark->created_at?->format('d.m в H:i') }}, КП и счёта в системе нет." title="Поставили по ошибке — вернуть, как было"><x-action-icon name="back" size="13" />Отметка ошибочна — снять</button>@endif
                 @if($req->price_refresh_state)<span class="chip {{ $req->price_refresh_state->chipClass() }}" title="Обновление цен у поставщиков">{{ $req->price_refresh_state->label() }}</span>@endif
                 @if(($req->reanimated_count ?? 0) > 0 && $req->reanimated_at)
                     @php $back = (int) abs(now()->startOfDay()->diffInDays($req->reanimated_at->copy()->startOfDay())); @endphp

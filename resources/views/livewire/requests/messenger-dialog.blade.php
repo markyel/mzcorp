@@ -163,6 +163,7 @@
                             @elseif($files)
                                 <div style="font-size: 11.5px; color: var(--fg-3); margin-top: 3px;">📎 {{ implode(', ', $files) }}</div>
                             @endif
+                            @include('livewire.requests.partials.messenger-message-actions', ['canSplitMessages' => $this->canSplitMessages()])
                         </div>
                     </div>
                 @empty

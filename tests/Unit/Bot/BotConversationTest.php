@@ -247,6 +247,39 @@ class BotConversationTest extends TestCase
         $this->assertStringNotContainsString('Напишите сообщение', $this->send(callback: 'reply:'.$foreign));
     }
 
+    /** MZ2026-06574: двигатель ушёл репликой в заявку со счётом — ни позиции, ни новой заявки. */
+    public function test_a_named_part_after_the_quote_offers_a_new_request_first_and_becomes_an_item(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        Schema::create('catalog_items', function (Blueprint $t) {
+            $t->id();
+            $t->string('sku');
+            $t->string('name');
+            $t->boolean('is_active')->default(true);
+        });
+        foreach (range(1, 6) as $i) {
+            \Illuminate\Support\Facades\DB::table('catalog_items')->insert(['sku' => 'M1000'.$i, 'name' => 'Двигатель привода '.$i]);
+        }
+        $chat = MessengerChat::create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77', 'email' => 'a@b.ru', 'email_verified_at' => now()]);
+        $id = \Illuminate\Support\Facades\DB::table('requests')->insertGetId(['internal_code' => 'M-2026-40001', 'status' => 'invoiced', 'messenger_chat_id' => $chat->id, 'created_at' => now()]);
+        $thread = Mockery::mock(\App\Services\Bot\BotThreadService::class);
+        $thread->shouldReceive('fromClient')->andReturnUsing(fn ($c, $r, $text) => \App\Models\MessengerMessage::create(['messenger_chat_id' => $c->id, 'request_id' => $r->id, 'direction' => 'in', 'kind' => 'client', 'text' => $text]));
+        $this->app->instance(\App\Services\Bot\BotThreadService::class, $thread);
+        $first = fn () => $this->messenger->lastButtons()[0][0]['data'];
+
+        $this->assertStringContainsString('Похоже на новую заявку', $this->send('Двигатель с энкодером PM10 для привода VF5 (шкив HTD) Fermator'));
+        $this->assertSame('draft_text', $first());
+        // Всё же к прежней — менеджер получит и сообщение, и позицию.
+        $this->send(callback: 'tomgr:'.$id);
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Bot\AddMessengerItemsJob::class, fn ($j) => $j->requestId === $id);
+
+        // Вопрос по сделке — как раньше: сначала менеджеру, позицией не становится.
+        $this->assertStringContainsString('Куда отправить', $this->send('Когда отгрузка?'));
+        $this->assertSame('tomgr:'.$id, $first());
+        $this->send(callback: 'tomgr:'.$id);
+        \Illuminate\Support\Facades\Bus::assertDispatchedTimes(\App\Jobs\Bot\AddMessengerItemsJob::class, 1);
+    }
+
     public function test_photos_and_files_go_to_the_draft(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');

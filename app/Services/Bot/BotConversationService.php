@@ -908,9 +908,30 @@ class BotConversationService
         $activeId = (int) $chat->stateGet('active_request_id', 0);
         $open = $open->sortByDesc(fn ($r) => (int) $r->id === $activeId ? PHP_INT_MAX : $r->id)->take(3);
         $buttons = $open->map(fn ($r) => [['text' => '💬 Менеджеру по '.$r->internal_code, 'data' => 'tomgr:'.$r->id]])->values()->all();
+        // Названа деталь, а по всем открытым заявкам КП или счёт уже у клиента — это скорее новая заявка: она первой
+        // (MZ2026-06574: двигатель ушёл репликой в заявку на фотозавесу, по которой уже был счёт).
+        if ($open->isNotEmpty() && $open->every(fn ($r) => BotNewNeed::quoteIsOut($r)) && $this->namesPart($text)) {
+            $this->say($chat, 'Похоже на новую заявку. Оформить её или передать менеджеру по прежней, где предложение уже отправлено?', [
+                [['text' => '📝 Новая заявка', 'data' => 'draft_text']], ...$buttons, [['text' => 'Меню', 'data' => 'menu']],
+            ]);
+
+            return;
+        }
         $buttons[] = [['text' => '📝 В новую заявку', 'data' => 'draft_text'], ['text' => 'Меню', 'data' => 'menu']];
 
         $this->say($chat, $open->isEmpty() ? 'Оформить заявку с этим текстом?' : 'Куда отправить?', $buttons);
+    }
+
+    /** Текст называет деталь; сбой проверки разговору не мешает. */
+    private function namesPart(string $text): bool
+    {
+        try {
+            return MessengerItemService::looksLikePart($text);
+        } catch (\Throwable $e) {
+            Log::warning('BotConversation: part check failed', ['error' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**
@@ -1015,7 +1036,7 @@ class BotConversationService
         } else {
             $text = trim($text."\n[Бот: клиент не ответил, новая это заявка или дополнение к этой]");
         }
-        $this->passToManager($chat, $request, $text, $files);
+        $this->passToManager($chat, $request, $text, $files, asItem: $answered);
 
         return true;
     }
@@ -1264,15 +1285,19 @@ class BotConversationService
                 Log::warning('BotConversation: adding skus to request failed', ['request_id' => $request->id, 'error' => $e->getMessage()]);
             }
         }
-        $this->passToManager($chat, $request, $text, $files);
+        $this->passToManager($chat, $request, $text, $files, asItem: ! BotPriceService::onlySkus($text));
         if ($added !== []) {
             $this->say($chat, 'Добавили в заявку <b>'.e((string) $request->internal_code).'</b>: '.e(implode(', ', $added)).'.');
         }
     }
 
-    private function passToManager(MessengerChat $chat, \App\Models\Request $request, string $text, array $files = []): void
+    private function passToManager(MessengerChat $chat, \App\Models\Request $request, string $text, array $files = [], bool $asItem = false): void
     {
-        $this->thread->fromClient($chat, $request, $text, $files);
+        $message = $this->thread->fromClient($chat, $request, $text, $files);
+        // Клиент сам выбрал эту заявку и назвал деталь — это её позиция, а не только реплика.
+        if ($asItem && $message !== null && $this->namesPart($text)) {
+            \App\Jobs\Bot\AddMessengerItemsJob::dispatch((int) $request->id, [(int) $message->id]);
+        }
         $chat->stateSet('active_request_id', $request->id);
         $chat->save();
         $this->say($chat, '✅ Передали менеджеру по заявке <b>'.e((string) $request->internal_code).'</b>. Ответ придёт сюда.');

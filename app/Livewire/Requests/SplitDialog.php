@@ -5,9 +5,11 @@ namespace App\Livewire\Requests;
 use App\Enums\MailDirection;
 use App\Enums\Role as RoleEnum;
 use App\Models\EmailMessage;
+use App\Models\MessengerMessage;
 use App\Models\Request as RequestModel;
 use App\Models\RequestItem;
 use App\Models\User;
+use App\Services\Bot\MessengerItemService;
 use App\Services\Request\RequestSplitService;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
@@ -36,6 +38,9 @@ class SplitDialog extends Component
     /** @var array<int> id выбранных писем */
     public array $selectedEmailIds = [];
 
+    /** @var array<int> id выбранных сообщений мессенджера */
+    public array $selectedMessageIds = [];
+
     /** @var array<int> id выбранных позиций */
     public array $selectedItemIds = [];
 
@@ -55,10 +60,12 @@ class SplitDialog extends Component
     }
 
     #[On('open-split-dialog')]
-    public function show(): void
+    public function show(?int $messageId = null): void
     {
         $this->selectedEmailIds = [];
-        $this->selectedItemIds = [];
+        // «В новую заявку» под сообщением мессенджера — оно уже отмечено.
+        $this->selectedMessageIds = $messageId !== null && $this->chatMessages->contains('id', $messageId) ? [$messageId] : [];
+        $this->preselectItems();
         $this->assignMode = $this->request()->assigned_user_id !== null ? 'same' : 'auto';
         $this->assignToUserId = null;
         $this->resetErrorBag();
@@ -76,9 +83,20 @@ class SplitDialog extends Component
      */
     public function updatedSelectedEmailIds(): void
     {
+        $this->preselectItems();
+    }
+
+    public function updatedSelectedMessageIds(): void
+    {
+        $this->preselectItems();
+    }
+
+    private function preselectItems(): void
+    {
         $ids = array_map('intval', $this->selectedEmailIds);
+        $fromChat = $this->chatMessages->whereIn('id', array_map('intval', $this->selectedMessageIds))->flatMap(fn (MessengerMessage $m) => MessengerItemService::itemIds($m))->all();
         $this->selectedItemIds = $this->items
-            ->whereIn('source_email_message_id', $ids)
+            ->filter(fn (RequestItem $i) => in_array((int) $i->source_email_message_id, $ids, true) || in_array((int) $i->id, $fromChat, true))
             ->pluck('id')
             ->map(fn ($v) => (int) $v)
             ->values()
@@ -97,6 +115,7 @@ class SplitDialog extends Component
                 assignMode: $this->assignMode,
                 assignToUserId: $this->assignMode === 'manager' ? $this->assignToUserId : null,
                 by: auth()->user(),
+                messageIds: array_map('intval', $this->selectedMessageIds),
             );
         } catch (\DomainException $e) {
             $this->addError('split', $e->getMessage());
@@ -107,10 +126,11 @@ class SplitDialog extends Component
         $this->open = false;
         $assignedTo = $result['assigned_to'] ?? null;
         session()->flash('status', sprintf(
-            'Выделена заявка %s · позиций: %d · писем: %d%s',
+            'Выделена заявка %s · %s · писем: %d%s%s',
             $result['new_internal_code'],
-            $result['items_moved'],
+            $result['parsing'] ? 'позиции из сообщений появятся через минуту' : 'позиций: '.$result['items_moved'],
             $result['emails_moved'],
+            $result['messages_moved'] > 0 ? ' · сообщений: '.$result['messages_moved'] : '',
             $assignedTo ? ' · менеджер: ' . $assignedTo : '',
         ));
 
@@ -153,6 +173,18 @@ class SplitDialog extends Component
             ->orderByRaw('sent_at IS NULL, sent_at ASC')
             ->orderBy('id')
             ->get(['id', 'direction', 'from_email', 'from_name', 'subject', 'sent_at', 'mailbox_id']);
+    }
+
+    /** Переписка в мессенджере: реплики клиента и менеджеров. Сама заявка клиента и уведомления бота остаются. */
+    #[Computed]
+    public function chatMessages()
+    {
+        return MessengerMessage::query()
+            ->where('request_id', $this->requestId)
+            ->where(fn ($q) => $q->where(fn ($w) => $w->fromClient())->orWhere(fn ($w) => $w->whereIn('kind', ['manager', 'live'])->whereNull('meta->event')))
+            ->with('author:id,name')
+            ->orderBy('id')
+            ->get();
     }
 
     /**

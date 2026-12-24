@@ -21,6 +21,10 @@ class RequestStateChangeObserver
         if ($to === null || $change->from_status === $change->to_status) {
             return;
         }
+        // Сняли ошибочную отметку: заявка там же, где была, — клиенту сказать нечего.
+        if ($change->event === \App\Services\Request\ManualQuoteMark::EVENT) {
+            return;
+        }
         // Заявку закрыли, а поставщики ещё готовят цены по новой номенклатуре — письмо менеджеру (OpenPriceCollection).
         // Объединена в другую или закрыта как дубль — работа продолжается там.
         if (in_array($to, [RequestStatus::ClosedWon, RequestStatus::ClosedLost], true)

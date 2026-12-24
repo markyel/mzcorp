@@ -2562,6 +2562,15 @@ class Detail extends Component
 
         try {
             $req = $this->request->fresh();
+            // «Вернуть в работу» сразу после ошибочного «КП отправлено» снимает и саму отметку — чип её так и показывал.
+            $marks = app(\App\Services\Request\ManualQuoteMark::class);
+            if ($target === RequestStatus::InProgress && auth()->user() !== null && $req->isAccessibleBy(auth()->user())
+                && $marks->isFresh($req) && $marks->undo($req, auth()->user(), $target)) {
+                $this->reloadRequest();
+                session()->flash('status', 'Статус обновлён: '.$target->label().'. Отметка «КП отправлено» снята.');
+
+                return;
+            }
             // Источник ручного перехода — чтобы спорный случай («я не нажимал»,
             // M-2026-17866) можно было разобрать: офис ходит с одного IP, а лог
             // nginx не знает ни пользователя, ни вызванный метод.
@@ -2580,6 +2589,44 @@ class Detail extends Component
         } catch (\DomainException $e) {
             $this->addError('status', $e->getMessage());
         }
+    }
+
+    /** «КП отправлено» поставили по ошибке, КП и счёта в системе нет: вернуть, как было (ManualQuoteMark). */
+    public function undoQuoteMark(\App\Services\Request\ManualQuoteMark $marks): void
+    {
+        $this->authorizeCardAction();
+        $done = $marks->undo($this->request, auth()->user());
+        $this->reloadRequest();
+        session()->flash('status', $done ? 'Отметка «КП отправлено» снята. Статус: '.$this->request->status->label().'.' : 'Снимать нечего: по заявке уже есть КП или счёт.');
+    }
+
+    /** Сообщение клиента из мессенджера — в позиции заявки (кнопка под сообщением). */
+    #[On('messenger-to-items')]
+    public function messageToItems(int $messageId, \App\Services\Bot\MessengerItemService $service): void
+    {
+        $this->authorizeCardAction();
+        $message = \App\Models\MessengerMessage::query()->where('request_id', $this->request->id)->fromClient()->find($messageId);
+        if ($message === null || $this->request->status->isTerminal()) {
+            return;
+        }
+        // Фото и файлы читаются дольше запроса страницы — в очередь.
+        if ((($message->meta ?? [])['attachments'] ?? []) !== []) {
+            \App\Jobs\Bot\AddMessengerItemsJob::dispatch((int) $this->request->id, [$messageId], true);
+            session()->flash('status', 'Читаю фото и файлы сообщения — позиции появятся через минуту, обновите страницу.');
+
+            return;
+        }
+        $n = count($service->add($this->request, collect([$message]), keepText: true));
+        $this->reloadRequest();
+        session()->flash('status', $n > 0 ? 'Добавлено позиций из сообщения: '.$n.'.' : 'Новых позиций нет: эти детали в заявке уже есть.');
+    }
+
+    /** Менять заявку из карточки: владелец, замещающий, РОП, директор, админ. */
+    private function authorizeCardAction(): void
+    {
+        $user = auth()->user();
+        abort_unless($user && ! $user->hasRole(Role::Secretary->value)
+            && ($this->request->isAccessibleBy($user) || $user->hasAnyRole([Role::HeadOfSales->value, Role::Director->value, Role::Admin->value])), 403);
     }
 
     /**

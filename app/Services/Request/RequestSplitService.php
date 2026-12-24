@@ -5,13 +5,16 @@ namespace App\Services\Request;
 use App\Enums\RequestActivityType;
 use App\Enums\RequestStatus;
 use App\Enums\Role as RoleEnum;
+use App\Jobs\Bot\AddMessengerItemsJob;
 use App\Models\ClarificationBatch;
 use App\Models\EmailMessage;
+use App\Models\MessengerMessage;
 use App\Models\Quotation;
 use App\Models\Request;
 use App\Models\RequestItem;
 use App\Models\RequestStateChange;
 use App\Models\User;
+use App\Services\Bot\MessengerItemService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -35,6 +38,9 @@ use Illuminate\Support\Facades\Log;
  *     его владелец»), либо конкретному менеджеру.
  *   - Аудит в обеих: state_changes `split_into` (исходная) / `split_from` (новая).
  *
+ * Сообщения мессенджера (24.12.2026, MZ2026-06574) выносятся так же, хоть вместе с письмами, хоть одни: новая заявка
+ * остаётся в том же чате клиента. Позиций из них ещё нет — их разбирает AddMessengerItemsJob.
+ *
  * Провенанс позиция → письмо берётся из request_items.source_email_message_id
  * (заполняется парсером + бэкфилл-командой). UI предвыбирает позиции по нему,
  * но фактический набор itemIds приходит из диалога (гибрид — админ может
@@ -55,7 +61,8 @@ class RequestSplitService
      * @param  array<int>  $emailIds  письма исходной заявки, выносимые в новую
      * @param  array<int>  $itemIds   позиции исходной заявки, выносимые в новую
      * @param  'same'|'auto'|'manager'  $assignMode
-     * @return array{new_request_id:int,new_internal_code:string,emails_moved:int,items_moved:int,quotes_moved:int,batches_moved:int,assigned_to:?string}
+     * @param  array<int>  $messageIds  сообщения мессенджера, выносимые в новую
+     * @return array{new_request_id:int,new_internal_code:string,emails_moved:int,messages_moved:int,parsing:bool,items_moved:int,quotes_moved:int,batches_moved:int,assigned_to:?string}
      */
     public function split(
         Request $source,
@@ -64,15 +71,18 @@ class RequestSplitService
         string $assignMode,
         ?int $assignToUserId,
         User $by,
+        array $messageIds = [],
     ): array {
+        $messageIds = array_values(array_unique(array_map('intval', $messageIds)));
         $emailIds = array_values(array_unique(array_map('intval', $emailIds)));
         $itemIds = array_values(array_unique(array_map('intval', $itemIds)));
 
-        $this->validate($source, $emailIds, $itemIds, $by);
+        $this->validate($source, $emailIds, $itemIds, $by, $messageIds);
 
-        $stats = ['emails_moved' => 0, 'items_moved' => 0, 'quotes_moved' => 0, 'batches_moved' => 0];
+        $stats = ['emails_moved' => 0, 'items_moved' => 0, 'quotes_moved' => 0, 'batches_moved' => 0, 'messages_moved' => 0];
+        $toParse = [];
 
-        $newRequest = DB::transaction(function () use ($source, $emailIds, $itemIds, $by, &$stats) {
+        $newRequest = DB::transaction(function () use ($source, $emailIds, $itemIds, $messageIds, $by, &$stats, &$toParse) {
             // Seed новой заявки — самое раннее из выносимых писем.
             $seed = EmailMessage::query()
                 ->whereIn('id', $emailIds)
@@ -90,6 +100,9 @@ class RequestSplitService
                 'organization_id' => $source->organization_id,
                 'subject' => $seed?->subject ?: $source->subject,
             ]);
+            if ($messageIds !== []) {
+                $this->joinChat($source, $new, $emailIds === []);
+            }
 
             // 1. Письма → новая заявка.
             $emailsMoved = EmailMessage::query()
@@ -128,7 +141,9 @@ class RequestSplitService
                 'items_moved' => (int) $itemsMoved,
                 'quotes_moved' => (int) $quotesMoved,
                 'batches_moved' => (int) $batchesMoved,
+                'messages_moved' => count($messageIds),
             ];
+            $toParse = $this->moveMessages($source, $new, $messageIds, $items->modelKeys());
 
             // 5. Аудит в обеих заявках.
             RequestStateChange::create([
@@ -164,6 +179,13 @@ class RequestSplitService
             return $new;
         });
 
+        // Позиции выбраны вручную — разбирать нечего.
+        if ($toParse !== [] && $stats['items_moved'] === 0) {
+            AddMessengerItemsJob::dispatch((int) $newRequest->id, $toParse, $emailIds === []);
+        } else {
+            $toParse = [];
+        }
+
         // 7. Назначение новой заявки (вне транзакции split — assignment-сервисы
         //    сами оборачивают свою запись в транзакцию и шлют async-jobs).
         $assignedTo = $this->assignNewRequest($source, $newRequest, $assignMode, $assignToUserId, $by);
@@ -174,6 +196,7 @@ class RequestSplitService
             'by_user_id' => $by->id,
             'emails' => $emailIds,
             'items' => $itemIds,
+            'messages' => $messageIds,
             'assign_mode' => $assignMode,
             'assigned_to' => $assignedTo,
         ]);
@@ -185,8 +208,49 @@ class RequestSplitService
             'items_moved' => $stats['items_moved'],
             'quotes_moved' => $stats['quotes_moved'],
             'batches_moved' => $stats['batches_moved'],
+            'messages_moved' => $stats['messages_moved'],
+            'parsing' => $toParse !== [],
             'assigned_to' => $assignedTo,
         ];
+    }
+
+    /** Новая заявка — в том же чате клиента; из одних сообщений — заявка мессенджера, с контактами исходной. */
+    private function joinChat(Request $source, Request $new, bool $onlyMessages): void
+    {
+        $chat = $source->messengerChat;
+        $new->forceFill(['messenger_chat_id' => $source->messenger_chat_id, 'client_phone' => $source->client_phone, 'client_company' => $source->client_company]);
+        if ($onlyMessages && $chat !== null) {
+            $company = trim((string) ($source->organization?->name ?: $source->client_company));
+            $new->forceFill(['source' => $chat->channel->value, 'subject' => 'Заявка из '.$chat->channel->label().($company !== '' ? ' — '.$company : '')]);
+        }
+        $new->save();
+        // Дальше клиент пишет уже о новой заявке — бот предложит её первой.
+        if ($chat !== null) {
+            $chat->stateSet('active_request_id', $new->id);
+            $chat->save();
+        }
+    }
+
+    /**
+     * @param  array<int>  $messageIds
+     * @param  array<int>  $movedItemIds
+     * @return array<int> сообщения клиента, которые ещё не позиции
+     */
+    private function moveMessages(Request $source, Request $new, array $messageIds, array $movedItemIds): array
+    {
+        $toParse = [];
+        foreach (MessengerMessage::query()->where('request_id', $source->id)->whereIn('id', $messageIds)->orderBy('id')->get() as $m) {
+            $meta = (array) $m->meta;
+            // Созданные из сообщения позиции, которые остались в исходной, — уже не его.
+            $kept = array_values(array_intersect(MessengerItemService::itemIds($m), $movedItemIds));
+            unset($meta['item_ids']);
+            $m->forceFill(['request_id' => $new->id, 'meta' => ($kept !== [] ? ['item_ids' => $kept] : []) + $meta ?: null])->save();
+            if ($kept === [] && $m->isClientReply()) {
+                $toParse[] = (int) $m->id;
+            }
+        }
+
+        return $toParse;
     }
 
     private function assignNewRequest(Request $source, Request $new, string $assignMode, ?int $assignToUserId, User $by): ?string
@@ -239,8 +303,9 @@ class RequestSplitService
     /**
      * @param  array<int>  $emailIds
      * @param  array<int>  $itemIds
+     * @param  array<int>  $messageIds
      */
-    public function validate(Request $source, array $emailIds, array $itemIds, User $by): void
+    public function validate(Request $source, array $emailIds, array $itemIds, User $by, array $messageIds = []): void
     {
         // Привилегированные (админ/директор/РОП) — любую заявку; менеджер —
         // только свою (доступную) заявку. Зеркалит SplitDialog::ensureAuthorized.
@@ -262,8 +327,12 @@ class RequestSplitService
             ));
         }
 
-        if (empty($emailIds)) {
-            throw new \DomainException('Не выбрано ни одного письма для выноса.');
+        $messages = $messageIds === [] ? collect() : MessengerMessage::query()->where('request_id', $source->id)->whereIn('id', $messageIds)->get();
+        if ($messages->count() !== count($messageIds) || $messages->contains('kind', 'request')) {
+            throw new \DomainException('Некоторые сообщения нельзя вынести: они не из этой заявки или это сама заявка клиента.');
+        }
+        if (empty($emailIds) && ! $messages->contains(fn (MessengerMessage $m) => $m->isClientReply())) {
+            throw new \DomainException('Выберите письмо или сообщение клиента для выноса.');
         }
 
         // Все выбранные письма принадлежат исходной заявке.
@@ -282,7 +351,7 @@ class RequestSplitService
         }
 
         // В исходной должно остаться хотя бы одно письмо.
-        if (count($ownEmailIds) <= count($emailIds)) {
+        if ($emailIds !== [] && count($ownEmailIds) <= count($emailIds)) {
             throw new \DomainException('Нельзя вынести все письма — в исходной заявке должно остаться хотя бы одно.');
         }
 

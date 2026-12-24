@@ -15,6 +15,8 @@ use Livewire\Component;
  */
 class MessengerThread extends Component
 {
+    use Concerns\ActsOnMessengerMessages;
+
     public int $requestId;
 
     #[Computed]

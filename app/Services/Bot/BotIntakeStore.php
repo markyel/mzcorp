@@ -75,8 +75,9 @@ class BotIntakeStore
      * «Письмо»-носитель заявки: текст клиента и все его файлы.
      *
      * @param  list<array{path: string, name: string, mime: ?string, size: int}>  $files
+     * @param  ?string  $key  сообщение переписки, если это не сама заявка: у заявки носителей может быть несколько
      */
-    public function carrier(Request $request, MessengerChat $chat, string $text, array $files): EmailMessage
+    public function carrier(Request $request, MessengerChat $chat, string $text, array $files, ?string $key = null, ?\DateTimeInterface $at = null): EmailMessage
     {
         $message = EmailMessage::create([
             'mailbox_id' => $this->mailbox()->id,
@@ -84,12 +85,12 @@ class BotIntakeStore
             'direction' => MailDirection::Inbound->value,
             'imap_uid' => null,
             'is_draft' => false,
-            'message_id' => 'bot-'.$request->id.'@mzcorp.ru',
+            'message_id' => 'bot-'.$request->id.($key !== null ? '-'.$key : '').'@mzcorp.ru',
             'subject' => (string) $request->subject,
             'from_email' => (string) $chat->email,
             'from_name' => $request->client_name,
             'to_recipients' => [],
-            'sent_at' => now(),
+            'sent_at' => $at ?? now(),
             'body_plain' => $text !== '' ? $text : '(без текста — см. вложения)',
             'headers' => ['x_mylift_bot_request' => $chat->channel->value],
             'related_request_id' => $request->id,

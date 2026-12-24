@@ -2,6 +2,7 @@
     $req = $this->request;
     $chat = $req->messengerChat;
     $channel = $chat?->channel?->label() ?? 'мессенджер';
+    $canSplitMessages = $this->canSplitMessages();
 @endphp
 <div class="ds-card mb-4" wire:poll.30s>
     <div class="ds-card-header">
@@ -53,6 +54,7 @@
                     @elseif($files)
                         <div class="text-[11px] text-fg-3 mt-1">📎 {{ implode(', ', $files) }}</div>
                     @endif
+                    @include('livewire.requests.partials.messenger-message-actions')
                 </div>
             </div>
         @empty

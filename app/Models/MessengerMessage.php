@@ -13,6 +13,8 @@ class MessengerMessage extends Model
     /** Сообщение клиента в переписке по заявке (BotThreadService::fromClient). */
     public const KIND_CLIENT = 'client';
 
+    private const REPLY_KINDS = [self::KIND_CLIENT, 'text'];
+
     protected $fillable = ['messenger_chat_id', 'request_id', 'user_id', 'direction', 'kind', 'text', 'meta', 'read_at', 'emailed_at'];
 
     protected $casts = ['meta' => 'array', 'read_at' => 'datetime', 'emailed_at' => 'datetime'];
@@ -28,6 +30,22 @@ class MessengerMessage extends Model
             ->where('messenger_messages.kind', self::KIND_CLIENT)
             ->whereNull('messenger_messages.read_at')
             ->whereHas('request', fn ($r) => $r->where('assigned_user_id', $managerId));
+    }
+
+    /**
+     * Реплики клиента по заявке — их можно вынести в новую заявку или сделать позициями. Сама заявка из бота (kind
+     * request) и нажатия кнопок — нет. Из живого чата реплика приходит с kind text.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<self>  $q
+     */
+    public function scopeFromClient($q)
+    {
+        return $q->where('direction', 'in')->whereIn('kind', self::REPLY_KINDS);
+    }
+
+    public function isClientReply(): bool
+    {
+        return $this->direction === 'in' && in_array($this->kind, self::REPLY_KINDS, true);
     }
 
     /** Менеджер открыл переписку по заявке — её сообщения прочитаны. */
