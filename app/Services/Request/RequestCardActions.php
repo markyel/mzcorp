@@ -12,7 +12,7 @@ use App\Enums\RequestStatus as S;
  * убрана совсем: менеджер просто присылает счёт. Счёт вручную — на вкладке «Счета».
  * Разрешения — только из RequestStatus::allowedTransitions().
  *
- * Действие: label, call (выражение wire:click), confirm|null, title|null, danger.
+ * Действие: label, icon (x-action-icon), tone (ok | bad | info | calm | ''), call (выражение wire:click), confirm|null, title|null.
  */
 class RequestCardActions
 {
@@ -35,6 +35,8 @@ class RequestCardActions
         return match ($status) {
             // После счёта сделку закрывают в обе стороны одинаково часто.
             S::Invoiced, S::Paid => ['won', 'lost'],
+            // Клиент уже согласился: «КП отправлено» здесь — откат на новое КП, а не следующий шаг.
+            S::AwaitingInvoice => ['lost'],
             default => ['resume', 'reanimate', 'answered', 'quoted', 'ball', 'lost'],
         };
     }
@@ -44,7 +46,7 @@ class RequestCardActions
         $out = [];
         foreach ($keys as $key) {
             if ($this->allowed($key, $status)) {
-                $out[$key] = $this->action($key, $status) + ['confirm' => null, 'title' => null, 'danger' => false];
+                $out[$key] = $this->action($key, $status) + ['confirm' => null, 'title' => null];
             }
         }
 
@@ -76,18 +78,18 @@ class RequestCardActions
         $rollback = in_array($status, [S::Quoted, S::PartiallyQuoted, S::AwaitingInvoice, S::Invoiced], true);
 
         return match ($key) {
-            'work' => ['label' => 'Вернуть в работу', 'call' => "transitionStatus('in_progress')",
+            'work' => ['label' => 'Вернуть в работу', 'icon' => 'back', 'tone' => '', 'call' => "transitionStatus('in_progress')",
                 'confirm' => $rollback ? 'Заявка уйдёт из статуса «'.$status->label().'» в «В работе». Точно?' : null],
-            'answered' => ['label' => 'Клиент ответил', 'call' => "transitionStatus('in_progress')", 'title' => 'Вернуть заявку в статус «В работе»'],
-            'ball' => ['label' => 'Ждём клиента', 'call' => 'ballToClient',
+            'answered' => ['label' => 'Клиент ответил', 'icon' => 'chat', 'tone' => 'info', 'call' => "transitionStatus('in_progress')", 'title' => 'Вернуть заявку в статус «В работе»'],
+            'ball' => ['label' => 'Ждём клиента', 'icon' => 'hourglass', 'tone' => 'info', 'call' => 'ballToClient',
                 'title' => 'Ответа на вопрос, решения по КП или оплаты. Система перечитает последние письма и сама поставит нужный статус и срок'],
-            'quoted' => ['label' => 'КП отправлено', 'call' => "transitionStatus('quoted')", 'title' => 'Отметить вручную, если система не заметила отправленное КП'],
-            'paid' => ['label' => 'Оплачено', 'call' => "transitionStatus('paid')", 'confirm' => 'Отметить заявку оплаченной?'],
-            'won' => ['label' => 'Закрыть: успех', 'call' => "transitionStatus('closed_won')", 'confirm' => 'Закрыть заявку как успешно завершённую?'],
-            'lost' => ['label' => 'Закрыть: потеря', 'call' => "\$dispatch('open-close-lost-dialog')", 'title' => 'С выбором причины', 'danger' => true],
-            'pause' => ['label' => 'Поставить на паузу', 'call' => "\$dispatch('open-pause-dialog')", 'title' => 'До выбранной даты, потом заявка вернётся сама'],
-            'resume' => ['label' => 'Снять с паузы', 'call' => 'resumeFromPause', 'confirm' => 'Снять заявку с паузы прямо сейчас?'],
-            'reanimate' => ['label' => 'Реанимировать', 'call' => 'manualReanimate',
+            'quoted' => ['label' => 'КП отправлено', 'icon' => 'send', 'tone' => 'ok', 'call' => "transitionStatus('quoted')", 'title' => 'Отметить вручную, если система не заметила отправленное КП'],
+            'paid' => ['label' => 'Оплачено', 'icon' => 'money', 'tone' => 'ok', 'call' => "transitionStatus('paid')", 'confirm' => 'Отметить заявку оплаченной?'],
+            'won' => ['label' => 'Закрыть: успех', 'icon' => 'check', 'tone' => 'ok', 'call' => "transitionStatus('closed_won')", 'confirm' => 'Закрыть заявку как успешно завершённую?'],
+            'lost' => ['label' => 'Закрыть: потеря', 'icon' => 'cross', 'tone' => 'bad', 'call' => "\$dispatch('open-close-lost-dialog')", 'title' => 'С выбором причины'],
+            'pause' => ['label' => 'Поставить на паузу', 'icon' => 'pause', 'tone' => 'calm', 'call' => "\$dispatch('open-pause-dialog')", 'title' => 'До выбранной даты, потом заявка вернётся сама'],
+            'resume' => ['label' => 'Снять с паузы', 'icon' => 'play', 'tone' => 'calm', 'call' => 'resumeFromPause', 'confirm' => 'Снять заявку с паузы прямо сейчас?'],
+            'reanimate' => ['label' => 'Реанимировать', 'icon' => 'back', 'tone' => 'info', 'call' => 'manualReanimate',
                 'confirm' => 'Вернуть заявку в работу? Статус сменится на «В работе», менеджер останется тот же.', 'title' => 'Клиент молчал, а потом попросил обновить КП или счёт'],
         };
     }

@@ -39,10 +39,10 @@
             <div class="rh-b">
                 @if($waiting)
                     <button type="button" class="btn btn-sm rh-go" wire:click="applyAllAndProgress" wire:loading.attr="disabled" wire:target="applyAllAndProgress"
-                            wire:confirm="Применить все уточнения ({{ $n }}) и перевести заявку в «В работе»?">Применить и вернуть в работу</button>
+                            wire:confirm="Применить все уточнения ({{ $n }}) и перевести заявку в «В работе»?"><x-action-icon name="tick" />Применить и вернуть в работу</button>
                 @else
                     <button type="button" class="btn btn-sm rh-go" wire:click="applyAllEnrichments" wire:loading.attr="disabled" wire:target="applyAllEnrichments"
-                            wire:confirm="Применить все уточнения ({{ $n }})?">Применить всё</button>
+                            wire:confirm="Применить все уточнения ({{ $n }})?"><x-action-icon name="tick" />Применить всё</button>
                 @endif
                 @if($tab !== 'items')<button type="button" class="btn btn-sm" wire:click="setTab('items')">Открыть позиции</button>@endif
                 <button type="button" class="btn btn-sm" wire:click="hideAiBanner">Скрыть</button>

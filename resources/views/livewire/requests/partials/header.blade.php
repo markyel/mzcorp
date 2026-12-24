@@ -15,8 +15,8 @@
     $delegation = $req->activeDelegations()->with('actingUser:id,name')->first();
     $manualFlag = $req->attention_reason === \App\Enums\AttentionReason::Manual;
     $canFlag = $canManage || $canReassign;
-    // Секретарю флаг не даёт и сервер (Detail::toggleManualAttention).
-    $canAttend = $canFlag && ! auth()->user()?->hasRole('secretary');
+    // Секретарю флаг не даёт и сервер (Detail::toggleManualAttention). На закрытой заявке его можно только снять.
+    $canAttend = $canFlag && ! auth()->user()?->hasRole('secretary') && ($manualFlag || ! $req->status->isTerminal());
     $canMarkReseller = $req->client_email && ($req->isAccessibleBy(auth()->user()) || auth()->user()?->hasRole('manager'));
     $canSeeMail = auth()->user()?->hasAnyRole(['manager', 'head_of_sales', 'admin', 'director']);
     $canMerge = $canFlag && ! in_array($req->status, [RequestStatus::Paused, RequestStatus::ClosedWon, RequestStatus::ClosedLost, RequestStatus::Pending, RequestStatus::Paid], true);
@@ -98,14 +98,14 @@
                 @if($req->client_email)
                     {{-- Контрагенты, скидки, статистика заявок. --}}
                     <span class="relative inline-flex">
-                        <button type="button" class="rh-link" wire:click="toggleClientCard" wire:loading.attr="disabled" wire:target="toggleClientCard" aria-expanded="{{ $clientCardOpen ? 'true' : 'false' }}">Карточка клиента</button>
+                        <button type="button" class="rh-link" wire:click="toggleClientCard" wire:loading.attr="disabled" wire:target="toggleClientCard" aria-expanded="{{ $clientCardOpen ? 'true' : 'false' }}"><x-action-icon name="card" />Карточка клиента</button>
                         @if($clientCardOpen && ($card = $this->clientCard))
                             @include('livewire.requests.partials.client-card', ['card' => $card])
                         @endif
                     </span>
                 @endif
-                @if($canSeeMail)<a class="rh-link" href="{{ route('mail.inbox', ['request' => $req->id]) }}">Письма в «Почте»</a>@endif
-                @if($canMarkReseller)<button type="button" class="rh-link" wire:click="toggleReseller" title="Отметка на адресе клиента, видна во всех его заявках">{{ $this->clientIsReseller ? 'снять «перепродавец»' : 'Пометить перепродавцом' }}</button>@endif
+                @if($canSeeMail)<a class="rh-link" href="{{ route('mail.inbox', ['request' => $req->id]) }}"><x-action-icon name="mail" />Письма в «Почте»</a>@endif
+                @if($canMarkReseller)<button type="button" class="rh-link" wire:click="toggleReseller" title="Отметка на адресе клиента, видна во всех его заявках"><x-action-icon name="tag" />{{ $this->clientIsReseller ? 'снять «перепродавец»' : 'Пометить перепродавцом' }}</button>@endif
             </div>
         </div>
 
@@ -114,10 +114,10 @@
                 @if($req->messenger_chat_id)
                     {{-- Клиент пришёл из мессенджера — пишем ему там же: бот замолкает, окно поверх сайта (BotLiveChatService). --}}
                     <button type="button" class="btn btn-primary" wire:click="$dispatch('take-messenger-live', { requestId: {{ $req->id }} })"
-                            title="Живой чат с клиентом: бот молчит, пока вы ведёте разговор">Написать в {{ $channel ?? 'мессенджер' }}</button>
+                            title="Живой чат с клиентом: бот молчит, пока вы ведёте разговор"><x-action-icon name="chat" />Написать в {{ $channel ?? 'мессенджер' }}</button>
                 @endif
                 {{-- Плавающее окно ответа: вкладка не меняется, можно писать письмо и смотреть «Позиции». --}}
-                <button type="button" class="btn {{ $req->messenger_chat_id ? '' : 'btn-primary' }}" wire:click="composeReply({{ $lastInbound?->id ?: 'null' }})">{{ $req->messenger_chat_id ? 'Письмо' : 'Ответить' }}</button>
+                <button type="button" class="btn {{ $req->messenger_chat_id ? '' : 'btn-primary' }}" wire:click="composeReply({{ $lastInbound?->id ?: 'null' }})"><x-action-icon :name="$req->messenger_chat_id ? 'mail' : 'reply'" />{{ $req->messenger_chat_id ? 'Письмо' : 'Ответить' }}</button>
             </div>
         @endif
     </div>
@@ -128,23 +128,24 @@
             @if($statusActs !== [] || $menuActs !== [] || $canAttend)
                 <div class="rh-set" role="group" aria-label="Статус">
                     @foreach($statusActs as $key => $a)
-                        <button type="button" class="btn btn-sm {{ $a['danger'] ? 'btn-danger' : '' }}" wire:key="act-{{ $req->status->value }}-{{ $key }}" wire:click="{{ $a['call'] }}" wire:loading.attr="disabled" wire:target="transitionStatus,ballToClient,resumeFromPause,manualReanimate"
+                        <button type="button" class="btn {{ $a['tone'] ? 'is-'.$a['tone'] : '' }}" wire:key="act-{{ $req->status->value }}-{{ $key }}" wire:click="{{ $a['call'] }}" wire:loading.attr="disabled" wire:target="transitionStatus,ballToClient,resumeFromPause,manualReanimate"
                                 @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>
+                            <x-action-icon :name="$a['icon']" />
                             @if($key === 'ball')<span wire:loading.remove wire:target="ballToClient">{{ $a['label'] }}</span><span wire:loading wire:target="ballToClient">Читаю переписку…</span>@else{{ $a['label'] }}@endif
                         </button>
                     @endforeach
                     @if($menuActs !== [] || $canAttend)
                         <div class="rh-more" wire:key="menu-{{ $req->status->value }}" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false; $refs.b.focus()">
-                            <button type="button" class="btn btn-sm" x-ref="b" x-on:click="open = ! open" aria-haspopup="true" :aria-expanded="open">{{ $menuActs !== [] ? 'Сменить статус' : 'Ещё' }}
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            <button type="button" class="btn" x-ref="b" x-on:click="open = ! open" aria-haspopup="true" :aria-expanded="open"><x-action-icon name="swap" />{{ $menuActs !== [] ? 'Сменить статус' : 'Ещё' }}
+                                <x-action-icon name="down" size="13" />
                             </button>
                             <div class="rh-menu" x-show="open" x-cloak x-on:click="open = false">
                                 @foreach($menuActs as $key => $a)
-                                    <button type="button" wire:key="menu-act-{{ $key }}" wire:click="{{ $a['call'] }}" @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>{{ $a['label'] }}</button>
+                                    <button type="button" wire:key="menu-act-{{ $key }}" class="{{ $a['tone'] ? 'is-'.$a['tone'] : '' }}" wire:click="{{ $a['call'] }}" @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif><x-action-icon :name="$a['icon']" />{{ $a['label'] }}</button>
                                 @endforeach
                                 @if($canAttend)
                                     @if($menuActs !== [])<hr>@endif
-                                    <button type="button" wire:click="toggleManualAttention" title="Поднять заявку в списке, чтобы не забыть">{{ $manualFlag ? 'Снять флаг внимания' : 'Отметить: требует внимания' }}</button>
+                                    <button type="button" class="is-warn" wire:click="toggleManualAttention" title="Поднять заявку в списке, чтобы не забыть"><x-action-icon name="flag" />{{ $manualFlag ? 'Снять флаг внимания' : 'Отметить: требует внимания' }}</button>
                                 @endif
                             </div>
                         </div>
@@ -153,9 +154,9 @@
             @endif
             @if($canFlag)
                 <div class="rh-set" role="group" aria-label="Заявка">
-                    @if($canReassign)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-reassign-dialog')" title="Передать другому менеджеру">Переподчинить</button>@endif
-                    @if($canMerge)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-merge-dialog')" title="Перенести сюда письма и позиции другой заявки">Объединить</button>@endif
-                    @if($canSplitHere)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем и позиций в отдельную заявку">Разъединить</button>@endif
+                    @if($canReassign)<button type="button" class="btn" wire:click="$dispatch('open-reassign-dialog')" title="Передать другому менеджеру"><x-action-icon name="person" />Переподчинить</button>@endif
+                    @if($canMerge)<button type="button" class="btn" wire:click="$dispatch('open-merge-dialog')" title="Перенести сюда письма и позиции другой заявки"><x-action-icon name="merge" />Объединить</button>@endif
+                    @if($canSplitHere)<button type="button" class="btn" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем и позиций в отдельную заявку"><x-action-icon name="split" />Разъединить</button>@endif
                 </div>
             @endif
         </div>

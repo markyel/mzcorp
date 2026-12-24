@@ -15,9 +15,23 @@
 .rh-acts{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto}
 .rh-bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 28px;padding:10px 20px;border-top:1px solid var(--border-subtle);background:var(--bg-app)}
 .rh-set{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rh .act-i{flex:none}
+.rh .btn .act-i{color:var(--fg-3)}
+.rh .btn-primary .act-i,.rh .rh-go .act-i,.rh-bar [class*="is-"] .act-i{color:inherit}
+.rh-link .act-i{display:inline-block;vertical-align:-2.5px;margin-right:4px}
+.rh-bar .btn{height:30px;padding:0 11px}
+.rh-bar .is-ok{--t:var(--emerald-700);--b:var(--emerald-50);--l:var(--emerald-600)}
+.rh-bar .is-bad{--t:var(--red-700);--b:var(--red-50);--l:var(--red-500)}
+.rh-bar .is-info{--t:var(--sky-700);--b:var(--sky-50);--l:var(--sky-600)}
+.rh-bar .is-calm{--t:var(--violet-700);--b:var(--violet-50);--l:var(--violet-600)}
+.rh-bar .is-warn{--t:var(--amber-700);--b:var(--amber-50);--l:var(--amber-600)}
+.rh-bar .btn[class*="is-"]{color:var(--t);background:var(--b);border-color:color-mix(in oklab,var(--l) 40%,var(--bg-surface))}
+.rh-bar .btn[class*="is-"]:hover:not(:disabled){background:color-mix(in oklab,var(--l) 16%,var(--bg-surface))}
 .rh-more{position:relative}
-.rh-menu{position:absolute;z-index:40;top:calc(100% + 4px);left:0;min-width:230px;padding:4px 0;border:1px solid var(--border);border-radius:6px;background:var(--bg-surface);box-shadow:var(--shadow-md);font-size:13px}
-.rh-menu button{display:block;box-sizing:border-box;width:100%;padding:7px 14px;border:0;background:none;text-align:left;color:var(--fg-1);cursor:pointer}
+.rh-menu{position:absolute;z-index:40;top:calc(100% + 4px);left:0;min-width:250px;padding:4px 0;border:1px solid var(--border);border-radius:6px;background:var(--bg-surface);box-shadow:var(--shadow-md);font-size:13px}
+.rh-menu button{display:flex;align-items:center;gap:9px;box-sizing:border-box;width:100%;padding:7px 14px;border:0;background:none;text-align:left;color:var(--fg-1);cursor:pointer}
+.rh-menu .act-i{color:var(--fg-3)}
+.rh-menu [class*="is-"] .act-i{color:var(--t)}
 .rh-menu button:hover{background:var(--bg-hover)}
 .rh-menu hr{margin:4px 0;border:0;border-top:1px solid var(--border-subtle)}
 .rh-facts{display:flex;flex-wrap:wrap;gap:12px 36px;padding:12px 20px;border-top:1px solid var(--border-subtle)}

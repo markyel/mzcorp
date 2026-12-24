@@ -105,7 +105,7 @@
                 <div class="rh-t">{{ $pp->parsed_name ?: 'Без названия' }}@if($pp->parsed_article), арт. <span class="mono">{{ $pp->parsed_article }}</span>@endif{{ $pp->parsed_brand && ! str_contains(mb_strtolower((string) $pp->parsed_name), mb_strtolower($pp->parsed_brand)) ? ', '.$pp->parsed_brand : '' }}@if($pp->parsed_qty) — {{ $fmtQty($pp->parsed_qty) }} {{ $pp->parsed_unit ?: 'шт.' }}@endif
                     <p>{{ $pp->suggestion_reason ?: 'Система не уверена, что это новая позиция' }}</p></div>
                 <div class="rh-b">
-                    <button type="button" class="btn btn-sm rh-go" wire:click="applyPositionSuggestion({{ $pp->id }})">Добавить в заявку</button>
+                    <button type="button" class="btn btn-sm rh-go" wire:click="applyPositionSuggestion({{ $pp->id }})"><x-action-icon name="plus" />Добавить в заявку</button>
                     <button type="button" class="btn btn-sm" wire:click="rejectPositionSuggestion({{ $pp->id }})">Не добавлять</button>
                 </div>
             </div>
@@ -130,9 +130,9 @@
                 @if($isNew)
                     <button type="button" class="btn btn-sm rh-go" wire:click="applyAiDecision({{ $h->id }})" wire:confirm="Создать ОТДЕЛЬНУЮ новую заявку из этого письма клиента? Текущая заявка не изменится.">Создать новую заявку</button>
                 @elseif($to && in_array($to, $req->status->allowedTransitions(), true))
-                    <button type="button" class="btn btn-sm rh-go" wire:click="applyAiDecision({{ $h->id }})">Применить</button>
+                    <button type="button" class="btn btn-sm rh-go" wire:click="applyAiDecision({{ $h->id }})"><x-action-icon name="tick" />Применить</button>
                 @else
-                    <button type="button" class="btn btn-sm" disabled title="Из текущего статуса перейти нельзя">Применить</button>
+                    <button type="button" class="btn btn-sm" disabled title="Из текущего статуса перейти нельзя"><x-action-icon name="tick" />Применить</button>
                 @endif
                 <button type="button" class="btn btn-sm" wire:click="dismissAiDecision({{ $h->id }})">Скрыть</button>
             </div>

@@ -28,6 +28,9 @@ class RequestCardActionsTest extends TestCase
             $back = in_array($status, [S::Paused, S::ClosedLost], true) || (in_array(S::InProgress, $status->allowedTransitions(), true) && ! in_array($status, [S::New, S::Assigned], true));
             $this->assertCount($back ? 1 : 0, array_intersect(['work', 'answered', 'resume', 'reanimate'], array_keys($all)), $status->value);
             $this->assertSame([], array_intersect_key((new RequestCardActions)->buttons($status), (new RequestCardActions)->menu($status)), $status->value);
+            foreach ($all as $key => $a) {
+                $this->assertStringContainsString('<svg', view('components.action-icon', ['name' => $a['icon'], 'attributes' => new \Illuminate\View\ComponentAttributeBag])->render(), $key);
+            }
             $this->assertStringNotContainsString('awaiting_invoice', json_encode($all), 'просьбу о счёте вручную не отмечают');
         }
     }
@@ -41,6 +44,8 @@ class RequestCardActionsTest extends TestCase
         $this->assertSame(['answered', 'quoted', 'lost'], $b(S::AwaitingClientClarification));
         $this->assertSame(['lost'], $b(S::Quoted));
         $this->assertSame(['work', 'won', 'pause'], $m(S::Quoted));
+        $this->assertSame(['lost'], $b(S::AwaitingInvoice), 'клиент согласился — новое КП уже не следующий шаг');
+        $this->assertContains('quoted', $m(S::AwaitingInvoice));
         $this->assertSame(['won', 'lost'], $b(S::Invoiced));
         $this->assertSame(['work', 'paid', 'pause'], $m(S::Invoiced));
         $this->assertSame(['resume'], $b(S::Paused));
@@ -53,7 +58,7 @@ class RequestCardActionsTest extends TestCase
         $this->assertStringContainsString('Счёт отправлен', $this->all(S::Invoiced)['work']['confirm']);
         $this->assertNull($this->all(S::UnderReview)['work']['confirm']);
         $this->assertNotNull($this->all(S::InProgress)['won']['confirm']);
-        $this->assertTrue($this->all(S::InProgress)['lost']['danger']);
+        $this->assertSame('bad', $this->all(S::InProgress)['lost']['tone']);
         $this->assertStringContainsString('open-close-lost-dialog', $this->all(S::InProgress)['lost']['call'], 'потеря — только с причиной');
     }
 }
