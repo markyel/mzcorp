@@ -26,10 +26,9 @@
         $moq > 1 ? 'мин. партия '.$num($moq) : null,
     ]));
 
-    $open = $dialog === $r['id'];
     $nLetters = $this->threadCounts[$r['id']] ?? null;
 @endphp
-<div wire:key="po-{{ $r['id'] }}" class="pa-offer {{ $open ? 'is-open' : '' }}">
+<div wire:key="po-{{ $r['id'] }}" class="pa-offer">
     <div class="pa-grid pa-row">
         <div class="pa-col" style="opacity: {{ $ignored || $r['stale'] ? .55 : 1 }}">
             <div class="pa-who">
@@ -41,8 +40,8 @@
             </div>
             <span class="pa-meta">{{ $r['at']?->timezone($tz)->format('d.m H:i') }} · {{ \App\Models\QuotePartsOffer::sourceLabel($r['source']) }}</span>
             @if($r['key'])
-                <button type="button" wire:click="openDialog({{ $r['id'] }})" class="pa-link"
-                        title="{{ $r['rfq_remote_id'] ? 'Переписка с поставщиком по запросу '.$r['rfq_tag'] : 'Обращения к поставщику через QuoteParts' }}">{{ $open ? '▾' : '▸' }} {{ $r['rfq_remote_id'] ? 'переписка'.($nLetters ? ' ('.$nLetters.')' : '') : 'обращения' }}</button>
+                <button type="button" wire:click="$dispatch('qp-thread-offer', { offerId: {{ $r['id'] }} })" class="pa-link"
+                        title="{{ $r['rfq_remote_id'] ? 'Переписка с поставщиком по запросу '.$r['rfq_tag'] : 'Обращения к поставщику через QuoteParts' }}">✉ {{ $r['rfq_remote_id'] ? 'переписка'.($nLetters ? ' ('.$nLetters.')' : '') : 'обращения' }}</button>
             @endif
         </div>
 
@@ -189,7 +188,7 @@
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Закупаем здесь</button>
                 @endif
                 @if($r['key'])
-                    <button type="button" wire:click="openDialog({{ $r['id'] }})" class="pa-btn pa-btn-secondary {{ $open ? 'is-on' : '' }}" title="Уточнить у поставщика — переписка по запросу или обращение">
+                    <button type="button" wire:click="$dispatch('qp-thread-offer', { offerId: {{ $r['id'] }} })" class="pa-btn pa-btn-secondary" title="Уточнить у поставщика — переписка по запросу или обращение">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Уточнить</button>
                 @endif
                 <div class="pa-minor">
@@ -210,17 +209,4 @@
             @endif
         </div>
     </div>
-
-    @if($open)
-        <div class="pa-thread">
-            @if($rfq = $this->dialogRfq)
-                @include('livewire.quote-parts._rfq-dialog', ['rfq' => $rfq, 'supplierNames' => app(\App\Services\QuoteParts\QuotePartsRfqService::class)->supplierNames([$rfq]), 'refreshAction' => 'refreshQuotePartsRfq', 'onlySupplier' => $r['key']])
-            @elseif($sup = $this->dialogSupplier)
-                <div class="pa-meta" style="margin-bottom: 6px">Предложение не по запросу ({{ \App\Models\QuotePartsOffer::sourceLabel($r['source']) }}) — уточнить можно обращением к поставщику через QuoteParts.</div>
-                <livewire:suppliers.quote-parts-conversations :supplier="$sup" :key="'po-conv-'.$r['id']" />
-            @else
-                <div class="pa-meta">Поставщик не найден в справочнике — написать ему из mzCorp нельзя.</div>
-            @endif
-        </div>
-    @endif
 </div>

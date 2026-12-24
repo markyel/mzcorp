@@ -345,6 +345,49 @@ class HandmadeOffersTest extends TestCase
         $this->assertSame(['M10001'], $page->allDeclines->pluck('sku')->all());
     }
 
+    /** Запрос закрылся по сроку, а поставщик писал — переписка остаётся на экране (M33034, YuanQi, 24.12.2026). */
+    public function test_the_thread_of_a_lapsed_request_stays_on_the_page_and_opens_in_a_window(): void
+    {
+        $this->sync($this->remote(['id' => 901, 'item_code' => 'M10001', 'supplier' => '00-000006']));
+        QuotePartsRfq::query()->forceCreate(['remote_id' => 71, 'tag' => 'QP-OLD', 'status' => 'closed', 'created_by_user_id' => 11, 'synced_at' => now(), 'snapshot' => ['suppliers' => [
+            ['external_id' => '00-000005', 'sent' => true, 'sent_at' => now()->subDays(6)->toIso8601String(), 'letters' => [['text' => 'Request', 'at' => now()->subDays(6)->toIso8601String()]],
+                'thread' => [['direction' => 'in', 'at' => now()->subDays(4)->toIso8601String(), 'text' => 'About 546-665 USD, please send the nameplate photo']],
+                'lines' => [['code' => 'M10001', 'name' => 'x', 'status' => 'no_answer']]],
+            ['external_id' => '00-000006', 'sent' => true, 'sent_at' => now()->subDays(6)->toIso8601String(), 'lines' => [['code' => 'M10001', 'name' => 'x', 'status' => 'offered']]],
+        ]]]);
+
+        $screen = $this->screen();
+        $row = $screen->instance()->pendingOf('M10001', 'YuanQi');
+        $this->assertTrue($row['lapsed'] && $row['wrote']);
+        $this->assertSame(2, $row['letters']);
+        $this->assertCount(0, $screen->instance()->allPending);
+        $screen->assertSee('писал, цены нет — срок вышел')->assertSee('qp-thread-rfq')->assertDontSee('please send the nameplate');
+
+        Livewire::test(\App\Livewire\QuoteParts\SupplierThread::class)->assertDontSee('Переписка с поставщиком')
+            ->dispatch('qp-thread-rfq', rfqRemoteId: 71, supplierKey: '00-000005', sku: 'M10001')
+            ->assertSet('mode', 'rfq')->assertSee('please send the nameplate')->assertSee('Срок запроса вышел')
+            ->call('close')->assertSet('mode', null)->assertDontSee('please send the nameplate');
+    }
+
+    /** Написали поставщику из окна — предложение ждёт ответа, страница узнаёт об этом событием. */
+    public function test_an_answer_from_the_window_marks_the_offer_as_asked(): void
+    {
+        $offer = $this->sync($this->remote());
+        $this->rfq('M10001', '00-000005', 'offered');
+        DB::table('quoteparts_offers')->update(['rfq_remote_id' => 70]);
+        $this->screen();
+        $this->mock(\App\Services\QuoteParts\QuotePartsClient::class, fn ($m) => $m->shouldReceive('isConfigured')->andReturn(true));
+        $this->mock(\App\Services\QuoteParts\QuotePartsRfqService::class, function ($m) {
+            $m->shouldReceive('answer')->once()->andReturn(new QuotePartsRfq);
+            $m->shouldReceive('supplierNames')->andReturn(collect(['00-000005' => 'YuanQi']));
+            $m->shouldReceive('supplierLanguages')->andReturn(['00-000005' => 'en']);
+        });
+
+        Livewire::test(\App\Livewire\QuoteParts\SupplierThread::class)->dispatch('qp-thread-offer', offerId: $offer->id)->assertSet('mode', 'rfq')
+            ->set('qpAnswers.1.0', 'Photo attached')->call('answerQuotePartsSupplier', 1, 0)->assertDispatched('qp-thread-answered');
+        $this->assertNotNull($offer->fresh()->clarify_asked_at);
+    }
+
     public function test_the_file_for_1c_carries_the_moved_and_the_entered_price_with_the_choice(): void
     {
         [$moved, $entered] = $this->prepareExport();

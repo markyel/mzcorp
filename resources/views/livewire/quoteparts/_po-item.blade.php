@@ -182,33 +182,30 @@
                 <div class="pa-col">
                     <div class="pa-who"><span class="pa-sup">{{ $d['supplier'] }}</span><span class="pa-pill pa-pill-over">отказ</span><span class="pa-pill pa-pill-neutral">письмом</span></div>
                     <span class="pa-meta">{{ $d['at']?->timezone($tz)->format('d.m H:i') }} · {{ $d['email'] }}</span>
-                    @if(! empty($d['inquiry_id']))<button type="button" wire:click="openMailDialog({{ $d['inquiry_id'] }})" class="pa-link">{{ $mailDialog === $d['inquiry_id'] ? '▾' : '▸' }} переписка{{ $d['request_code'] ? ' · '.$d['request_code'] : '' }}</button>@endif
+                    @if(! empty($d['inquiry_id']))<button type="button" wire:click="$dispatch('qp-thread-mail', { inquiryId: {{ (int) $d['inquiry_id'] }}, sku: @js($it['sku']) })" class="pa-link">✉ переписка{{ $d['request_code'] ? ' · '.$d['request_code'] : '' }}</button>@endif
                 </div>
                 <div class="pa-col pa-price"><span class="pa-meta" style="font-size: 13px">цену не дал</span></div>
                 <div class="pa-col"></div>
                 <div class="pa-col">@if($d['reason'])<span class="pa-note">Поставщик: «{{ $d['reason'] }}»</span>@endif</div>
                 <div class="pa-col pa-decide"></div>
             </div>
-            @if(! empty($d['inquiry_id']) && $mailDialog === $d['inquiry_id'])
-                @include('livewire.quoteparts._po-mail-thread', ['inquiryId' => $d['inquiry_id'], 'requestId' => $d['request_id'], 'requestCode' => $d['request_code']])
-            @endif
         </div>
     @endforeach
 
     {{-- Отказы: цены не дал — с причиной; переписка по запросу. --}}
     @foreach($it['declines'] as $d)
-        <div wire:key="po-{{ $d['id'] }}" class="pa-offer {{ $declineDialog === $d['id'] ? 'is-open' : '' }}">
+        <div wire:key="po-{{ $d['id'] }}" class="pa-offer">
             <div class="pa-grid pa-row">
                 <div class="pa-col">
                     <div class="pa-who"><span class="pa-sup">{{ $d['supplier'] }}</span><span class="pa-pill pa-pill-over">отказ</span></div>
                     <span class="pa-meta">{{ $d['at']?->timezone($tz)->format('d.m H:i') }} · отказ</span>
-                    <button type="button" wire:click="openDeclineDialog('{{ $d['id'] }}')" class="pa-link">{{ $declineDialog === $d['id'] ? '▾' : '▸' }} переписка</button>
+                    <button type="button" wire:click="$dispatch('qp-thread-rfq', { rfqRemoteId: {{ (int) $d['rfq_remote_id'] }}, supplierKey: @js($d['key']), sku: @js($it['sku']) })" class="pa-link">✉ переписка</button>
                 </div>
                 <div class="pa-col pa-price"><span class="pa-meta" style="font-size: 13px">цену не дал</span></div>
                 <div class="pa-col"></div>
                 <div class="pa-col">@if($d['reason'])<span class="pa-note">Поставщик: «{{ $d['reason'] }}»</span>@endif</div>
                 <div class="pa-col pa-decide">
-                    <button type="button" wire:click="openDeclineDialog('{{ $d['id'] }}')" class="pa-btn pa-btn-secondary {{ $declineDialog === $d['id'] ? 'is-on' : '' }}" title="Переспросить или уточнить — ответ уйдёт в ветку запроса">
+                    <button type="button" wire:click="$dispatch('qp-thread-rfq', { rfqRemoteId: {{ (int) $d['rfq_remote_id'] }}, supplierKey: @js($d['key']), sku: @js($it['sku']) })" class="pa-btn pa-btn-secondary" title="Переспросить или уточнить — ответ уйдёт в ветку запроса">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Написать</button>
                 </div>
             </div>
@@ -217,15 +214,6 @@
             @foreach(collect($it['offers'])->contains('key', $d['key']) ? [] : ($this->answeredCandidates[$it['sku'].'|'.$d['key']] ?? []) as $ac)
                 @include('livewire.quoteparts._po-candidate', ['c' => $ac['c'], 'rfqRemoteId' => $ac['rfq']])
             @endforeach
-            @if($declineDialog === $d['id'])
-                <div class="pa-thread">
-                    @if($rfq = $this->declineRfq)
-                        @include('livewire.quote-parts._rfq-dialog', ['rfq' => $rfq, 'supplierNames' => app(\App\Services\QuoteParts\QuotePartsRfqService::class)->supplierNames([$rfq]), 'refreshAction' => 'refreshQuotePartsRfq', 'onlySupplier' => $d['key']])
-                    @else
-                        <div class="pa-meta">Запрос не найден.</div>
-                    @endif
-                </div>
-            @endif
         </div>
     @endforeach
 
@@ -235,7 +223,7 @@
             // Строка запроса QuoteParts этого поставщика: переписка (наше письмо видно до ответа) и «Повторить запрос».
             $pr = $this->pendingOf((string) $it['sku'], (string) $w);
         @endphp
-        <div wire:key="po-w-{{ $it['sku'] }}-{{ $loop->index }}" class="pa-offer {{ $pr && $declineDialog === $pr['id'] ? 'is-open' : '' }}">
+        <div wire:key="po-w-{{ $it['sku'] }}-{{ $loop->index }}" class="pa-offer">
             <div class="pa-grid pa-row">
                 <div class="pa-col">
                     @php $pp = $it['postponed'][$w] ?? null; @endphp
@@ -245,6 +233,11 @@
                             <span class="pa-pill pa-pill-attn" title="Поставщик ответил, но разбор не уверен в цене — решите ниже">ответил — цена на проверке</span>
                         @elseif($pp && $pp['until']->isFuture())
                             <span class="pa-pill" style="background: var(--neutral-100); color: var(--fg-2)" title="{{ $pp['note'] }}">отложил до {{ $pp['until']->format('d.m') }}</span>
+                        @elseif($pr && ! empty($pr['lapsed']) && $pr['wrote'])
+                            {{-- Запрос в QuoteParts закрылся по сроку, а разговор с поставщиком шёл (M33034, 24.12.2026). --}}
+                            <span class="pa-pill pa-pill-attn" title="Поставщик писал, но цены не дал, а срок запроса вышел. Ответ в переписку дойдёт, и цена в нём станет предложением.">писал, цены нет — срок вышел</span>
+                        @elseif($pr && ! empty($pr['lapsed']))
+                            <span class="pa-pill pa-pill-neutral" title="Срок запроса вышел, поставщик так и не ответил. Поздний ответ всё равно станет предложением.">не ответил — срок вышел</span>
                         @else
                             <span class="pa-pill pa-pill-attn">ждём ответ</span>
                         @endif
@@ -252,7 +245,7 @@
                     @if($pp && filled($pp['note']))<span class="pa-meta">«{{ $pp['note'] }}»</span>@endif
                     @if($asked = $pr['at'] ?? $it['requested_at'])<span class="pa-meta">запрос {{ $asked->timezone($tz)->format('d.m H:i') }}</span>@endif
                     @if($pr)
-                        <button type="button" wire:click="openDeclineDialog('{{ $pr['id'] }}')" class="pa-link">{{ $declineDialog === $pr['id'] ? '▾' : '▸' }} переписка{{ $pr['letters'] ? ' ('.$pr['letters'].')' : '' }}</button>
+                        <button type="button" wire:click="$dispatch('qp-thread-rfq', { rfqRemoteId: {{ (int) $pr['rfq_remote_id'] }}, supplierKey: @js($pr['key']), sku: @js($it['sku']) })" class="pa-link">✉ переписка{{ $pr['letters'] ? ' ('.$pr['letters'].')' : '' }}</button>
                     @endif
                 </div>
                 <div class="pa-col pa-price"><span class="pa-meta" style="font-size: 13px">—</span></div>
@@ -263,7 +256,7 @@
                     @endif
                 </div>
                 <div class="pa-col pa-decide">
-                    @if($pr && ! ($pp && $pp['until']->isFuture()))
+                    @if($pr && empty($pr['lapsed']) && ! ($pp && $pp['until']->isFuture()))
                         <button type="button" wire:click="remindSupplier('{{ $pr['id'] }}')" wire:loading.attr="disabled" wire:target="remindSupplier('{{ $pr['id'] }}')" class="pa-btn pa-btn-secondary"
                                 title="Отправить поставщику напоминание в ту же переписку — по позициям, на которые он ещё не ответил">
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>Повторить запрос</button>
@@ -274,15 +267,6 @@
             @foreach(($pr['candidates'] ?? []) as $c)
                 @include('livewire.quoteparts._po-candidate', ['c' => $c, 'rfqRemoteId' => $pr['rfq_remote_id']])
             @endforeach
-            @if($pr && $declineDialog === $pr['id'])
-                <div class="pa-thread">
-                    @if($rfq = $this->declineRfq)
-                        @include('livewire.quote-parts._rfq-dialog', ['rfq' => $rfq, 'supplierNames' => app(\App\Services\QuoteParts\QuotePartsRfqService::class)->supplierNames([$rfq]), 'refreshAction' => 'refreshQuotePartsRfq', 'onlySupplier' => $pr['key']])
-                    @else
-                        <div class="pa-meta">Запрос не найден.</div>
-                    @endif
-                </div>
-            @endif
         </div>
     @endforeach
     {{-- Цена поставщика, которого через QuoteParts не спрашивали: с сайта, из другого запроса, дана ранее (24.12.2026). --}}

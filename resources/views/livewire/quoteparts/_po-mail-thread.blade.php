@@ -1,5 +1,4 @@
-{{-- Переписка по запросу обычным письмом — на месте, под строкой (17.11.2026: у QuoteParts открывалась тут же,
-     у писем уводила в заявку). Ожидает $inquiryId, $requestId, $requestCode. Вложения — встроенный просмотрщик. --}}
+{{-- Переписка по запросу обычным письмом — в окне SupplierThread, как у запросов QuoteParts. Ожидает $inquiryId, $requestId, $requestCode. Вложения — встроенный просмотрщик. --}}
 @php $tz = config('app.timezone'); @endphp
 <div wire:key="po-mail-thread-{{ $inquiryId }}" style="margin: 6px 0 10px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface-2);">
     @forelse($this->mailThread as $m)

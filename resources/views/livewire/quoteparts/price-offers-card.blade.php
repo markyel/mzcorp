@@ -46,6 +46,8 @@
         @endif
     @endif
 
+    {{-- Окно переписки с поставщиком — своим компонентом: открытие не пересчитывает страницу. --}}
+    <livewire:quote-parts.supplier-thread wire:key="po-supplier-thread" />
     {{-- Окна «Внести цену поставщика» и «Перенести предложение» — своим компонентом: поиск в них не перерисовывает страницу. --}}
     @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
         <livewire:quote-parts.offer-dialog wire:key="po-offer-dialog" />

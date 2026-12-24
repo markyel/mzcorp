@@ -2,7 +2,6 @@
 
 namespace App\Livewire\QuoteParts;
 
-use App\Livewire\Concerns\AnswersQuotePartsSuppliers;
 use App\Livewire\Concerns\FiltersByRfqAuthor;
 use App\Models\CatalogItem;
 use App\Models\PricePosition;
@@ -22,7 +21,6 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
-use Livewire\WithFileUploads;
 use Throwable;
 
 /**
@@ -37,9 +35,7 @@ use Throwable;
  */
 class PriceOffers extends Component
 {
-    use AnswersQuotePartsSuppliers;
     use FiltersByRfqAuthor;
-    use WithFileUploads;
 
     public const DAYS = [3, 7, 30, 90];
 
@@ -109,56 +105,8 @@ class PriceOffers extends Component
     public bool $toTransfer = false;
 
 
-    /** Открытая переписка по отказу: id строки отказа (declines). */
-    public ?string $declineDialog = null;
-
     /** @var list<int> раскрытые карточки позиций каталога */
     public array $openItems = [];
-
-    /** Предложение, по которому открыт диалог с поставщиком (уточнить цену). */
-    public ?int $dialog = null;
-
-    /** Открытая переписка по запросу обычным письмом (id запроса поставщику) — на месте, а не в заявке. */
-    public ?int $mailDialog = null;
-
-    public function openMailDialog(int $inquiryId): void
-    {
-        if ($this->mailDialog !== $inquiryId) {
-            // Доступ как у заявки запроса: раньше ссылка вела в неё, и там проверялся.
-            $request = \App\Models\SupplierInquiry::query()->find($inquiryId)?->relatedRequest;
-            if ($request !== null && ! $request->isViewableBy(auth()->user())) {
-                $this->dispatch('toast', type: 'error', message: 'Нет доступа к заявке '.$request->internal_code.'.');
-
-                return;
-            }
-        }
-        $this->mailDialog = $this->mailDialog === $inquiryId ? null : $inquiryId;
-        unset($this->mailThread);
-    }
-
-    /**
-     * Письма запроса обычной почтой — наш запрос, напоминания, ответы — от старых к новым (17.11.2026: у предложений
-     * QuoteParts переписка открывалась на месте, у писем уводила в заявку).
-     *
-     * @return Collection<int, \App\Models\EmailMessage>
-     */
-    #[Computed]
-    public function mailThread(): Collection
-    {
-        if ($this->mailDialog === null) {
-            return collect();
-        }
-
-        return \App\Models\EmailMessage::withHistory()->withoutRawSource()
-            ->with('attachments:id,email_message_id,filename,mime_type,is_inline')
-            ->where('supplier_inquiry_id', $this->mailDialog)
-            ->where('is_draft', false)
-            ->orderBy('sent_at')->orderBy('id')
-            ->get()
-            // Копии того же письма в других ящиках — один раз.
-            ->unique(fn ($m) => ($mid = trim((string) $m->message_id)) !== '' ? mb_strtolower($mid) : 'row-'.$m->id)
-            ->values();
-    }
 
     /** Текст письма без цитаты и подписи — коротко, для переписки на месте. */
     public static function mailExcerpt(\App\Models\EmailMessage $m): string
@@ -598,34 +546,6 @@ class PriceOffers extends Component
         $this->dispatch('toast', type: 'success', message: $accept ? 'Учитываем: цена идёт как цена позиции, в выгрузке — с примечанием.' : 'Не учитываем это предложение.');
     }
 
-    /** Диалог с поставщиком по предложению: переписка запроса QuoteParts или обращения. */
-    public function openDialog(int $offerId, QuotePartsRfqService $rfqs): void
-    {
-        $this->dialog = $this->dialog === $offerId ? null : $offerId;
-        if ($this->dialog !== null && ($rfq = $this->dialogRfq) !== null) {
-            try {
-                $rfqs->refresh($rfq);
-            } catch (Throwable) {
-                // Покажем последний снимок.
-            }
-            unset($this->dialogRfq);
-        }
-    }
-
-    /** Переписка с поставщиком по запросу, на который он ответил отказом. */
-    public function openDeclineDialog(string $id, QuotePartsRfqService $rfqs): void
-    {
-        $this->declineDialog = $this->declineDialog === $id ? null : $id;
-        if ($this->declineDialog !== null && ($rfq = $this->declineRfq) !== null) {
-            try {
-                $rfqs->refresh($rfq);
-            } catch (Throwable) {
-                // Покажем последний снимок.
-            }
-            unset($this->declineRfq);
-        }
-    }
-
     /**
      * Цена «на проверке» (разбор в QuoteParts не уверен) — решение менеджера: «Учесть» (с валютой, «это наша позиция»
      * или артикулом аналога) или «Не учитывать». Учтённая становится обычным предложением поставщика.
@@ -701,19 +621,8 @@ class PriceOffers extends Component
             return;
         }
         $this->dispatch('toast', type: 'success', message: 'Запрос повторён: '.$row['supplier'].'.');
-        unset($this->allPending, $this->pendingIndex, $this->windowRfqs, $this->declineRfq);
+        unset($this->allPending, $this->pendingIndex, $this->windowRfqs);
         $this->forget();
-    }
-
-    #[Computed]
-    public function declineRfq(): ?QuotePartsRfq
-    {
-        // Тот же диалог — у отказа и у «ждём ответ» (16.11.2026: видеть отправленное письмо до ответа).
-        $row = $this->declineDialog
-            ? ($this->allDeclines->firstWhere('id', $this->declineDialog) ?? $this->allPending->firstWhere('id', $this->declineDialog))
-            : null;
-
-        return $row ? QuotePartsRfq::query()->where('remote_id', $row['rfq_remote_id'])->first() : null;
     }
 
     /**
@@ -835,16 +744,61 @@ class PriceOffers extends Component
     {
         $aliases = $this->requestAliases;
         $out = [];
-        foreach ($this->allPending as $p) {
+        // Сначала запросы, которые ещё открыты; закрытые — только там, где открытого нет.
+        foreach ($this->allPending->concat($this->lapsedRows()) as $p) {
             foreach (array_unique(array_filter([(string) $p['sku'], (string) ($aliases[$p['sku']]['sku'] ?? '')])) as $sku) {
                 $key = $sku.'|'.$p['supplier'];
-                if (! isset($out[$key]) || (empty($out[$key]['candidates']) && ! empty($p['candidates']))) {
+                if (! isset($out[$key]) || (empty($p['lapsed']) && empty($out[$key]['candidates']) && ! empty($p['candidates']))) {
                     $out[$key] = $p;
                 }
             }
         }
 
         return $out;
+    }
+
+    /**
+     * Строки запросов, срок которых вышел, где поставщик не дал ни цены, ни отказа (QuoteParts закрывает запрос через
+     * два дня после срока ответа). Переписка с ним при этом могла идти: по M33034 YuanQi назвал ориентир и ждал фото,
+     * а с закрытием запроса кнопка «переписка» исчезла (24.12.2026). Где поставщик писал — первыми, дальше по дате запроса.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function lapsedRows(): Collection
+    {
+        $names = $this->supplierNames;
+        $rows = collect();
+        foreach ($this->windowRfqs as $rfq) {
+            foreach ($rfq->snapshot['suppliers'] ?? [] as $s) {
+                $key = (string) ($s['external_id'] ?? '');
+                if ($key === '' || empty($s['sent'])) {
+                    continue;
+                }
+                foreach ($s['lines'] ?? [] as $line) {
+                    $status = $line['status'] ?? '';
+                    if (empty($line['code']) || ! ($status === 'no_answer' || ($rfq->status !== 'open' && in_array($status, ['pending', 'question'], true)))) {
+                        continue;
+                    }
+                    $rows->push([
+                        'id' => 'p'.$rfq->remote_id.'-'.$key.'-'.$line['code'],
+                        'lapsed' => true,
+                        // Писал ли сам (без автоответов): «молчит» и «разговор шёл, цены нет» — разное.
+                        'wrote' => collect($s['thread'] ?? [])->contains(fn ($m) => ($m['direction'] ?? '') === 'in' && empty($m['auto'])),
+                        'at' => ! empty($s['sent_at']) ? \Illuminate\Support\Carbon::parse($s['sent_at']) : $rfq->created_at,
+                        'rfq_remote_id' => $rfq->remote_id,
+                        'sku' => (string) $line['code'],
+                        'supplier' => (string) ($names[$key] ?? $key),
+                        'key' => $key,
+                        'letters' => count($s['letters'] ?? []) + count($s['thread'] ?? []),
+                        'reminders' => (int) ($s['reminders_sent'] ?? 0),
+                        'last_reminder_at' => ! empty($s['last_reminder_at']) ? \Illuminate\Support\Carbon::parse($s['last_reminder_at']) : null,
+                        'candidates' => array_values((array) ($line['candidates'] ?? [])),
+                    ]);
+                }
+            }
+        }
+
+        return $rows->sortBy(fn ($r) => [$r['wrote'] ? 0 : 1, -($r['at']?->getTimestamp() ?? 0)])->values();
     }
 
     /**
@@ -1025,70 +979,12 @@ class PriceOffers extends Component
         return $this->allDeclines->filter(fn ($r) => $r['at'] && $r['at']->gte($since))->values();
     }
 
-    #[Computed]
-    public function dialogOffer(): ?QuotePartsOffer
+    /** Написали поставщику в окне переписки (SupplierThread): предложение ждёт ответа, запрос изменился. */
+    #[On('qp-thread-answered')]
+    public function onThreadAnswered(): void
     {
-        return $this->dialog ? QuotePartsOffer::query()->find($this->dialog) : null;
-    }
-
-    #[Computed]
-    public function dialogRfq(): ?QuotePartsRfq
-    {
-        $remote = $this->dialogOffer?->rfq_remote_id;
-
-        return $remote ? QuotePartsRfq::query()->where('remote_id', $remote)->first() : null;
-    }
-
-    /** Поставщик предложения без запроса — для обращений через QuoteParts. */
-    #[Computed]
-    public function dialogSupplier(): ?\App\Models\Supplier
-    {
-        $key = (string) ($this->dialogOffer?->supplier_key ?? '');
-        [$kind, $id] = array_pad(explode(':', $key, 2), 2, '');
-
-        return match ($kind) {
-            'org' => \App\Models\Supplier::query()->where('supplier_organization_id', (int) $id)->orderByRaw('quoteparts_link_id is null')->orderBy('id')->first(),
-            'sup' => \App\Models\Supplier::query()->find((int) $id),
-            default => null,
-        };
-    }
-
-    public function refreshQuotePartsRfq(int $id, QuotePartsRfqService $rfqs): void
-    {
-        try {
-            $rfqs->refresh(QuotePartsRfq::query()->findOrFail($id));
-        } catch (Throwable $e) {
-            $this->dispatch('toast', type: 'error', message: 'QuoteParts не ответил: '.mb_substr($e->getMessage(), 0, 200));
-        }
-        unset($this->dialogRfq, $this->declineRfq);
-    }
-
-    protected function quotePartsRfqForAnswer(int $id): QuotePartsRfq
-    {
-        return QuotePartsRfq::query()->findOrFail($id);
-    }
-
-    /** Написали поставщику из диалога по предложению — предложение ждёт его ответа. */
-    protected function afterQuotePartsAnswer(): void
-    {
-        $this->markAsked();
-        unset($this->dialogRfq);
-    }
-
-    #[On('quoteparts-conversation-sent')]
-    public function onConversationSent(string $supplierKey = ''): void
-    {
-        if ($this->dialogOffer?->supplier_key === $supplierKey) {
-            $this->markAsked();
-        }
-    }
-
-    private function markAsked(): void
-    {
-        if ($o = $this->dialogOffer) {
-            $o->forceFill(['clarify_asked_at' => now()])->save();
-            unset($this->dialogOffer, $this->rows, $this->readyRows, $this->readyModels, $this->clarifications, $this->readyItems, $this->items, $this->groups);
-        }
+        unset($this->allPending, $this->pendingIndex, $this->allDeclines, $this->windowRfqs, $this->answeredCandidates, $this->readiness, $this->groups);
+        $this->forget();
     }
 
     /**
