@@ -318,7 +318,18 @@ class Index extends Component
     #[Computed]
     public function openQuestionsCount(): int
     {
-        return app(\App\Livewire\QuoteParts\SupplierQuestions::class)->items()->where('open', '>', 0)->count();
+        // Минуту — из кэша, у каждого свой (по умолчанию — его запросы): счётчик в шапке пересчитывался на каждое переключение вкладки, а читает он все
+        // запросы с перепиской (24.12.2026).
+        return (int) \Illuminate\Support\Facades\Cache::remember('qp-open-questions-count-'.auth()->id(), 60,
+            fn () => app(\App\Livewire\QuoteParts\SupplierQuestions::class)->items()->where('open', '>', 0)->count());
+    }
+
+    /** Счётчик вкладки «К актуализации»: на ней самой — по фильтрам, на остальных — все, минуту из кэша. */
+    #[Computed]
+    public function candidatesCount(): int
+    {
+        return $this->tab === 'candidates' ? count($this->candidates)
+            : (int) \Illuminate\Support\Facades\Cache::remember('qp-candidates-count', 60, fn () => count(app(PriceRefreshCandidates::class)->list()));
     }
 
     /**

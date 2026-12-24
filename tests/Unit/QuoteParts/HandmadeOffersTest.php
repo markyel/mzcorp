@@ -315,7 +315,34 @@ class HandmadeOffersTest extends TestCase
         $page = $this->screen()->instance();
 
         $this->assertEqualsCanonicalizing(['M10002', 'M10003'], $page->newItems->pluck('sku')->all());
-        $this->assertEqualsCanonicalizing(['M10002', 'M10003', 'T-ABC123'], (new \ReflectionMethod($page, 'skusWithNewOffer'))->invoke($page, $page->closedPositions));
+        $this->assertEqualsCanonicalizing(['M10002', 'M10003', 'T-ABC123'], $page->skusWithNewOffer);
+    }
+
+    /** Сводки запросов хранятся готовыми: изменился снимок — страница видит новое, прежние не перечитываются. */
+    public function test_the_page_reads_only_the_changed_request_snapshots(): void
+    {
+        $this->rfq('M10001', '00-000005', 'pending');
+        $rfq = QuotePartsRfq::query()->sole();
+        DB::table('quoteparts_rfqs')->update(['updated_at' => '2026-12-24 10:00:00']);
+
+        $page = $this->screen()->instance();
+        $this->assertSame(['M10001'], $page->allPending->pluck('sku')->all());
+        $this->assertSame('YuanQi', $page->pendingOf('M10001', 'YuanQi')['supplier']);
+        $this->assertNull($page->pendingOf('M10001', 'OSS'));
+
+        // Версия строки та же — сводка из хранилища, база не читается.
+        $store = app(\App\Services\QuoteParts\RfqDigestStore::class);
+        DB::enableQueryLog();
+        $this->assertSame('pending', $store->forWindow([$rfq->id => '2026-12-24 10:00:00'])[$rfq->id]['suppliers'][0]['lines'][0]['status']);
+        $this->assertSame([], DB::getQueryLog());
+
+        $snapshot = $rfq->snapshot;
+        $snapshot['suppliers'][0]['lines'][0]['status'] = 'declined';
+        DB::table('quoteparts_rfqs')->update(['snapshot' => json_encode($snapshot), 'updated_at' => '2026-12-24 10:05:00']);
+
+        $page = $this->screen()->instance();
+        $this->assertCount(0, $page->allPending);
+        $this->assertSame(['M10001'], $page->allDeclines->pluck('sku')->all());
     }
 
     public function test_the_file_for_1c_carries_the_moved_and_the_entered_price_with_the_choice(): void

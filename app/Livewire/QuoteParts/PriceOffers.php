@@ -15,7 +15,7 @@ use App\Services\QuoteParts\PriceActualizationService;
 use App\Services\QuoteParts\PriceRefreshReadiness;
 use App\Services\QuoteParts\QuotePartsPriceService;
 use App\Services\QuoteParts\QuotePartsRfqService;
-use App\Services\QuoteParts\RfqSnapshotDigest;
+use App\Services\QuoteParts\RfqDigestStore;
 use Illuminate\Support\Collection;
 use App\Services\QuoteParts\OfferClarifications;
 use Livewire\Attributes\Computed;
@@ -510,7 +510,7 @@ class PriceOffers extends Component
     private function forget(): void
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
-            $this->positions, $this->closedPositions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
+            $this->positions, $this->closedPositions, $this->skusWithNewOffer, $this->repeatOfferIds, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
             $this->handmade, $this->movedOut);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
@@ -654,7 +654,7 @@ class PriceOffers extends Component
             return;
         }
         $this->forget();
-        unset($this->allPending, $this->windowRfqs, $this->answeredCandidates);
+        unset($this->allPending, $this->pendingIndex, $this->windowRfqs, $this->answeredCandidates);
         $this->dispatch('toast', type: 'success', message: $action === 'accept' ? 'Цена учтена — теперь это предложение поставщика.' : 'Цену не учитываем.');
     }
 
@@ -701,7 +701,7 @@ class PriceOffers extends Component
             return;
         }
         $this->dispatch('toast', type: 'success', message: 'Запрос повторён: '.$row['supplier'].'.');
-        unset($this->allPending, $this->windowRfqs, $this->declineRfq);
+        unset($this->allPending, $this->pendingIndex, $this->windowRfqs, $this->declineRfq);
         $this->forget();
     }
 
@@ -814,6 +814,40 @@ class PriceOffers extends Component
     }
 
     /**
+     * Строка ожидания поставщика по позиции: переписка и «Повторить запрос». Запросов несколько — тот, где цена ждёт
+     * проверки. В карточке заявки позиция с T-кодом показана под M-артикулом (requestAliases).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function pendingOf(string $sku, string $supplier): ?array
+    {
+        return $this->pendingIndex[$sku.'|'.$supplier] ?? null;
+    }
+
+    /**
+     * Указатель для pendingOf(): шаблон перебирал все строки ожидания на каждого молчащего поставщика — 0,5 с
+     * страницы (24.12.2026).
+     *
+     * @return array<string, array<string, mixed>> «артикул|поставщик» => строка allPending
+     */
+    #[Computed]
+    public function pendingIndex(): array
+    {
+        $aliases = $this->requestAliases;
+        $out = [];
+        foreach ($this->allPending as $p) {
+            foreach (array_unique(array_filter([(string) $p['sku'], (string) ($aliases[$p['sku']]['sku'] ?? '')])) as $sku) {
+                $key = $sku.'|'.$p['supplier'];
+                if (! isset($out[$key]) || (empty($out[$key]['candidates']) && ! empty($p['candidates']))) {
+                    $out[$key] = $p;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Строкам из снимков запросов (отказы, ожидание) — карточка каталога; поиск — по тем же
      * полям, что у предложений, плюс $extra.
      *
@@ -889,11 +923,17 @@ class PriceOffers extends Component
         return $this->withCatalog($seeds, fn ($r) => [$this->mailBySku[$r['sku']]['offers']->pluck('request_code')->implode(' ')]);
     }
 
-    /** Запросы QuoteParts за окно запросов. */
+    /**
+     * Запросы QuoteParts за окно запросов: простые объекты с полями запроса, заявкой и сводкой снимка без текстов
+     * (RfqSnapshotDigest). Не модели: их ~2 900, и страница перебирает их на каждый щелчок (24.12.2026).
+     *
+     * @return Collection<int, object{id: int, remote_id: ?int, tag: ?string, status: ?string, request_id: ?int, request: ?\App\Models\Request, created_by_user_id: ?int, created_at: ?\Illuminate\Support\Carbon, synced_at: ?\Illuminate\Support\Carbon, snapshot: array<string, mixed>}>
+     */
     #[Computed]
     public function windowRfqs(): Collection
     {
-        return QuotePartsRfq::query()->with('request:id,internal_code,client_name,subject,assigned_user_id', 'request.assignedUser:id,name')
+        $store = app(RfqDigestStore::class);
+        $rfqs = QuotePartsRfq::query()
             ->where(fn ($q) => $q->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
                 // Карточка заявки: её запросы — и старше окна.
                 ->when($this->requestId !== null, fn ($q) => $q->orWhere('request_id', $this->requestId)))
@@ -906,20 +946,22 @@ class PriceOffers extends Component
                     $w->orWhereRaw('snapshot::text like ?', ['%"'.addcslashes((string) $sku, '%_\\').'"%']);
                 }
             }))
-            ->get(['id', 'remote_id', 'tag', 'status', 'request_id', 'created_by_user_id', 'created_at', 'synced_at'])
-            // Снимки — порциями и без текстов (RfqSnapshotDigest): полные за окно не помещались в память
-            // (24.12.2026). Объектом, который модель запоминает: «array» разбирал JSON при каждом обращении,
-            // а снимки читают пять вычислений страницы (30.11.2026).
-            ->each(fn (QuotePartsRfq $r) => $r->mergeCasts(['snapshot' => \Illuminate\Database\Eloquent\Casts\AsArrayObject::class]))
-            ->tap(function (Collection $rfqs) {
-                foreach ($rfqs->chunk(300) as $part) {
-                    $snapshots = \Illuminate\Support\Facades\DB::table('quoteparts_rfqs')->whereIn('id', $part->pluck('id'))->pluck('snapshot', 'id');
-                    foreach ($part as $r) {
-                        $digest = RfqSnapshotDigest::of(json_decode((string) ($snapshots[$r->id] ?? ''), true));
-                        $r->setRawAttributes(['snapshot' => json_encode($digest, JSON_UNESCAPED_UNICODE)] + $r->getAttributes(), true);
-                    }
-                }
-            });
+            ->toBase()->get(['id', 'remote_id', 'tag', 'status', 'request_id', 'created_by_user_id', 'created_at', 'synced_at',
+                \Illuminate\Support\Facades\DB::raw(RfqDigestStore::versionSql().' as version')]);
+
+        $digests = $this->requestId === null
+            ? $store->forWindow($rfqs->pluck('version', 'id')->map(fn ($v) => (string) $v)->all())
+            : $store->read($rfqs->pluck('id')->all());
+        $requests = \App\Models\Request::query()->with('assignedUser:id,name')
+            ->whereIn('id', $rfqs->pluck('request_id')->filter()->unique()->values())
+            ->get(['id', 'internal_code', 'client_name', 'subject', 'assigned_user_id'])->keyBy('id');
+
+        return $rfqs->each(function (object $r) use ($digests, $requests) {
+            $r->snapshot = $digests[$r->id] ?? ['suppliers' => []];
+            $r->request = $r->request_id !== null ? $requests->get($r->request_id) : null;
+            $r->created_at = $r->created_at !== null ? \Illuminate\Support\Carbon::parse($r->created_at) : null;
+            $r->synced_at = $r->synced_at !== null ? \Illuminate\Support\Carbon::parse($r->synced_at) : null;
+        });
     }
 
     /**
@@ -1700,7 +1742,7 @@ class PriceOffers extends Component
         if ($closed->isEmpty()) {
             return collect();
         }
-        $skus = $this->skusWithNewOffer($closed);
+        $skus = $this->skusWithNewOffer;
         if ($skus === []) {
             return collect();
         }
@@ -1718,11 +1760,12 @@ class PriceOffers extends Component
      * моделей: ради нескольких таких позиций страница загружала целиком 3 555 предложений всех 1 963 завершённых —
      * ~86 МБ и 1,7 с (24.12.2026). Повторы и поиск проверяет newItems().
      *
-     * @param  Collection<string, PricePosition>  $closed
      * @return list<string>
      */
-    private function skusWithNewOffer(Collection $closed): array
+    #[Computed]
+    public function skusWithNewOffer(): array
     {
+        $closed = $this->closedPositions;
         $offers = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())
             ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
             ->toBase()->get(['sku', 'catalog_item_id', 'created_at', 'moved_at']);
@@ -1751,12 +1794,12 @@ class PriceOffers extends Component
     public function repeatOfferIds(): array
     {
         $closed = $this->closedPositions;
-        if ($closed->isEmpty()) {
+        if ($closed->isEmpty() || $this->skusWithNewOffer === []) {
             return [];
         }
         $cols = ['id', 'sku', 'supplier_key', 'price', 'currency', 'kind', 'created_at'];
         // Внесённое вручную и перенесённое сюда — не повтор письма: человек добавил его намеренно.
-        $after = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())->whereNull('moved_at')->whereNull('entered_by_user_id')
+        $after = QuotePartsOffer::query()->whereIn('sku', array_values(array_filter($this->skusWithNewOffer, fn ($sku) => $closed->has($sku))))->whereNull('moved_at')->whereNull('entered_by_user_id')
             ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))->get($cols)
             ->filter(fn (QuotePartsOffer $o) => $o->created_at->gt($closed[$o->sku]->closed_at));
         if ($after->isEmpty()) {
@@ -1847,7 +1890,7 @@ class PriceOffers extends Component
         if (! app(PriceActualizationService::class)->reopen((string) ($this->positionOf($sku)?->sku ?? $sku), auth()->user())) {
             return;
         }
-        unset($this->positions, $this->closedPositions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->closedItems, $this->bar);
+        unset($this->positions, $this->closedPositions, $this->skusWithNewOffer, $this->repeatOfferIds, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->closedItems, $this->bar);
         $this->dispatch('toast', type: 'success', message: $sku.': сбор цен снова открыт — позиция вернулась в список.');
     }
 

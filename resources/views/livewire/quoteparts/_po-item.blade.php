@@ -233,10 +233,7 @@
     @foreach(($it['waiting'] ?? []) as $w)
         @php
             // Строка запроса QuoteParts этого поставщика: переписка (наше письмо видно до ответа) и «Повторить запрос».
-            // В карточке заявки позиция с T-кодом показана под M-артикулом (PriceOffers::requestAliases).
-            // Запросов несколько — тот, где цена ждёт проверки.
-            $pr = $this->allPending->filter(fn ($p) => ($p['sku'] === $it['sku'] || ($this->requestAliases[$p['sku']]['sku'] ?? null) === $it['sku']) && $p['supplier'] === $w)
-                ->sortBy(fn ($p) => empty($p['candidates']) ? 1 : 0)->first();
+            $pr = $this->pendingOf((string) $it['sku'], (string) $w);
         @endphp
         <div wire:key="po-w-{{ $it['sku'] }}-{{ $loop->index }}" class="pa-offer {{ $pr && $declineDialog === $pr['id'] ? 'is-open' : '' }}">
             <div class="pa-grid pa-row">

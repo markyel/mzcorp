@@ -3,7 +3,7 @@
     @php
         $counts = $this->poolCounts;
         $tabs = [
-            'candidates' => ['К актуализации', count($this->candidates), null, null],
+            'candidates' => ['К актуализации', $this->candidatesCount, null, null],
             'pool' => ['В QuoteParts', array_sum($counts), ($counts['error'] ?? 0) > 0 ? 'ошибка '.$counts['error'] : (($counts['paused'] ?? 0) > 0 ? 'пауза '.$counts['paused'] : null), ($counts['error'] ?? 0) > 0 ? 'red' : 'attn'],
             'suppliers' => ['Поставщики', $this->invitedGroupsCount, null, null],
             'offers' => ['Актуализация цен', $this->freshOffersCount, null, null],
