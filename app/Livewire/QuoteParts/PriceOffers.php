@@ -1700,13 +1700,44 @@ class PriceOffers extends Component
         if ($closed->isEmpty()) {
             return collect();
         }
-        $rows = $this->query()->whereIn('sku', $closed->keys()->all())
+        $skus = $this->skusWithNewOffer($closed);
+        if ($skus === []) {
+            return collect();
+        }
+        $rows = $this->query()->whereIn('sku', $skus)
             ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
             ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
 
-        return $this->byAuthor($this->itemsFrom($rows, $this->allDeclines->whereIn('sku', $closed->keys()->all()))
+        return $this->byAuthor($this->itemsFrom($rows, $this->allDeclines->whereIn('sku', $skus))
             ->filter(fn ($it) => $it['offers']->contains(fn ($r) => $r['created'] && ($at = $closed->get($it['sku'])?->closed_at) !== null && $r['created']->gt($at) && ! isset($this->repeatOfferIds[$r['id']])))
             ->values());
+    }
+
+    /**
+     * Завершённые позиции, по которым что-то пришло после завершения, — артикулы всех их предложений. Одни даты, без
+     * моделей: ради нескольких таких позиций страница загружала целиком 3 555 предложений всех 1 963 завершённых —
+     * ~86 МБ и 1,7 с (24.12.2026). Повторы и поиск проверяет newItems().
+     *
+     * @param  Collection<string, PricePosition>  $closed
+     * @return list<string>
+     */
+    private function skusWithNewOffer(Collection $closed): array
+    {
+        $offers = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())
+            ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
+            ->toBase()->get(['sku', 'catalog_item_id', 'created_at', 'moved_at']);
+        $cards = CatalogItem::query()->whereIn('id', $offers->pluck('catalog_item_id')->filter()->unique()->values())->toBase()->pluck('sku', 'id');
+        $out = [];
+        // Предложения под кодом T-… и под M-артикулом карточки — одна позиция: берём все её артикулы.
+        foreach ($offers->groupBy(fn ($o) => $o->catalog_item_id !== null ? 'c'.$o->catalog_item_id : 's'.$o->sku) as $group) {
+            $codes = $group->pluck('sku')->push($cards[$group->first()->catalog_item_id ?? 0] ?? null)->filter()->unique();
+            $since = $codes->map(fn ($code) => $closed->get($code)?->closed_at)->filter()->min();
+            if ($since !== null && $group->contains(fn ($o) => \Illuminate\Support\Carbon::parse($o->moved_at ?? $o->created_at)->gt($since))) {
+                array_push($out, ...$codes->all());
+            }
+        }
+
+        return array_values(array_unique(array_map('strval', $out)));
     }
 
     /**

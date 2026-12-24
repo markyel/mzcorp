@@ -298,6 +298,26 @@ class HandmadeOffersTest extends TestCase
         return [$moved, $entered];
     }
 
+    /** Предложения завершённых позиций грузим, только если после завершения что-то пришло (память страницы, 24.12.2026). */
+    public function test_only_finished_positions_with_a_later_offer_come_back(): void
+    {
+        $this->sync($this->remote(['id' => 901, 'item_code' => 'M10001']));
+        $this->sync($this->remote(['id' => 902, 'item_code' => 'M10002']));
+        $this->sync($this->remote(['id' => 903, 'item_code' => 'M10003', 'tiers' => [['min_qty' => 1, 'price' => 9]]]));
+        // M10003: предложение под кодом новой позиции, а завершена она под M-артикулом.
+        DB::table('quoteparts_offers')->where('remote_id', 903)->update(['sku' => 'T-ABC123']);
+        DB::table('quoteparts_offers')->where('remote_id', 901)->update(['created_at' => now()->subDays(5)]);
+        DB::table('quoteparts_offers')->whereIn('remote_id', [902, 903])->update(['created_at' => now()->subHour()]);
+        foreach (['M10001' => 1, 'M10002' => 2, 'M10003' => 3, 'T-ABC123' => 3] as $sku => $cid) {
+            PricePosition::query()->create(['sku' => $sku, 'catalog_item_id' => $cid, 'closed_at' => now()->subDay(), 'closed_by_user_id' => 11]);
+        }
+
+        $page = $this->screen()->instance();
+
+        $this->assertEqualsCanonicalizing(['M10002', 'M10003'], $page->newItems->pluck('sku')->all());
+        $this->assertEqualsCanonicalizing(['M10002', 'M10003', 'T-ABC123'], (new \ReflectionMethod($page, 'skusWithNewOffer'))->invoke($page, $page->closedPositions));
+    }
+
     public function test_the_file_for_1c_carries_the_moved_and_the_entered_price_with_the_choice(): void
     {
         [$moved, $entered] = $this->prepareExport();
