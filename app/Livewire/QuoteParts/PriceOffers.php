@@ -15,6 +15,7 @@ use App\Services\QuoteParts\PriceActualizationService;
 use App\Services\QuoteParts\PriceRefreshReadiness;
 use App\Services\QuoteParts\QuotePartsPriceService;
 use App\Services\QuoteParts\QuotePartsRfqService;
+use App\Services\QuoteParts\RfqSnapshotDigest;
 use Illuminate\Support\Collection;
 use App\Services\QuoteParts\OfferClarifications;
 use Livewire\Attributes\Computed;
@@ -905,10 +906,20 @@ class PriceOffers extends Component
                     $w->orWhereRaw('snapshot::text like ?', ['%"'.addcslashes((string) $sku, '%_\\').'"%']);
                 }
             }))
-            ->get()
-            // Снимок — объектом, который модель запоминает: «array» разбирал JSON при каждом обращении, а снимки
-            // 1 311 запросов читают пять вычислений страницы (30.11.2026).
-            ->each(fn (QuotePartsRfq $r) => $r->mergeCasts(['snapshot' => \Illuminate\Database\Eloquent\Casts\AsArrayObject::class]));
+            ->get(['id', 'remote_id', 'tag', 'status', 'request_id', 'created_by_user_id', 'created_at', 'synced_at'])
+            // Снимки — порциями и без текстов (RfqSnapshotDigest): полные за окно не помещались в память
+            // (24.12.2026). Объектом, который модель запоминает: «array» разбирал JSON при каждом обращении,
+            // а снимки читают пять вычислений страницы (30.11.2026).
+            ->each(fn (QuotePartsRfq $r) => $r->mergeCasts(['snapshot' => \Illuminate\Database\Eloquent\Casts\AsArrayObject::class]))
+            ->tap(function (Collection $rfqs) {
+                foreach ($rfqs->chunk(300) as $part) {
+                    $snapshots = \Illuminate\Support\Facades\DB::table('quoteparts_rfqs')->whereIn('id', $part->pluck('id'))->pluck('snapshot', 'id');
+                    foreach ($part as $r) {
+                        $digest = RfqSnapshotDigest::of(json_decode((string) ($snapshots[$r->id] ?? ''), true));
+                        $r->setRawAttributes(['snapshot' => json_encode($digest, JSON_UNESCAPED_UNICODE)] + $r->getAttributes(), true);
+                    }
+                }
+            });
     }
 
     /**
