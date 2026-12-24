@@ -1497,23 +1497,21 @@ class Detail extends Component
      */
     public function togglePositionExpand(int $itemId): void
     {
-        // До render() позиции ещё не догружены: без отбора в список попали бы удалённые.
-        $this->request->loadMissing($this->cardRelations());
         $open = ! $this->isPositionOpen($itemId);
-        // Раскрыта одна: рабочее место, а не лента. false — единственную позицию свернули сами (сама раскрывается только сначала).
-        $this->expandedPositions = [$itemId => $open];
+        // Раскрыта одна: рабочее место, а не лента.
+        $this->expandedPositions = $open ? [$itemId => true] : [];
     }
 
-    /** Единственная позиция заявки (так — в половине заявок) открыта сразу. */
+    /** Сама не раскрывается ни одна, даже единственная (заказчик 24.12.2026): открывает менеджер. */
     public function isPositionOpen(int $itemId): bool
     {
-        return $this->expandedPositions[$itemId]
-            ?? ($this->expandedPositions === [] && $this->request->items->count() === 1 && $this->request->isAccessibleBy(auth()->user()));
+        return (bool) ($this->expandedPositions[$itemId] ?? false);
     }
 
     /** «Следующая без карточки»: дальше по списку, с конца — сначала; кого ждём (клиента, поставщика) — пропускаем. */
     public function openNextUnlinked(int $afterId, \App\Services\Request\PositionRowState $states): void
     {
+        // До render() позиции ещё не догружены: без отбора в список попали бы удалённые.
         $this->request->loadMissing($this->cardRelations());
         $items = $this->request->items->where('is_active', true)->values();
         $from = $items->search(fn ($i) => $i->id === $afterId);
