@@ -17,7 +17,7 @@
             <table style="width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums">
                 <thead>
                     <tr style="color: var(--fg-2); font-size: 12px">
-                        <th style="text-align: left; padding: 6px 16px; font-weight: 500">Что прислал клиент</th>
+                        <th style="text-align: left; padding: 6px 16px; font-weight: 500; white-space: nowrap">Что прислал клиент</th>
                         @foreach(['Позиций с КП', 'Верно', 'Другая карточка', 'Не подобрала'] as $h)
                             <th style="text-align: right; padding: 6px 12px; font-weight: 500; white-space: nowrap">{{ $h }}</th>
                         @endforeach
@@ -29,7 +29,7 @@
                 <tbody>
                     @foreach($q['kinds'] as $key => $k)
                         <tr wire:key="quality-{{ $key }}" style="border-top: 1px solid var(--border){{ $key === 'total' ? '; font-weight: 600' : '' }}">
-                            <td style="padding: 7px 16px">{{ $k['label'] }}</td>
+                            <td style="padding: 7px 16px; white-space: nowrap">{{ $k['label'] }}</td>
                             <td style="text-align: right; padding: 7px 12px">{{ $k['quoted'] }}</td>
                             <td style="text-align: right; padding: 7px 12px; color: {{ $tone($k['quoted'] > 0 ? (int) round(100 * $k['matched'] / $k['quoted']) : null) }}">{{ $share($k['matched'], $k['quoted']) }}</td>
                             <td style="text-align: right; padding: 7px 12px">{{ $share($k['other'], $k['quoted']) }}</td>
