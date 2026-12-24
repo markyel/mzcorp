@@ -219,6 +219,11 @@ Route::middleware('auth')->group(function () {
             [CorrespondencePdfController::class, 'export'])
             ->name('requests.correspondence.export');
 
+        // Тело письма переписки — документ для iframe карточки заявки (partials/email-body).
+        Route::get('/dashboard/requests/{request}/letters/{letter}/body', [\App\Http\Controllers\RequestLetterController::class, 'show'])
+            ->whereNumber('letter')
+            ->name('requests.letters.body');
+
         Route::get('/attachments/{attachment}', [AttachmentController::class, 'download'])
             ->name('attachments.download');
         // Фото и файлы переписки с клиентом в Telegram/MAX (окно переписки в заявке).

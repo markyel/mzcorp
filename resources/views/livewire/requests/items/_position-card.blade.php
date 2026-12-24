@@ -914,13 +914,9 @@
         <div x-show="catOpen" x-cloak
              class="border-t border-border-subtle px-3 pb-3 pt-1"
              style="background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--sky-500); overflow-x: auto;">
-            @include('livewire.catalog._catalog-item-detail', [
-                'cat' => $ci,
-                'pc' => $this->catalogPriceChangeByCatalogId->get($ci->id),
-                'iqp' => $this->canIqotCatalog ? $this->catalogIqotByCatalogId->get($ci->id) : null,
-                'canIqot' => $this->canIqotCatalog,
-                'allowIqotAnalyze' => false,
-            ])
+            {{-- lazy: карточка грузится, когда её раскрыли. Раньше сервер собирал все карточки сразу — на заявке в
+                 60 позиций это 2 МБ и полсекунды на каждый клик по вкладке (24.12.2026). --}}
+            <livewire:catalog.item-card :catalog-item-id="$ci->id" :key="'item-card-'.$item->id.'-'.$ci->id" lazy />
         </div>
     @endif
 </div>

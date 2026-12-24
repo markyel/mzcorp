@@ -11,14 +11,11 @@ use App\Enums\Role;
 use App\Enums\TwinGround;
 use App\Jobs\Mail\ParseRequestItemsJob;
 use App\Jobs\Mail\SendQueuedDraftJob;
-use App\Livewire\Concerns\RendersEmailBody;
 use App\Models\AiDecision;
 use App\Models\AutoQuoteSnapshot;
 use App\Models\CatalogItem;
-use App\Models\CatalogPriceChange;
 use App\Models\EmailMessage;
 use App\Models\Invoice;
-use App\Models\IqotPosition;
 use App\Models\OutboundQuote;
 use App\Models\Request;
 use App\Models\RequestAssignment;
@@ -158,57 +155,7 @@ class Detail extends Component
             ? $user->thread_sort_order
             : 'asc';
 
-        $this->request = $request->load([
-            'assignedUser:id,name,email,avatar_neutral_path,avatar_won_path,avatar_lost_path',
-            'items' => fn ($q) => $this->applyItemsFilter($q)->withCount('photos')->orderBy('position'),
-            'items.brand:id,name',
-            'items.kbCategory:id,slug,name',
-            'items.imageAttachment:id,email_message_id,filename,mime_type,disk,file_path,size_bytes',
-            // Полный catalogItem — для раскрываемой карточки товара под позицией
-            // (партиал _catalog-item-detail нужен все поля: name_en, price_min,
-            // purchase_price, размеры, articles/brands, description и т.д.).
-            'items.catalogItem',
-            // Варианты на выбор клиенту — строками под позицией (RequestItemVariantService).
-            'items.variants.catalogItem:id,sku,name,brand,brand_article,price,stock_available,lead_time_days,is_price_actual,last_imported_at',
-            // Foundation §6.2 — UI-история вопросов клиенту per item.
-            'items.clarificationQuestions' => fn ($q) => $q->orderByDesc('id'),
-            'items.clarificationQuestions.batch:id,status,sent_at,answered_at,created_by_user_id',
-            'items.clarificationQuestions.batch.createdBy:id,name',
-            'clarificationBatches' => fn ($q) => $q->orderByDesc('id'),
-            'clarificationBatches.createdBy:id,name',
-            'clarificationBatches.questions:id,batch_id,request_item_id,answered_at',
-            'context:id,request_id,analysis_status,equipment_units,llm_model_version,analyzed_at',
-            'emailMessage.attachments:id,email_message_id,filename,size_bytes,mime_type,content_id,is_inline',
-            'emailMessage.mailbox:id,email,name',
-            'assignments' => fn ($q) => $q->orderByDesc('assigned_at'),
-            'assignments.user:id,name',
-            'assignments.assignedBy:id,name',
-            // Phase 1.10 — state-changes для таба «Активность».
-            'stateChanges' => fn ($q) => $q->orderByDesc('created_at'),
-            'stateChanges.byUser:id,name',
-            // Phase 7 — snapshot'ы отправленных КП/счетов. В таб «КП»
-            // загружаем полные item'ы + catalog/request relations для drill-down.
-            // Таб «КП» отображает только КП-документы. Распарсенные
-            // исходящие счета (document_type=outbound_invoice) автоматически
-            // оборачиваются в Invoice (InvoiceService::autoIssueFromOutboundQuote)
-            // и показываются на отдельном табе «Счета» + в /dashboard/invoices.
-            'outboundQuotes' => fn ($q) => $q->where('status', OutboundQuote::STATUS_MATCHED)
-                ->where(function ($qq) {
-                    $qq->whereNull('document_type')
-                        ->orWhere('document_type', '!=', DetectorType::OutboundInvoice->value);
-                })
-                ->orderByDesc('id'),
-            'outboundQuotes.items' => fn ($q) => $q->orderBy('position'),
-            'outboundQuotes.items.catalogItem:id,sku,name,brand,brand_article,price',
-            'outboundQuotes.items.requestItem:id,position,parsed_name,parsed_article,parsed_qty,is_active',
-            'outboundQuotes.attachment:id,email_message_id,filename,mime_type,size_bytes,disk,file_path',
-            // Reverse-side: для chip «📨 в КП» в каждой строке таба «Позиции».
-            // Берём только из matched quote'ов (failed/parsing скрываем).
-            'items.outboundQuoteItems' => fn ($q) => $q->whereHas(
-                'quote',
-                fn ($qq) => $qq->where('status', OutboundQuote::STATUS_MATCHED)
-            ),
-        ]);
+        $this->request = $request->load($this->cardRelations());
 
         // Полный тред: все письма прицепленные к заявке (trigger + reply'и),
         // отсортированы по sent_at для естественной хронологии. NULL sent_at
@@ -315,6 +262,68 @@ class Detail extends Component
                 }
             }
         }
+    }
+
+    /**
+     * Связи заявки, из которых собрана карточка, — с отбором и порядком. Livewire между запросами связи модели не
+     * хранит: после любого клика шаблон дочитывал их по одной строке (вкладка «Позиции» — 888 запросов) и без отбора —
+     * с удалёнными позициями и не разобранными КП. render() догружает их так же, как при открытии (24.12.2026).
+     *
+     * @return array<int|string, mixed>
+     */
+    private function cardRelations(): array
+    {
+        return [
+            'assignedUser:id,name,email,avatar_neutral_path,avatar_won_path,avatar_lost_path',
+            'items' => fn ($q) => $this->applyItemsFilter($q)->withCount('photos')->orderBy('position'),
+            'items.brand:id,name',
+            'items.kbCategory:id,slug,name',
+            'items.imageAttachment:id,email_message_id,filename,mime_type,disk,file_path,size_bytes',
+            // Полный catalogItem — для раскрываемой карточки товара под позицией
+            // (партиал _catalog-item-detail нужен все поля: name_en, price_min,
+            // purchase_price, размеры, articles/brands, description и т.д.).
+            'items.catalogItem',
+            // Варианты на выбор клиенту — строками под позицией (RequestItemVariantService).
+            'items.variants.catalogItem:id,sku,name,brand,brand_article,price,stock_available,lead_time_days,is_price_actual,last_imported_at',
+            // Foundation §6.2 — UI-история вопросов клиенту per item.
+            'items.clarificationQuestions' => fn ($q) => $q->orderByDesc('id'),
+            'items.clarificationQuestions.batch:id,status,sent_at,answered_at,created_by_user_id',
+            'items.clarificationQuestions.batch.createdBy:id,name',
+            'clarificationBatches' => fn ($q) => $q->orderByDesc('id'),
+            'clarificationBatches.createdBy:id,name',
+            'clarificationBatches.questions:id,batch_id,request_item_id,answered_at',
+            'context:id,request_id,analysis_status,equipment_units,llm_model_version,analyzed_at',
+            'emailMessage.attachments:id,email_message_id,filename,size_bytes,mime_type,content_id,is_inline',
+            'emailMessage.mailbox:id,email,name',
+            'assignments' => fn ($q) => $q->orderByDesc('assigned_at'),
+            'assignments.user:id,name',
+            'assignments.assignedBy:id,name',
+            // Phase 1.10 — state-changes для таба «Активность».
+            'stateChanges' => fn ($q) => $q->orderByDesc('created_at'),
+            'stateChanges.byUser:id,name',
+            // Phase 7 — snapshot'ы отправленных КП/счетов. В таб «КП»
+            // загружаем полные item'ы + catalog/request relations для drill-down.
+            // Таб «КП» отображает только КП-документы. Распарсенные
+            // исходящие счета (document_type=outbound_invoice) автоматически
+            // оборачиваются в Invoice (InvoiceService::autoIssueFromOutboundQuote)
+            // и показываются на отдельном табе «Счета» + в /dashboard/invoices.
+            'outboundQuotes' => fn ($q) => $q->where('status', OutboundQuote::STATUS_MATCHED)
+                ->where(function ($qq) {
+                    $qq->whereNull('document_type')
+                        ->orWhere('document_type', '!=', DetectorType::OutboundInvoice->value);
+                })
+                ->orderByDesc('id'),
+            'outboundQuotes.items' => fn ($q) => $q->orderBy('position'),
+            'outboundQuotes.items.catalogItem:id,sku,name,brand,brand_article,price',
+            'outboundQuotes.items.requestItem:id,position,parsed_name,parsed_article,parsed_qty,is_active',
+            'outboundQuotes.attachment:id,email_message_id,filename,mime_type,size_bytes,disk,file_path',
+            // Reverse-side: для chip «📨 в КП» в каждой строке таба «Позиции».
+            // Берём только из matched quote'ов (failed/parsing скрываем).
+            'items.outboundQuoteItems' => fn ($q) => $q->whereHas(
+                'quote',
+                fn ($qq) => $qq->where('status', OutboundQuote::STATUS_MATCHED)
+            ),
+        ];
     }
 
     public function setTab(string $tab): void
@@ -1126,52 +1135,6 @@ class Detail extends Component
         }
     }
 
-    /** Показывать ли IQOT-блок в раскрываемой карточке товара. */
-    #[Computed]
-    public function canIqotCatalog(): bool
-    {
-        return auth()->user()?->hasAnyRole(['head_of_sales', 'director', 'admin']) ?? false;
-    }
-
-    /**
-     * Карта catalog_item_id → последнее изменение цены — для раскрываемой
-     * карточки товара под сматченной позицией (партиал _catalog-item-detail).
-     *
-     * @return Collection<int, CatalogPriceChange>
-     */
-    #[Computed]
-    public function catalogPriceChangeByCatalogId(): Collection
-    {
-        $ids = $this->request->items->pluck('catalog_item_id')->filter()->unique()->all();
-        if ($ids === []) {
-            return collect();
-        }
-
-        return CatalogPriceChange::query()
-            ->whereIn('catalog_item_id', $ids)
-            ->orderByDesc('changed_at')->orderByDesc('id')
-            ->get()->unique('catalog_item_id')->keyBy('catalog_item_id');
-    }
-
-    /**
-     * Карта catalog_item_id → IqotPosition (свежий анализ цен конкурентов).
-     *
-     * @return Collection<int, IqotPosition>
-     */
-    #[Computed]
-    public function catalogIqotByCatalogId(): Collection
-    {
-        if (! $this->canIqotCatalog) {
-            return collect();
-        }
-        $ids = $this->request->items->pluck('catalog_item_id')->filter()->unique()->all();
-        if ($ids === []) {
-            return collect();
-        }
-
-        return IqotPosition::whereIn('catalog_item_id', $ids)->get()->keyBy('catalog_item_id');
-    }
-
     /**
      * Подписи и счётчики для табов. `null` = без счётчика.
      *
@@ -1257,348 +1220,6 @@ class Detail extends Component
     }
 
     /**
-     * Заменить cid:NNN в src/href HTML body на наш inline-роут + свернуть
-     * `<blockquote type="cite">` в `<details>` (по умолчанию закрыт).
-     *
-     * Сворачивание цитат в CRM-треде: иначе при ответе менеджера на письмо
-     * Liftway/корп-системы плашка оригинала разворачивается на пол-экрана
-     * и затрудняет чтение. Auto-resize iframe (ResizeObserver в шаблоне)
-     * подтянет высоту при раскрытии цитаты пользователем.
-     */
-    public function bodyHtmlFor(EmailMessage $email): ?string
-    {
-        if (! $email->body_html) {
-            return null;
-        }
-
-        $messageId = $email->id;
-        // Те же правила, что в App\Livewire\Concerns\RendersEmailBody: cid, на
-        // который в этом письме нет вложения (типовой случай — картинка в
-        // цитате, которую почтовый клиент в ответ не перевкладывает), заменяем
-        // прозрачным пикселем, иначе каждый рендер даёт 404 и битую иконку.
-        $known = RendersEmailBody::knownContentIds($email);
-        $missingPixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-
-        $html = preg_replace_callback(
-            \App\Support\EmailHtml::CID_ATTR_PATTERN,
-            function ($m) use ($messageId, $known, $missingPixel) {
-                [$attr, $q, $cid] = \App\Support\EmailHtml::cidParts($m);
-                if (! isset($known[RendersEmailBody::normalizeContentId($cid)])) {
-                    return strtolower($attr) === 'href'
-                        ? 'href='.$q.'#'.$q.' data-cid-missing="1"'
-                        : 'src='.$q.$missingPixel.$q.' data-cid-missing="1"';
-                }
-
-                $url = route('attachments.inline', [
-                    'emailMessage' => $messageId,
-                    'contentId' => rawurlencode($cid),
-                ]);
-
-                return $attr.'='.$q.$url.$q;
-            },
-            $email->body_html
-        ) ?? $email->body_html;
-
-        return $this->collapseQuotedBlocks(\App\Support\EmailHtml::declareUtf8(\App\Support\EmailHtml::hideLocalImages($html)));
-    }
-
-    /**
-     * Обернуть верхнеуровневые quoted-блоки в `<details>` для сворачивания
-     * цитат в CRM-треде. Вложенные не трогаем — они рендерятся внутри
-     * родительского details.
-     *
-     * Покрываем форматы:
-     *   - `<blockquote type="cite">`  — Apple Mail / iOS Mail / наш MailQuoteBuilder
-     *   - `<blockquote class*="gmail_quote">` — Gmail
-     *   - `<blockquote class*="cite">` — Yandex / некоторые корп-системы
-     *   - `<blockquote>` без атрибутов — общий fallback
-     *   - `<div class*="gmail_quote">`  — Gmail обёртка
-     *   - `<div class*="yahoo_quoted">` — Yahoo
-     *   - Outlook/корп-системы БЕЗ blockquote: блок «From:/Sent:/To:» или
-     *     «От:/Отправлено:/Кому:» (или «--- Original Message ---»), после
-     *     которого оригинал письма идёт обычным текстом до конца.
-     */
-    private function collapseQuotedBlocks(string $html): string
-    {
-        if (stripos($html, '<blockquote') === false
-            && stripos($html, 'gmail_quote') === false
-            && stripos($html, 'yahoo_quoted') === false
-            && preg_match('/(From|От|Von)\s*:/iu', $html) !== 1
-            && stripos($html, 'Original Message') === false
-            && stripos($html, 'Исходное сообщение') === false) {
-            return $html;
-        }
-
-        $previous = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument('1.0', 'UTF-8');
-        // Префикс для UTF-8 + корневой контейнер, чтобы saveHTML мог обойти
-        // только наши дочерние ноды без `<html><body>` обёртки.
-        $wrapped = '<?xml encoding="UTF-8"?><div id="mylift-thread-root">'.$html.'</div>';
-        $loaded = $doc->loadHTML($wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
-        libxml_clear_errors();
-        libxml_use_internal_errors($previous);
-
-        if (! $loaded) {
-            return $html;
-        }
-
-        $xpath = new \DOMXPath($doc);
-
-        // Порядок важен: сначала Outlook-стиль (header + всё после него) —
-        // тогда blockquote-проход пропустит цитаты, уже попавшие внутрь details.
-        $changed = $this->collapseOutlookStyleQuote($doc, $xpath);
-        $changed = $this->collapseBlockquoteNodes($doc, $xpath) || $changed;
-
-        if (! $changed) {
-            return $html;
-        }
-
-        $root = $doc->getElementById('mylift-thread-root');
-        if (! $root) {
-            return $html;
-        }
-
-        $out = '';
-        foreach ($root->childNodes as $child) {
-            $out .= $doc->saveHTML($child);
-        }
-
-        return $out;
-    }
-
-    /**
-     * Outlook-стиль цитирования: `<blockquote>` нет вовсе — реплай-хедер
-     * («From: … Sent: … To: …» / «От: … Отправлено: … Кому: …» /
-     * «--- Original Message ---») и следом оригинал письма обычными
-     * абзацами до конца. Находим ПЕРВЫЙ такой хедер, поднимаемся до уровня,
-     * где перед ним есть собственный контент письма, и сворачиваем узел +
-     * все последующие siblings. Если собственного контента нет (форвард
-     * целиком) — не сворачиваем: читать было бы нечего.
-     */
-    private function collapseOutlookStyleQuote(\DOMDocument $doc, \DOMXPath $xpath): bool
-    {
-        $candidates = $xpath->query(
-            '//p[not(ancestor::blockquote) and not(ancestor::details)]'
-            .' | //div[not(ancestor::blockquote) and not(ancestor::details)]'
-        );
-        if ($candidates === false || $candidates->length === 0) {
-            return false;
-        }
-
-        $header = null;
-        foreach ($candidates as $el) {
-            $text = trim((string) preg_replace('/\s+/u', ' ', $el->textContent ?? ''));
-            if ($text === '' || mb_strlen($text) > 600) {
-                continue;
-            }
-            if ($this->looksLikeReplyHeader($text)) {
-                $header = $el;
-                break; // первый в document order — самая внешняя цитата
-            }
-        }
-        if ($header === null) {
-            return false;
-        }
-
-        // Поднимаемся, пока на уровне нет содержимого ПЕРЕД узлом: хедер часто
-        // завёрнут в div>div>div, а цитируемый текст — sibling внешней обёртки.
-        $node = $header;
-        while ($node->parentNode instanceof \DOMElement
-            && $node->parentNode->getAttribute('id') !== 'mylift-thread-root'
-            && ! $this->hasMeaningfulPrecedingSibling($node)) {
-            $node = $node->parentNode;
-        }
-        if (! $this->hasMeaningfulPrecedingSibling($node)) {
-            return false;
-        }
-
-        $nodes = [$node];
-        for ($n = $node->nextSibling; $n !== null; $n = $n->nextSibling) {
-            $nodes[] = $n;
-        }
-        $this->wrapInDetails($doc, $nodes);
-
-        return true;
-    }
-
-    /** Прежний проход: blockquote + Gmail/Yahoo обёртки. */
-    private function collapseBlockquoteNodes(\DOMDocument $doc, \DOMXPath $xpath): bool
-    {
-        // Расширенный selector: любые top-level blockquote + Gmail/Yahoo div'ы.
-        // ancestor::blockquote / ancestor::details — чтобы не оборачивать
-        // повторно при перерендере (и не трогать цитаты внутри Outlook-details).
-        $nodes = $xpath->query(
-            '//blockquote[not(ancestor::blockquote) and not(ancestor::details)]'
-            .' | //div[contains(@class, "gmail_quote") and not(ancestor::blockquote) and not(ancestor::details)]'
-            .' | //div[contains(@class, "yahoo_quoted") and not(ancestor::blockquote) and not(ancestor::details)]'
-        );
-        if ($nodes === false || $nodes->length === 0) {
-            return false;
-        }
-
-        foreach ($nodes as $bq) {
-            /** @var \DOMElement $bq */
-            // Yandex web UI кладёт attribution-header'ы (Кому: / Тема: /
-            // DATE, NAME <email>:) ПЕРЕД blockquote отдельными div/p
-            // блоками — эти строки логически принадлежат цитате. Затягиваем
-            // в details все «attribution-like» соседи непосредственно
-            // перед blockquote (+ пустые text-nodes и <br>).
-            $attributionNodes = [];
-            $prev = $bq->previousSibling;
-            while ($prev !== null) {
-                if ($this->looksLikeQuoteAttribution($prev)) {
-                    $attributionNodes[] = $prev;
-                    $prev = $prev->previousSibling;
-
-                    continue;
-                }
-                if (($prev->nodeType === XML_TEXT_NODE && trim($prev->textContent) === '')
-                    || ($prev->nodeType === XML_ELEMENT_NODE && strtolower($prev->nodeName) === 'br')
-                ) {
-                    $attributionNodes[] = $prev;
-                    $prev = $prev->previousSibling;
-
-                    continue;
-                }
-                break;
-            }
-
-            $this->wrapInDetails($doc, array_merge(array_reverse($attributionNodes), [$bq]));
-        }
-
-        return true;
-    }
-
-    /**
-     * Завернуть последовательность нод в `<details>` со стандартным summary
-     * «показать цитату». details встаёт на место первой ноды, остальные
-     * переезжают внутрь в исходном порядке.
-     *
-     * @param  array<int, \DOMNode>  $nodes
-     */
-    private function wrapInDetails(\DOMDocument $doc, array $nodes): void
-    {
-        $first = $nodes[0] ?? null;
-        if ($first === null || $first->parentNode === null) {
-            return;
-        }
-
-        $details = $doc->createElement('details');
-        $details->setAttribute('style', 'margin-top:6px;');
-
-        $summary = $doc->createElement('summary', '· · · показать цитату');
-        $summary->setAttribute(
-            'style',
-            'cursor:pointer;list-style:none;font-size:12px;color:#7280a0;'
-            .'user-select:none;padding:2px 0;outline:none;'
-        );
-        $details->appendChild($summary);
-
-        $first->parentNode->replaceChild($details, $first);
-        $details->appendChild($first);
-        foreach (array_slice($nodes, 1) as $node) {
-            $details->appendChild($node);
-        }
-    }
-
-    /**
-     * Похож ли текст на реплай-хедер Outlook/корп-систем: «From:» + минимум
-     * два из полей Sent/To/Subject/Date (или их русские аналоги), либо
-     * разделитель «--- Original Message ---». Порог из двух полей защищает
-     * от ложного срабатывания на «От:» внутри обычного текста письма.
-     */
-    private function looksLikeReplyHeader(string $text): bool
-    {
-        if (preg_match('/^-{2,}\s*(Original Message|Исходное сообщение|Forwarded message|Пересылаемое сообщение|Перенаправленное сообщение)/iu', $text)) {
-            return true;
-        }
-        if (preg_match('/(^|\s)(From|От)\s*:/iu', $text) !== 1) {
-            return false;
-        }
-        $fields = 0;
-        foreach (['/(Sent|Отправлено)\s*:/iu', '/(To|Кому)\s*:/iu', '/(Subject|Тема)\s*:/iu', '/(Date|Дата)\s*:/iu'] as $p) {
-            if (preg_match($p, $text) === 1) {
-                $fields++;
-            }
-        }
-
-        return $fields >= 2;
-    }
-
-    /** Есть ли перед нодой (на её уровне) содержательный контент письма. */
-    private function hasMeaningfulPrecedingSibling(\DOMNode $node): bool
-    {
-        for ($p = $node->previousSibling; $p !== null; $p = $p->previousSibling) {
-            if ($p->nodeType === XML_TEXT_NODE && trim($p->textContent) !== '') {
-                return true;
-            }
-            if ($p->nodeType === XML_ELEMENT_NODE) {
-                if (in_array(strtolower($p->nodeName), ['br', 'hr'], true)) {
-                    continue;
-                }
-                if (trim($p->textContent) !== '') {
-                    return true;
-                }
-                if ($p instanceof \DOMElement && $p->getElementsByTagName('img')->length > 0) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Эвристика: похож ли DOM-нода на attribution-строку перед цитатой?
-     *
-     * Yandex web UI / Outlook / Apple Mail RU кладут перед blockquote
-     * блок с «Кому:», «Тема:», «От:», «DD.MM.YYYY, ..., NAME <email>
-     * написал(а):» или « ---- Original message ----». Эти строки логически
-     * принадлежат цитате, но физически в HTML лежат отдельно.
-     *
-     * Мы их детектим по тексту: если первая непустая строка содержит
-     * один из якорей — считаем attribution.
-     */
-    private function looksLikeQuoteAttribution(\DOMNode $node): bool
-    {
-        if ($node->nodeType !== XML_ELEMENT_NODE) {
-            return false;
-        }
-        $tag = strtolower($node->nodeName);
-        if (! in_array($tag, ['div', 'p', 'span', 'blockquote'], true)) {
-            return false;
-        }
-        $text = trim($node->textContent);
-        if ($text === '' || mb_strlen($text) > 600) {
-            // Слишком длинный — это уже не header, а body соседнего письма.
-            return false;
-        }
-        // Якоря — RU/EN attribution patterns.
-        $patterns = [
-            '/^\s*Кому\s*:/iu',
-            '/^\s*Тема\s*:/iu',
-            '/^\s*От\s*:/iu',
-            '/^\s*Дата\s*:/iu',
-            '/^\s*To\s*:/i',
-            '/^\s*From\s*:/i',
-            '/^\s*Subject\s*:/i',
-            '/^\s*Date\s*:/i',
-            '/-{3,}\s*(Original message|Перенаправленное сообщение|Forwarded message|Пересылаемое сообщение)/iu',
-            // «14.05.2026, 19:43, "Имя" <email> написал(а):»
-            '/\d{1,2}[\.\/]\d{1,2}[\.\/]\d{2,4}.*(написал|wrote)/iu',
-            // «14 мая 2026 г., в 19:43, Имя <email> написал(а):»
-            '/\d{1,2}\s+\p{L}+\s+\d{4}.*(написал|wrote)/iu',
-        ];
-        foreach ($patterns as $p) {
-            if (preg_match($p, $text)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Разбить plain-text письмо на [видимая часть, свёрнутая цитата|null] для
      * треда: цитата = с первой строки-маркера («>»-префикс, реплай-хедер
      * From:/От:, «--- Original Message ---», «…пишет:/wrote:») до конца.
@@ -1640,16 +1261,6 @@ class Detail extends Component
         }
 
         return [$visible, substr($plain, $idx)];
-    }
-
-    /**
-     * Совместимость: legacy-вызов из blade `$this->bodyHtml()` для trigger-email.
-     */
-    public function bodyHtml(): ?string
-    {
-        $email = $this->request->emailMessage;
-
-        return $email ? $this->bodyHtmlFor($email) : null;
     }
 
     /* ---------------- Priority 1 — ручные действия с позициями ---------------- */
@@ -3311,12 +2922,17 @@ class Detail extends Component
 
     public function render()
     {
-        // Livewire при ре-гидратации $this->request между запросами теряет
-        // withCount-агрегаты (photos_count — это атрибут модели, не relation),
-        // из-за чего бейдж «сколько фото» в списке позиций мог не появляться.
-        // Пересчитываем дёшево одним запросом прямо перед рендером.
-        if ($this->request->relationLoaded('items') && $this->request->items->isNotEmpty()) {
+        // Между запросами Livewire теряет связи и withCount-агрегаты (photos_count — бейдж «сколько фото») —
+        // догружаем одним набором, см. cardRelations().
+        $this->request->loadMissing($this->cardRelations());
+        if ($this->request->items->contains(fn ($i) => ! array_key_exists('photos_count', $i->getAttributes()))) {
             $this->request->items->loadCount('photos');
+        }
+        if ($this->thread instanceof \Illuminate\Database\Eloquent\Collection) {
+            $this->thread->loadMissing([
+                'attachments:id,email_message_id,filename,size_bytes,mime_type,content_id,is_inline',
+                'mailbox:id,email,name',
+            ]);
         }
 
         return view('livewire.requests.detail');

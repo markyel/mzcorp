@@ -6,11 +6,8 @@ use App\Models\EmailMessage;
 
 /**
  * Рендер тела письма для CRM-треда: cid: → inline-роут вложений + сворачивание
- * цитат в `<details>` (по умолчанию закрыт). Общий код переписки заявки и
- * переписки с поставщиком — рендерится в sandbox-iframe (srcdoc).
- *
- * ВНИМАНИЕ: копия логики из App\Livewire\Requests\Detail (исторически там).
- * При правке синхронизировать. TODO: Detail тоже перевести на этот трейт.
+ * цитат в `<details>` (по умолчанию закрыт). Общий код почты, переписки заявки
+ * (RequestLetterController) и переписки с поставщиком — рендерится в sandbox-iframe.
  */
 trait RendersEmailBody
 {

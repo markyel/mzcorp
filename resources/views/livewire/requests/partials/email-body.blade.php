@@ -1,26 +1,31 @@
 {{-- Тело письма: sandbox-iframe с оформлением письма или текст с
      сворачиваемой цитатой. Общий для вкладки «Переписка» и блока «Переписка»
      на «Обзоре» — письмо выглядит одинаково (заказчик, 14.10.2026).
-     Параметры: $msg, $html (bodyHtmlFor), $splitQuote (splitPlainQuote). --}}
-                                        @if($html)
-                                            {{-- Письмо рендерится в sandbox-iframe (srcdoc), чтобы <style>-блоки
-                                                 из тела письма не утекали на страницу и не ломали .btn / шрифты CRM.
+     Параметры: $msg, $req, $splitQuote (splitPlainQuote). --}}
+                                        @if($msg->body_html)
+                                            {{-- Письмо — отдельный документ (RequestLetterController): <style> из тела не утекает на
+                                                 страницу и не ломает .btn / шрифты CRM, а сама страница не несёт в себе все письма —
+                                                 с srcdoc карточка весила 6 МБ, и столько же уходило на каждый клик (24.12.2026).
                                                  sandbox без allow-scripts — JS из письма не выполнится.
+
+                                                 loading: сначала письма рядом с экраном, остальные — через пару секунд, чтобы поиск
+                                                 по странице (Ctrl+F) находил и в них.
 
                                                  wire:ignore.self ОБЯЗАТЕЛЕН: высоту ставит fit() в inline style,
                                                  а любой Livewire-морф Detail (открытие окна ответа, смена
-                                                 фильтра…) без него сбрасывал style обратно в height:0 из
-                                                 серверной разметки; load повторно не стреляет → письма
+                                                 фильтра…) без него сбрасывал style обратно к серверной
+                                                 разметке; load повторно не стреляет → письма
                                                  «схлопывались» до заголовков (на маке ResizeObserver не
                                                  спасал — баг-репорт 2026-07-09). Контент письма статичен,
                                                  элемент стабилен по wire:key — игнорировать морф безопасно. --}}
                                             <iframe
                                                 wire:ignore.self
                                                 sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-                                                srcdoc="{{ $html }}"
+                                                src="{{ route('requests.letters.body', ['request' => $req->id, 'letter' => $msg->id, 'v' => $msg->updated_at?->timestamp ?? 1]) }}"
                                                 loading="lazy"
+                                                title="Текст письма"
                                                 class="w-full block border-0 bg-surface"
-                                                style="height: 0"
+                                                style="height: 120px"
                                                 x-data
                                                 x-init="
                                                     const fit = () => {
@@ -37,10 +42,14 @@
                                                             $el.style.height = (h + 4) + 'px';
                                                         } catch (e) {}
                                                     };
-                                                    $el.addEventListener('load', () => {
+                                                    {{-- Письмо из кэша может загрузиться раньше Alpine, тогда load мы не увидим — проверяем
+                                                         сразу. Пустой стартовый about:blank пропускаем; «настроено» — ссылкой на документ. --}}
+                                                    const boot = () => {
                                                         try {
                                                             const doc = $el.contentDocument;
-                                                            if (!doc) return;
+                                                            if (!doc || !doc.body || (doc.URL || '') === 'about:blank' || doc.readyState === 'loading') return;
+                                                            if ($el._mlDoc === doc) { fit(); return; }
+                                                            $el._mlDoc = doc;
                                                             doc.querySelectorAll('a[href]').forEach(a => {
                                                                 a.target = '_blank';
                                                                 a.rel = 'noopener noreferrer';
@@ -54,7 +63,10 @@
                                                             doc.addEventListener('toggle', fit, true);
                                                             fit();
                                                         } catch (e) {}
-                                                    });
+                                                    };
+                                                    $el.addEventListener('load', boot);
+                                                    boot();
+                                                    setTimeout(() => { $el.loading = 'eager'; }, 2500);
                                                 "
                                             ></iframe>
                                         @elseif($msg->body_plain)

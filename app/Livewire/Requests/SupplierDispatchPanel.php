@@ -961,7 +961,7 @@ class SupplierDispatchPanel extends Component
     public function searchResults(): array
     {
         return app(\App\Services\Supplier\SupplierManualSearch::class)
-            ->search($this->supplierSearch, collect($this->supplierOptions())->pluck('id')->map(fn ($v) => (int) $v)->all());
+            ->search($this->supplierSearch, collect($this->supplierOptions)->pluck('id')->map(fn ($v) => (int) $v)->all());
     }
 
     /** Развернуть / свернуть карточку товара с историей поставщиков. */

@@ -1243,8 +1243,9 @@ class Client extends Component
     public function folders(): array
     {
         $out = [];
+        $unread = $this->unreadBadges();
         foreach (MailFolder::ordered() as $f) {
-            $count = $this->folderBadge($f);
+            $count = $this->folderBadge($f, $unread);
             $out[] = [
                 'key' => $f->value,
                 'label' => $f->label(),
@@ -1268,7 +1269,7 @@ class Client extends Component
     {
         $uid = (int) ($this->user()?->id ?? 0);
 
-        return $this->folderQuery(MailFolder::tryFromOrDefault($this->folder))
+        $rows = $this->folderQuery(MailFolder::tryFromOrDefault($this->folder))
             // Узкий select: строка списка = шапка + сниппет, тела не нужны.
             // С `email_messages.*` уезжали body_html/body_plain/raw_source всех
             // 41 письма по SSL с облачной БД — замер на проде 573 мс против
@@ -1299,6 +1300,34 @@ class Client extends Component
             // письма, не в related_request_id (см. MailBotRequestToManagerJob).
             ->selectRaw("CASE WHEN email_messages.detected_artifacts->>'notice_request_id' ~ '^[0-9]+$'
                 THEN (email_messages.detected_artifacts->>'notice_request_id')::bigint END as notice_request_id")
+            ->with('relatedRequest:id,internal_code,status,onec_number')
+            // Только СВОИ метки: набор личный, чужие чипы в строке не нужны.
+            ->with(['labels' => fn ($q) => $q->select('mail_labels.id', 'name', 'color')
+                ->where('mail_labels.owner_user_id', $uid)])
+            ->withCount('attachments')
+            ->orderByRaw('email_messages.sent_at DESC NULLS LAST')
+            ->orderByDesc('email_messages.id')
+            ->limit($this->perPage + 1) // +1 → знаем, есть ли ещё
+            ->get();
+
+        return $this->withListMarks($rows);
+    }
+
+    /**
+     * Скрепка оригинала и стрелка «отвечено» — вторым запросом по уже выбранным письмам. В самом списке PostgreSQL
+     * считал их для всего ящика: перебирал все 340 тыс. исходящих ради 41 строки, 350 мс на каждое обновление почты
+     * (24.12.2026).
+     *
+     * @param  Collection<int, EmailMessage>  $rows
+     * @return Collection<int, EmailMessage>
+     */
+    private function withListMarks(Collection $rows): Collection
+    {
+        if ($rows->isEmpty()) {
+            return $rows;
+        }
+        $marks = EmailMessage::withHistory()->whereIn('email_messages.id', $rows->pluck('id')->all())->toBase()
+            ->select('email_messages.id')
             // Скрепка у копии письма заявки в личном ящике: своих вложений у неё
             // нет, они у оригинала (см. EmailMessage::borrowOriginAttachments).
             ->selectRaw("EXISTS (SELECT 1 FROM email_attachments oa
@@ -1316,15 +1345,13 @@ class Client extends Component
                       AND rp.direction = 'outbound' AND rp.is_draft = false
                       AND NOT EXISTS (SELECT 1 FROM client_notifications_sent cn WHERE cn.outgoing_email_message_id = rp.id))
             )) as is_answered")
-            ->with('relatedRequest:id,internal_code,status,onec_number')
-            // Только СВОИ метки: набор личный, чужие чипы в строке не нужны.
-            ->with(['labels' => fn ($q) => $q->select('mail_labels.id', 'name', 'color')
-                ->where('mail_labels.owner_user_id', $uid)])
-            ->withCount('attachments')
-            ->orderByRaw('email_messages.sent_at DESC NULLS LAST')
-            ->orderByDesc('email_messages.id')
-            ->limit($this->perPage + 1) // +1 → знаем, есть ли ещё
-            ->get();
+            ->get()->keyBy('id');
+
+        return $rows->each(fn (EmailMessage $m) => $m->setRawAttributes([
+            ...$m->getAttributes(),
+            'origin_has_attachments' => (bool) ($marks[$m->id]->origin_has_attachments ?? false),
+            'is_answered' => (bool) ($marks[$m->id]->is_answered ?? false),
+        ], true));
     }
 
     /**
@@ -1446,13 +1473,13 @@ class Client extends Component
      * Базовый запрос по активному ящику + персональный read/flag через leftJoin.
      * НЕ фильтрует is_draft (это делает папка) и НЕ фильтрует направление.
      */
-    private function baseQuery(bool $allMailboxes = false): Builder
+    private function baseQuery(bool $allMailboxes = false, ?int $sourceId = null): Builder
     {
         $mailboxIds = $this->activeMailboxIds($allMailboxes);
 
         return EmailMessage::withHistory()
             ->whereIn('email_messages.mailbox_id', $mailboxIds)
-            ->tap(fn (Builder $q) => $this->hideCopiesWhoseOriginalIsListed($q, $mailboxIds))
+            ->tap(fn (Builder $q) => $this->hideCopiesWhoseOriginalIsListed($q, $mailboxIds, $allMailboxes ? [(int) $this->requestId, (int) $sourceId] : null))
             ->tap(fn (Builder $q) => $this->hideReassignedCopies($q))
             ->tap(fn (Builder $q) => $this->hideGoneFromServer($q, $mailboxIds))
             ->tap(fn (Builder $q) => $this->joinReadState($q, $mailboxIds))
@@ -1543,7 +1570,10 @@ class Client extends Component
     {
         $uid = (int) $this->user()->id;
         $requestMode = $this->requestId && ! $ignoreRequestFilter;
-        $q = $this->baseQuery(allMailboxes: $requestMode);
+        // Плюс письмо-основание: у наследника, созданного из письма в закрытой заявке, оно остаётся за
+        // родителем (MZ2026-03308 ← M-2026-19591) и в «письма заявки» не попадало.
+        $sourceId = $requestMode ? \App\Models\Request::query()->whereKey($this->requestId)->value('email_message_id') : null;
+        $q = $this->baseQuery(allMailboxes: $requestMode, sourceId: $sourceId);
 
         // Фильтр по метке применяется поверх любой папки: метка — это срез,
         // а не место, письмо остаётся лежать там, где лежало.
@@ -1575,9 +1605,6 @@ class Client extends Component
         // доступные. Поиск поверх работает. Бейджи папок в сайдбаре считаются
         // без этого фильтра и по выбранному ящику (ignoreRequestFilter).
         if ($requestMode) {
-            // Плюс письмо-основание: у наследника, созданного из письма в закрытой заявке, оно остаётся за
-            // родителем (MZ2026-03308 ← M-2026-19591) и в «письма заявки» не попадало.
-            $sourceId = \App\Models\Request::query()->whereKey($this->requestId)->value('email_message_id');
             $q->where('email_messages.is_draft', false)
                 ->where(fn ($w) => $w->where('email_messages.related_request_id', $this->requestId)
                     ->when($sourceId, fn ($w2) => $w2->orWhere('email_messages.id', $sourceId)));
@@ -1666,11 +1693,31 @@ class Client extends Component
         });
     }
 
-    /** Бейдж папки: непрочитанные для inbox/без-заявки, иначе общее число. */
-    private function folderBadge(MailFolder $folder): ?int
+    /**
+     * Непрочитанные «Входящих» и «Без заявки» — одним проходом: «Без заявки» это те же входящие без привязки.
+     *
+     * @return array<string, int>
+     */
+    private function unreadBadges(): array
+    {
+        $row = $this->folderQuery(MailFolder::Inbox, ignoreRequestFilter: true)->whereNull('ustate.read_at')->toBase()
+            ->select([
+                \Illuminate\Support\Facades\DB::raw('count(*) as inbox'),
+                \Illuminate\Support\Facades\DB::raw('count(*) filter (where email_messages.related_request_id is null) as without_request'),
+            ])->first();
+
+        return [MailFolder::Inbox->value => (int) $row->inbox, MailFolder::WithoutRequest->value => (int) $row->without_request];
+    }
+
+    /**
+     * Бейдж папки: непрочитанные для inbox/без-заявки, иначе общее число.
+     *
+     * @param  array<string, int>  $unread  unreadBadges()
+     */
+    private function folderBadge(MailFolder $folder, array $unread): ?int
     {
         if ($folder->showsUnread()) {
-            return (clone $this->folderQuery($folder, ignoreRequestFilter: true))->whereNull('ustate.read_at')->count();
+            return $unread[$folder->value];
         }
         if (in_array($folder, [MailFolder::Drafts, MailFolder::Flagged], true)) {
             $n = $this->folderQuery($folder, ignoreRequestFilter: true)->count();
@@ -1767,8 +1814,10 @@ class Client extends Component
      * пользователю ящике — копия остаётся единственным представителем письма.
      *
      * @param  array<int,int>  $mailboxIds
+     * @param  array{0:int, 1:int}|null  $requestScope  режим «письма заявки»: заявка и письмо-основание — копии ищем
+     *                                                  только среди них, а не по всей почте (430 мс → единицы)
      */
-    private function hideCopiesWhoseOriginalIsListed(Builder $q, array $mailboxIds): Builder
+    private function hideCopiesWhoseOriginalIsListed(Builder $q, array $mailboxIds, ?array $requestScope = null): Builder
     {
         // Один ящик: копия и её оригинал (или две копии одного оригинала) в
         // одном ящике невозможны — uniq (mailbox_id, folder, message_id).
@@ -1789,11 +1838,12 @@ class Client extends Component
         // email_messages_cross_mailbox_copy_of_idx (миграция 2026_09_04_120000):
         // предикат `~ '^[0-9]+$'` обязан совпадать с индексом дословно.
         $c = "(c.detected_artifacts->>'cross_mailbox_copy_of')";
+        $scope = $requestScope === null ? '' : 'AND (c.related_request_id = ? OR c.id = ?)';
 
         return $q->whereRaw(
             "email_messages.id NOT IN (
                 SELECT c.id FROM email_messages c
-                WHERE c.mailbox_id IN ({$placeholders})
+                WHERE c.mailbox_id IN ({$placeholders}) {$scope}
                   AND {$c} ~ '^[0-9]+\$'
                   AND (
                       EXISTS (
@@ -1810,7 +1860,7 @@ class Client extends Component
                       )
                   )
             )",
-            array_merge(array_values($mailboxIds), array_values($mailboxIds), array_values($mailboxIds)),
+            array_merge(array_values($mailboxIds), $requestScope ?? [], array_values($mailboxIds), array_values($mailboxIds)),
         );
     }
 

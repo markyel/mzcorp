@@ -43,6 +43,9 @@ class PositionSlotResolver
     /** @var array<int, array<int, IdentificationParameter>> */
     private array $kbParamsCache = [];
 
+    /** @var array<int, Collection<int, \App\Models\EmailAttachment>> вложения писем заявки с разметкой фото */
+    private array $attachmentsCache = [];
+
     /**
      * @return array<int, array{
      *   key: string,
@@ -252,14 +255,10 @@ class PositionSlotResolver
         if (! $requestId) {
             return [];
         }
-        $messageIds = \App\Models\EmailMessage::query()
-            ->where('related_request_id', $requestId)
-            ->pluck('id');
-        if ($messageIds->isEmpty()) {
-            return [];
-        }
-        $attachments = \App\Models\EmailAttachment::query()
-            ->whereIn('email_message_id', $messageIds)
+        $attachments = $this->attachmentsCache[$requestId] ??= \App\Models\EmailAttachment::query()
+            ->whereIn('email_message_id', \App\Models\EmailMessage::query()
+                ->where('related_request_id', $requestId)
+                ->pluck('id'))
             ->whereNotNull('metadata')
             ->get(['id', 'filename', 'metadata']);
 

@@ -114,11 +114,20 @@ class RequestStoryService
         if ($codes === [] || $bySku->isEmpty()) {
             return [];
         }
+        // Снятые карточки — одним запросом на все артикулы: по запросу на артикул карточка заявки с 25 артикулами
+        // открывалась на 1,7 с дольше (24.12.2026). В кодах только буквы и цифры — подстановочных знаков ilike нет.
+        $retiredAll = \App\Models\CatalogItem::query()->where('name', 'ilike', '%ЗАМЕН%')
+            ->where(function ($q) use ($codes) {
+                $q->whereIn('sku', $codes);
+                foreach ($codes as $code) {
+                    $q->orWhereRaw('articles::text ilike ?', ['%'.$code.'%']);
+                }
+            })
+            ->orderBy('id')->get(['id', 'sku', 'name', 'articles']);
         $notes = [];
         foreach ($codes as $code) {
-            $retired = \App\Models\CatalogItem::query()->where('name', 'ilike', '%ЗАМЕН%')
-                ->where(fn ($q) => $q->where('sku', $code)->orWhereRaw('articles::text ilike ?', ['%'.$code.'%']))
-                ->limit(3)->get(['id', 'sku', 'name']);
+            $retired = $retiredAll->filter(fn ($c) => $c->sku === $code
+                || mb_stripos((string) json_encode($c->articles, JSON_UNESCAPED_UNICODE), $code) !== false)->take(3);
             foreach ($retired as $c) {
                 $to = \App\Services\Catalog\CatalogResolutionService::followReplacement($c)->sku;
                 if ($to !== $c->sku && isset($bySku[$to])) {

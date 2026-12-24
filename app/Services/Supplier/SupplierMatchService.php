@@ -49,10 +49,7 @@ class SupplierMatchService
             return collect();
         }
 
-        return Supplier::query()
-            ->whereNotNull('assortment_matrix')
-            ->notArchived() // архивный поставщик не предлагается (07.11.2026)
-            ->get()
+        return $this->matrixSuppliers()
             ->filter(fn (Supplier $s) => $this->matches($s, $brand, $categoryTerms, false))
             ->pipe(fn (Collection $c) => self::representatives($c));
     }
@@ -70,12 +67,26 @@ class SupplierMatchService
             return collect(); // ни бренда, ни категории — подбирать не по чему
         }
 
-        return Supplier::query()
-            ->whereNotNull('assortment_matrix')
-            ->notArchived() // архивный поставщик не предлагается (07.11.2026)
-            ->get()
+        return $this->matrixSuppliers()
             ->filter(fn (Supplier $s) => $this->matches($s, $brand, $categoryTerms, $brandCanonical))
             ->pipe(fn (Collection $c) => self::representatives($c));
+    }
+
+    /** @var Collection<int, Supplier>|null */
+    private ?Collection $matrixSuppliers = null;
+
+    /**
+     * Поставщики с матрицей — один раз на объект: подбор идёт по каждой позиции, и вкладка «Поставщики» заявки на
+     * 60 позиций перечитывала и разбирала весь список для каждой (24.12.2026).
+     *
+     * @return Collection<int, Supplier>
+     */
+    private function matrixSuppliers(): Collection
+    {
+        return $this->matrixSuppliers ??= Supplier::query()
+            ->whereNotNull('assortment_matrix')
+            ->notArchived() // архивный поставщик не предлагается (07.11.2026)
+            ->get();
     }
 
     /**
@@ -300,6 +311,14 @@ class SupplierMatchService
      */
     private function phraseMatch(string $a, string $b): bool
     {
+        return $this->phraseHits[$a."\0".$b] ??= $this->phraseMatches($a, $b);
+    }
+
+    /** @var array<string, bool> одни и те же бренды и категории встречаются у десятков поставщиков */
+    private array $phraseHits = [];
+
+    private function phraseMatches(string $a, string $b): bool
+    {
         if ($a === '' || $b === '') {
             return false;
         }
@@ -344,12 +363,18 @@ class SupplierMatchService
         return $a !== '' && $a === $b;
     }
 
-    private function norm(string $s): string
+    /** @var array<string, string> */
+    private array $normed = [];
+
+    private function norm(string $raw): string
     {
-        $s = mb_strtolower(trim($s));
+        if (isset($this->normed[$raw])) {
+            return $this->normed[$raw];
+        }
+        $s = mb_strtolower(trim($raw));
         $s = preg_replace('/[«»"„“”]/u', '', $s) ?? $s;
         $s = preg_replace('/\s+/u', ' ', $s) ?? $s;
 
-        return trim($s);
+        return $this->normed[$raw] = trim($s);
     }
 }

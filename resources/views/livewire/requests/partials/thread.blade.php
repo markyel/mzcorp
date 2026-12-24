@@ -134,7 +134,7 @@
                         @endif
                     </div>
                     <div class="px-[18px] pb-3.5 pl-[56px] text-[13px] leading-[1.55] text-fg-1">
-                        @include('livewire.requests.partials.email-body', ['msg' => $msg, 'html' => $this->bodyHtmlFor($msg), 'splitQuote' => $splitQuote])
+                        @include('livewire.requests.partials.email-body', ['msg' => $msg, 'req' => $req, 'splitQuote' => $splitQuote])
 
                         @php
                             // Inline-кнопки «↩ Ответить / ↩↩ Ответить всем»
