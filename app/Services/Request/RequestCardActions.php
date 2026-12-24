@@ -36,7 +36,8 @@ class RequestCardActions
             // После счёта сделку закрывают в обе стороны одинаково часто.
             S::Invoiced, S::Paid => ['won', 'lost'],
             // Клиент уже согласился: «КП отправлено» здесь — откат на новое КП, а не следующий шаг.
-            S::AwaitingInvoice => ['lost'],
+            // Отложена — всегда после КП: за 60 дней «КП отправлено» здесь не нажали ни разу.
+            S::AwaitingInvoice, S::PostponedUntil => ['lost'],
             default => ['resume', 'reanimate', 'answered', 'quoted', 'ball', 'lost'],
         };
     }

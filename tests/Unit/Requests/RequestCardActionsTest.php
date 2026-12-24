@@ -46,6 +46,8 @@ class RequestCardActionsTest extends TestCase
         $this->assertSame(['work', 'won', 'pause'], $m(S::Quoted));
         $this->assertSame(['lost'], $b(S::AwaitingInvoice), 'клиент согласился — новое КП уже не следующий шаг');
         $this->assertContains('quoted', $m(S::AwaitingInvoice));
+        $this->assertSame(['lost'], $b(S::PostponedUntil), 'отложена после КП — повторно отмечать КП незачем');
+        $this->assertContains('quoted', $m(S::PostponedUntil));
         $this->assertSame(['won', 'lost'], $b(S::Invoiced));
         $this->assertSame(['work', 'paid', 'pause'], $m(S::Invoiced));
         $this->assertSame(['resume'], $b(S::Paused));
