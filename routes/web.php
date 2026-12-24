@@ -469,12 +469,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard/marketing-blocks', function () {
             return view('admin.marketing-blocks.index');
         })->name('marketing-blocks.index');
-
-        // Картинка блока: превью в админке + показ в треде CRM (в письме — CID).
-        Route::get('/dashboard/marketing-blocks/{block}/image', [MarketingBlockImageController::class, 'show'])
-            ->whereNumber('block')
-            ->name('marketing-blocks.image');
     });
+
+    // Картинка рекламного блока — всем сотрудникам: она стоит в отправленных письмах, а переписку заявки читают
+    // менеджеры, и вместо баннера у них был отказ 403 (24.12.2026). Сами блоки — группа выше.
+    Route::get('/dashboard/marketing-blocks/{block}/image', [MarketingBlockImageController::class, 'show'])
+        ->whereNumber('block')
+        ->name('marketing-blocks.image');
 
     // QuoteParts — передача пула позиций на платформу работы с поставщиками. Открыт всем
     // (23.10.2026, решение заказчика); вход в кабинет поставщика — только директорат и админ (Index::accessLink).
