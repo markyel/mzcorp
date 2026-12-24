@@ -1,4 +1,4 @@
-{{-- Шапка заявки (24.12.2026): кто и что просит, действия одной строкой, сведения, связанные заявки и то, что ждёт решения.
+{{-- Шапка заявки (24.12.2026): кто и что просит, действия одной строкой, сведения, связанные заявки и то, что ждёт решения. Меню нет намеренно: действия должны быть видны.
      $canManage, $canReply, $canReassign, $canSplit, $lastInbound — из detail.blade.php. --}}
 @php
     use App\Enums\MessengerChannel;
@@ -6,8 +6,7 @@
 
     $acts = app(\App\Services\Request\RequestCardActions::class);
     $links = app(\App\Services\Request\RequestCardLinks::class);
-    $nextActs = $canManage || ($canReassign && $req->status === RequestStatus::ClosedLost) ? $acts->next($req->status) : [];
-    $menuActs = $canManage ? $acts->menu($req->status) : [];
+    $statusActs = $canManage || ($canReassign && $req->status === RequestStatus::ClosedLost) ? $acts->buttons($req->status) : [];
 
     $badge = $req->displayedStatusBadge;
     $managerHint = $links->managerHint($this->sticky);
@@ -102,11 +101,13 @@
                         @endif
                     </span>
                 @endif
+                @if($canSeeMail)<a class="rh-link" href="{{ route('mail.inbox', ['request' => $req->id]) }}">Письма в «Почте»</a>@endif
+                @if($canMarkReseller)<button type="button" class="rh-link" wire:click="toggleReseller" title="Отметка на адресе клиента, видна во всех его заявках">{{ $this->clientIsReseller ? 'снять «перепродавец»' : 'Пометить перепродавцом' }}</button>@endif
             </div>
         </div>
 
-        <div class="rh-acts">
-            @if($working && $canReply)
+        @if($working && $canReply)
+            <div class="rh-acts">
                 @if($req->messenger_chat_id)
                     {{-- Клиент пришёл из мессенджера — пишем ему там же: бот замолкает, окно поверх сайта (BotLiveChatService). --}}
                     <button type="button" class="btn btn-primary" wire:click="$dispatch('take-messenger-live', { requestId: {{ $req->id }} })"
@@ -114,23 +115,35 @@
                 @endif
                 {{-- Плавающее окно ответа: вкладка не меняется, можно писать письмо и смотреть «Позиции». --}}
                 <button type="button" class="btn {{ $req->messenger_chat_id ? '' : 'btn-primary' }}" wire:click="composeReply({{ $lastInbound?->id ?: 'null' }})">{{ $req->messenger_chat_id ? 'Письмо' : 'Ответить' }}</button>
-            @endif
+            </div>
+        @endif
+    </div>
 
-            @foreach($nextActs as $key => $a)
-                <button type="button" class="btn" wire:key="next-{{ $key }}" wire:click="{{ $a['call'] }}" wire:loading.attr="disabled" wire:target="transitionStatus,ballToClient,resumeFromPause,manualReanimate"
-                        @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>
-                    @if($key === 'ball')<span wire:loading.remove wire:target="ballToClient">{{ $a['label'] }}</span><span wire:loading wire:target="ballToClient">Читаю переписку…</span>@else{{ $a['label'] }}@endif
-                </button>
-            @endforeach
-
-            @if($menuActs !== [])
-                @include('livewire.requests.partials.header-menu', ['menuLabel' => 'Статус', 'menuKey' => 'status-'.$req->status->value, 'menuBody' => 'status'])
+    {{-- Все действия на виду: слева — статус, справа — что сделать с самой заявкой. --}}
+    @if($statusActs !== [] || $canFlag)
+        <div class="rh-bar">
+            @if($statusActs !== [])
+                <div class="rh-set" role="group" aria-label="Статус">
+                    <span class="rh-l">Сменить статус</span>
+                    @foreach($statusActs as $key => $a)
+                        <button type="button" class="btn btn-sm {{ $a['danger'] ? 'btn-danger' : '' }}" wire:key="act-{{ $req->status->value }}-{{ $key }}" wire:click="{{ $a['call'] }}" wire:loading.attr="disabled" wire:target="transitionStatus,ballToClient,resumeFromPause,manualReanimate"
+                                @if($a['confirm']) wire:confirm="{{ $a['confirm'] }}" @endif @if($a['title']) title="{{ $a['title'] }}" @endif>
+                            @if($key === 'ball')<span wire:loading.remove wire:target="ballToClient">{{ $a['label'] }}</span><span wire:loading wire:target="ballToClient">Читаю переписку…</span>@else{{ $a['label'] }}@endif
+                        </button>
+                    @endforeach
+                </div>
             @endif
-            @if($canFlag || $canMarkReseller || $canSeeMail)
-                @include('livewire.requests.partials.header-menu', ['menuLabel' => 'Ещё', 'menuKey' => 'more', 'menuBody' => 'more'])
+            @if($canFlag)
+                <div class="rh-set" role="group" aria-label="Заявка">
+                    <span class="rh-l">Заявка</span>
+                    @if($canReassign)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-reassign-dialog')" title="Передать другому менеджеру">Переподчинить</button>@endif
+                    @if($canMerge)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-merge-dialog')" title="Перенести сюда письма и позиции другой заявки">Объединить</button>@endif
+                    @if($canSplitHere)<button type="button" class="btn btn-sm" wire:click="$dispatch('open-split-dialog')" title="Вынести часть писем и позиций в отдельную заявку">Разъединить</button>@endif
+                    <button type="button" class="btn btn-sm" wire:click="toggleManualAttention" title="Поднять заявку в списке, чтобы не забыть">{{ $manualFlag ? 'Снять внимание' : 'Требует внимания' }}</button>
+                </div>
             @endif
         </div>
-    </div>
+    @endif
 
     <div class="rh-facts">
         <div class="rh-f">
@@ -201,6 +214,8 @@
                 <span x-data="{ all: false }" title="{{ $g['title'] }}">{{ \Illuminate\Support\Str::ucfirst($g['label']) }}:
                     @foreach($g['links'] as $i => $l)<span @if($i >= 4) x-show="all" x-cloak @endif><a href="{{ route('requests.show', $l['request']) }}" title="{{ $l['title'] }}" class="{{ $l['request']->status->isTerminal() ? 'is-closed' : '' }}">{{ $l['request']->internal_code }}</a>{{ $loop->last ? '' : ', ' }}</span>@endforeach
                     @if(count($g['links']) > 4)<button type="button" class="rh-link" x-show="! all" x-on:click="all = true">ещё {{ count($g['links']) - 4 }}</button>@endif
+                    @if($canUnlink && $g['label'] === 'продолжение архивной')<button type="button" class="rh-link" wire:click="unlinkInheritance" title="Если заявка по ошибке считается продолжением архивной"
+                        wire:confirm="Отвязать эту заявку от архивной {{ $req->inheritanceParent?->internal_code }}? Связи позиций будут деактивированы (история сохранится).">отвязать</button>@endif
                 </span>
             @endforeach
         </div>
@@ -208,7 +223,7 @@
 
     <div class="rh-notes">@include('livewire.requests.partials.header-notices')</div>
 
-    {{-- Окна действий: открываются событиями из меню. lazy — содержимое грузится отдельно от страницы. --}}
+    {{-- Окна действий: открываются событиями с кнопок выше. lazy — содержимое грузится отдельно от страницы. --}}
     @if($canReassign)<livewire:requests.reassign-dialog :request="$req" wire:key="reassign-{{ $req->id }}" lazy />@endif
     @if($canMerge)<livewire:requests.merge-dialog :request="$req" wire:key="merge-{{ $req->id }}" lazy />@endif
     @if($canSplitHere)<livewire:requests.split-dialog :request="$req" wire:key="split-{{ $req->id }}" lazy />@endif

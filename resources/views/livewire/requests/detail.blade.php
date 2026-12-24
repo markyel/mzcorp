@@ -1445,8 +1445,8 @@
                 @if($invList->isEmpty())
                     <div class="ds-card p-8 text-center text-fg-3">
                         <div class="text-fg-1 font-medium mb-1">Счетов ещё нет</div>
-                        <div class="text-sm">Когда менеджер выставит счёт через action-panel, он появится здесь.</div>
-                        @if($canManage && in_array($req->status, [$RS::Quoted, $RS::AwaitingInvoice, $RS::UnderReview, $RS::InProgress, $RS::AwaitingClientClarification], true))
+                        <div class="text-sm">Отправленный клиенту счёт появится здесь сам. Если система его не заметила — добавьте вручную.</div>
+                        @if($canManage && in_array($RS::Invoiced, $req->status->allowedTransitions(), true))
                             <button type="button"
                                     wire:click="$dispatch('open-issue-invoice-dialog')"
                                     class="btn btn-primary mt-3">
@@ -1465,7 +1465,7 @@
                                class="text-[12px] text-[var(--sky-700)] hover:underline">
                                 Полный реестр →
                             </a>
-                            @if($canManage && in_array($req->status, [$RS::Quoted, $RS::AwaitingInvoice, $RS::UnderReview, $RS::InProgress, $RS::AwaitingClientClarification], true))
+                            @if($canManage && in_array($RS::Invoiced, $req->status->allowedTransitions(), true))
                                 <button type="button"
                                         wire:click="$dispatch('open-issue-invoice-dialog')"
                                         class="btn btn-sm btn-primary ml-2">
