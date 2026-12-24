@@ -75,6 +75,7 @@
                 @elseif($email?->mailbox)
                     <span title="Ящик, на который пришло письмо">через {{ $email->mailbox->email }}</span>
                 @endif
+                @if($canSeeMail)<a class="rh-link" href="{{ route('mail.inbox', ['request' => $req->id]) }}" title="Вся переписка по этой заявке в разделе «Почта»"><x-action-icon name="mail" size="14" />Письма заявки</a>@endif
             </div>
 
             <h1>{{ $req->subject ?: 'Без темы' }}
@@ -104,7 +105,6 @@
                         @endif
                     </span>
                 @endif
-                @if($canSeeMail)<a class="rh-link" href="{{ route('mail.inbox', ['request' => $req->id]) }}"><x-action-icon name="mail" />Письма в «Почте»</a>@endif
                 @if($canMarkReseller)<button type="button" class="rh-link" wire:click="toggleReseller" title="Отметка на адресе клиента, видна во всех его заявках"><x-action-icon name="tag" />{{ $this->clientIsReseller ? 'снять «перепродавец»' : 'Пометить перепродавцом' }}</button>@endif
             </div>
         </div>
