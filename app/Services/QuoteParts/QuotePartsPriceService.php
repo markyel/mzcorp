@@ -152,7 +152,8 @@ class QuotePartsPriceService
      */
     public function syncOffers(?string $since = null): int
     {
-        $since ??= QuotePartsOffer::query()->max('remote_updated_at');
+        // Внесённые вручную цены (remote_id пуст) — не из QuoteParts: их дата сдвинула бы границу, и синк пропустил бы ответы.
+        $since ??= QuotePartsOffer::query()->whereNotNull('remote_id')->max('remote_updated_at');
         $offers = $this->client->offers($since ? \Illuminate\Support\Carbon::parse($since)->subMinute()->toIso8601String() : null);
         if ($offers === []) {
             return 0;
@@ -190,10 +191,10 @@ class QuotePartsPriceService
     {
         $tiers = (array) ($o['tiers'] ?? []);
         [$local, $originals] = self::localized($texts, $translated);
-        $row = QuotePartsOffer::query()->updateOrCreate(['remote_id' => (int) $o['id']], $local + [
+        $row = QuotePartsOffer::query()->firstOrNew(['remote_id' => (int) $o['id']]);
+        $place = $this->place($row, $o, $catalog[$o['item_code'] ?? ''] ?? null);
+        $row->fill($local + $place + [
             'original_texts' => $originals ?: null,
-            'catalog_item_id' => $catalog[$o['item_code'] ?? ''] ?? null,
-            'sku' => $o['item_code'] ?? null,
             'supplier_key' => $o['supplier'] ?? null,
             'supplier_name' => $names[$o['supplier'] ?? ''] ?? ($o['supplier'] ?? null),
             'price' => $tiers[0]['price'] ?? null,
@@ -201,7 +202,6 @@ class QuotePartsPriceService
             'tiers' => $tiers,
             'lead_time_days' => $o['lead_time_days'] ?? null,
             'valid_until' => $o['valid_until'] ?? null,
-            'kind' => $o['kind'] ?? null,
             'source_type' => $o['source_type'] ?? null,
             'status' => $o['status'] ?? null,
             'superseded' => (bool) ($o['superseded'] ?? false),
@@ -219,12 +219,54 @@ class QuotePartsPriceService
             'request_id' => isset($o['rfq']['id'])
                 ? ($requestByRfq[$o['rfq']['id']] ?? $requestByRef[$o['rfq']['external_ref'] ?? ''] ?? null)
                 : null,
-        ]);
+        ])->save();
         // Не оригинал — на разбор снабжению; то же предложение, уже разобранное раньше (продлённое,
         // повторённое), наследует решение.
-        if (($o['kind'] ?? 'original') !== 'original' && $row->review_status === null) {
+        if (($row->kind ?? 'original') !== 'original' && $row->review_status === null) {
             $row->forceFill(['review_status' => $this->earlierDecision($row) ?? QuotePartsOffer::REVIEW_PENDING])->save();
         }
+    }
+
+    /**
+     * У какой позиции предложение и чем ей приходится: как в QuoteParts, а перенесённое снабжением — у позиции, куда его
+     * перенесли (синк обновляет только «откуда»). Новая цена поставщика на тот же перенесённый товар — туда же: прежнюю
+     * QuoteParts пометил заменённой, и без этого цена у новой позиции молча пропадала бы.
+     *
+     * @return array<string, mixed>
+     */
+    private function place(QuotePartsOffer $row, array $o, ?int $cid): array
+    {
+        $from = ['sku' => $o['item_code'] ?? null, 'catalog_item_id' => $cid, 'kind' => $o['kind'] ?? null];
+        $moved = $row->isMoved() ? $row : ($row->exists ? null : $this->earlierMove($o));
+        if ($moved === null) {
+            return $from;
+        }
+
+        return [
+            'sku' => $moved->sku, 'catalog_item_id' => $moved->catalog_item_id, 'kind' => $moved->kind,
+            'moved_from_sku' => $from['sku'], 'moved_from_catalog_item_id' => $from['catalog_item_id'], 'moved_from_kind' => $from['kind'],
+            // Новая цена у позиции — с сегодняшнего дня (сбор по ней мог быть уже завершён: вернётся как «новое»).
+            'moved_at' => $row->isMoved() ? $row->moved_at : now(), 'moved_by_user_id' => $moved->moved_by_user_id,
+        ];
+    }
+
+    /** Перенос того же товара этого поставщика с той же позиции, если уже был: артикул тот же, без артикула — то же название. */
+    private function earlierMove(array $o): ?QuotePartsOffer
+    {
+        if (! empty($o['superseded']) || empty($o['item_code']) || empty($o['supplier']) || ($o['kind'] ?? 'original') === 'original') {
+            return null;
+        }
+        // Последнее решение по этому товару: отменили перенос — новая цена остаётся у исходной позиции.
+        $norm = fn (?string $v) => preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower((string) $v));
+        $last = QuotePartsOffer::query()->where('supplier_key', $o['supplier'])->whereNotNull('remote_id')
+            ->where(fn ($q) => $q->where('moved_from_sku', $o['item_code'])->orWhere(fn ($w) => $w->whereNull('moved_at')->where('sku', $o['item_code'])))
+            ->orderByDesc('remote_id')->get()
+            ->first(fn (QuotePartsOffer $x) => ($x->isMoved() ? $x->moved_from_kind : $x->kind) === $o['kind'] && (
+                ($pn = $norm($o['product']['part_number'] ?? null)) !== ''
+                    ? $norm($x->part_number) === $pn
+                    : $norm($x->part_number) === '' && $norm($x->original_texts['product_name'] ?? $x->product_name) === $norm($o['product']['name'] ?? null)));
+
+        return $last?->isMoved() ? $last : null;
     }
 
     /**

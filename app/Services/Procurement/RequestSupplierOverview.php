@@ -171,6 +171,10 @@ class RequestSupplierOverview
                     if ($status === 'offered' && $offers !== []) {
                         foreach ($offers as $of) {
                             $lo = $local[$of['id'] ?? 0] ?? null;
+                            // Предложение перенесли на другую позицию каталога — у этой его больше нет.
+                            if ($lo?->isMoved()) {
+                                continue;
+                            }
                             $tier = collect($of['tiers'] ?? [])->sortBy('min_qty')->first();
                             $price = $lo?->price !== null ? (float) $lo->price : (isset($tier['price']) ? (float) $tier['price'] : null);
                             if ($price === null) {

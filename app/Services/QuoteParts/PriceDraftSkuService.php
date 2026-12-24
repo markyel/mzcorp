@@ -127,6 +127,10 @@ class PriceDraftSkuService
             RequestItem::query()->where('quoteparts_code', $code)->whereNull('catalog_item_id')
                 ->update(['catalog_item_id' => $item->id, 'match_path' => \App\Enums\MatchPath::Manual->value]);
             QuotePartsOffer::query()->where('sku', $code)->whereNull('catalog_item_id')->update(['catalog_item_id' => $item->id]);
+            // Внесённая вручную цена живёт только у нас — сразу под M-артикулом (у пришедших код сменит QuoteParts).
+            QuotePartsOffer::query()->where('sku', $code)->whereNotNull('entered_by_user_id')->update(['sku' => $item->sku]);
+            // Предложение, перенесённое с этой новой позиции: исходная карточка теперь известна.
+            QuotePartsOffer::query()->where('moved_from_sku', $code)->whereNull('moved_from_catalog_item_id')->update(['moved_from_catalog_item_id' => $item->id]);
 
             // Выбор «Закупаем здесь»: у карточки свой выбор главнее.
             $draftChoice = CatalogItemSupplierChoice::query()->where('draft_code', $code)->first();

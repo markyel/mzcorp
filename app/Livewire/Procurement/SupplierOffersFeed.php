@@ -75,13 +75,12 @@ class SupplierOffersFeed extends Component
                 ->where(fn ($q) => $q->where('remote_updated_at', '>=', $since)->orWhere('created_at', '>=', $since))
                 ->when($this->toReview, fn ($q) => $q->where('review_status', QuotePartsOffer::REVIEW_PENDING))
                 ->get();
-            $sources = ['form' => 'форма запроса', 'email' => 'письмо', 'cabinet' => 'кабинет', 'price_list' => 'прайс', 'api' => 'API'];
             foreach ($qp as $o) {
                 $rows->push([
                     'row' => 'qp-'.$o->id, 'at' => $o->remote_updated_at ?? $o->created_at,
                     'cid' => $o->catalog_item_id, 'sku' => $o->catalogItem?->sku ?? $o->sku, 'name' => $o->catalogItem?->name,
                     'supplier' => (string) ($o->supplier_name ?: $o->supplier_key), 'key' => $o->supplier_key,
-                    'channel' => 'QuoteParts · '.($sources[$o->source_type] ?? $o->source_type),
+                    'channel' => ($o->isEntered() ? '' : 'QuoteParts · ').QuotePartsOffer::sourceLabel($o->source_type),
                     'kind' => $o->kind ?? 'original', 'product' => $o->offeredWhat(),
                     'review' => $o->review_status, 'note' => $o->note, 'photos' => (int) $o->photos, 'remote_id' => $o->remote_id,
                     'price' => $o->price !== null ? (float) $o->price : null, 'currency' => $o->currency,

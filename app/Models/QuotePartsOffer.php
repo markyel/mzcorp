@@ -65,6 +65,14 @@ class QuotePartsOffer extends Model
         'manual_price',
         'manual_price_by_user_id',
         'manual_price_at',
+        // Перенос на другую позицию каталога (HandmadeOfferService::move): откуда, кем, когда.
+        'moved_at',
+        'moved_by_user_id',
+        'moved_from_sku',
+        'moved_from_catalog_item_id',
+        'moved_from_kind',
+        // Цена внесена вручную, без запроса через QuoteParts (remote_id пуст): кто внёс.
+        'entered_by_user_id',
     ];
 
     /** Разбор отклонения (не оригинала): ждёт, принято к закупке, отклонено. */
@@ -83,6 +91,7 @@ class QuotePartsOffer extends Model
         'unit_to_qty' => 'decimal:3',
         'manual_price' => 'decimal:4',
         'manual_price_at' => 'datetime',
+        'moved_at' => 'datetime',
         'valid_until' => 'date',
         'superseded' => 'boolean',
         'remote_updated_at' => 'datetime',
@@ -91,6 +100,63 @@ class QuotePartsOffer extends Model
         'clarify_cleared_at' => 'datetime',
         'ignored_at' => 'datetime',
     ];
+
+    /** Внесённая вручную цена, которую убрали (HandmadeOfferService::withdraw): не действует. */
+    public const STATUS_WITHDRAWN = 'withdrawn';
+
+    /** Откуда предложение (source_type): пришло через QuoteParts. */
+    public const SOURCES = ['form' => 'форма запроса', 'email' => 'письмо', 'cabinet' => 'кабинет', 'price_list' => 'прайс', 'api' => 'API'];
+
+    /** Откуда цена, внесённая вручную (24.12.2026): поставщика через QuoteParts не спрашивали. */
+    public const ENTERED_SOURCES = ['site' => 'с сайта поставщика', 'offline' => 'из запроса вне QuoteParts', 'earlier' => 'дана ранее'];
+
+    public static function sourceLabel(?string $source): string
+    {
+        return self::SOURCES[$source] ?? (isset(self::ENTERED_SOURCES[$source]) ? 'вручную · '.self::ENTERED_SOURCES[$source] : (string) $source);
+    }
+
+    /** Цену внёс наш сотрудник, в QuoteParts этого предложения нет. */
+    public function isEntered(): bool
+    {
+        return $this->entered_by_user_id !== null;
+    }
+
+    /** Предложение перенесли сюда с другой позиции. */
+    public function isMoved(): bool
+    {
+        return $this->moved_at !== null;
+    }
+
+    /** Предложение появилось у этой позиции руками снабжения — перенесено или внесено. */
+    public function isHandmade(): bool
+    {
+        return $this->isEntered() || $this->isMoved();
+    }
+
+    /** Когда предложение появилось у ЭТОЙ позиции: перенесённое — когда перенесли. */
+    public function arrivedAt(): ?\Illuminate\Support\Carbon
+    {
+        return $this->moved_at ?? $this->created_at;
+    }
+
+    /** То же, что arrivedAt(), — выражением SQL. */
+    public const ARRIVED_SQL = 'coalesce(quoteparts_offers.moved_at, quoteparts_offers.created_at)';
+
+    /** «предложено как аналог на запрос по M12345, артикул FR-60» — в комментарий 1С; null — не переносили. */
+    public function movedNote(): ?string
+    {
+        if (! $this->isMoved()) {
+            return null;
+        }
+        $from = $this->moved_from_kind ?? 'original';
+        $note = 'предложено'.($from !== 'original' ? ' как '.self::kindLabel($from) : '').' на запрос по '.$this->moved_from_sku;
+        // У не-оригинала бренд и артикул уже названы в описании отклонения.
+        if (($this->kind ?? 'original') === 'original') {
+            $note .= (self::isBlank($this->brand) ? '' : ', бренд '.trim((string) $this->brand)).(self::isBlank($this->part_number) ? '' : ', артикул '.trim((string) $this->part_number));
+        }
+
+        return $note;
+    }
 
     /** Что предложено (вид оффера QuoteParts). */
     public const KINDS = [

@@ -18,7 +18,7 @@
         ['key' => 'new', 'title' => 'Новое предложение по обработанной позиции', 'chip' => 'attn', 'items' => $new, 'count' => $new->count(),
             'hint' => 'По этим позициям работа была завершена и выгружена в 1С, но пришло новое предложение. Оно отмечено «новое».', 'empty' => null],
         ['key' => 'ready', 'title' => 'Готово к актуализации', 'chip' => 'ok', 'items' => $readyShown, 'count' => $ready->count(),
-            'hint' => 'Цену дали хотя бы половина поставщиков, или ответили все (ценой или отказом), или есть хотя бы одно предложение и прошло больше '.\App\Services\QuoteParts\PriceRefreshReadiness::WAIT_BUSINESS_DAYS.' рабочих дней.',
+            'hint' => 'Цену дали хотя бы половина поставщиков, или ответили все (ценой или отказом), или есть хотя бы одно предложение и прошло больше '.\App\Services\QuoteParts\PriceRefreshReadiness::WAIT_BUSINESS_DAYS.' рабочих дней. Сюда же — позиции без запроса, где цену внесли вручную или перенесли с другой позиции.',
             'empty' => $term !== '' ? 'Ничего не найдено.' : ($ready->isEmpty() ? 'Готовых к актуализации позиций нет.' : 'По этому фильтру позиций нет.')],
         ['key' => 'wait', 'title' => 'Ждём ответа и отказы', 'chip' => 'attn', 'items' => $wait, 'count' => $wait->count(),
             'hint' => 'Поставщики ещё не ответили или отказали; сюда же — цены из кабинета и прайсов без запроса. За '.$days.' дн.',
@@ -72,6 +72,10 @@
         @endif
         @include('livewire.quoteparts._author-filter')
         <div style="flex: 1"></div>
+        @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
+            <button type="button" class="pa-btn pa-btn-secondary" wire:click="$dispatch('qp-price-enter')"
+                    title="Цена поставщика по любой позиции каталога без запроса через QuoteParts: с его сайта, из другого запроса, дана ранее">+ Внести цену поставщика</button>
+        @endif
         <span style="font-size: 12px; color: var(--fg-3); white-space: nowrap">Предложений <b class="tnum" style="color: var(--fg-1)">{{ $offersN }}{{ $offersN >= 500 ? '+' : '' }}</b> · отказов <b class="tnum" style="color: var(--fg-1)">{{ $this->declines->count() }}</b>@if($usd) · ₽ по курсу ЦБ {{ number_format($usd, 2, ',', ' ') }}@endif</span>
     </div>
 
@@ -145,4 +149,9 @@
                 wire:confirm="Выгрузить {{ $bar['inList'] }} поз. в 1С и убрать с экрана? Вернутся, если придёт новое предложение."
                 title="Выгрузить в 1С и убрать позиции с экрана. Вернутся, если придёт новое предложение.">Выгрузить и завершить сбор цен{{ $bar['inList'] ? ' · '.$bar['inList'] : '' }}</button>
     </div>
+
+    {{-- Окна «Внести цену поставщика» и «Перенести предложение» — своим компонентом: поиск в них не перерисовывает страницу. --}}
+    @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
+        <livewire:quote-parts.offer-dialog wire:key="po-offer-dialog" />
+    @endif
 </div>

@@ -78,7 +78,9 @@ class RequestPictureBuilder
             ->get(['sii.request_item_id', 'so.outcome', 'so.price', 'so.currency', 'so.created_at', 'so.refusal_reason', 'si.supplier_name', 'si.supplier_email']);
         $qpRfqs = DB::table('quoteparts_rfqs')->whereIn('request_id', $ids)->orderBy('id')->get(['tag', 'created_at', 'snapshot']);
         $qpOffers = DB::table('quoteparts_offers')->whereIn('request_id', $ids)->whereNull('ignored_at')
-            ->get(['catalog_item_id', 'sku', 'supplier_name', 'price', 'currency', 'manual_price', 'created_at', 'kind', 'lead_time_days', 'rfq_tag']);
+            // Внесённую вручную цену убрали — её не было.
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', \App\Models\QuotePartsOffer::STATUS_WITHDRAWN))
+            ->get(['catalog_item_id', 'sku', 'supplier_name', 'price', 'currency', 'manual_price', 'created_at', 'kind', 'lead_time_days', 'rfq_tag', 'source_type']);
 
         // Сбор цен по артикулам заявки (готовность «Актуализации цен») и выбор поставщика: позиция без актуальной цены не
         // готова к КП, пока цены не собраны, поставщик не выбран и цена не актуализирована (01.12.2026, MZ2026-03680).
@@ -874,7 +876,7 @@ class RequestPictureBuilder
                 : 'отказ '.$this->supplierName($o->supplier_name, $o->supplier_email).($o->refusal_reason ? ' — '.$o->refusal_reason : '')];
         }
         foreach ($qpOffers as $o) {
-            $out[] = ['at' => self::at($o->created_at), 'kind' => 'price', 'text' => 'цена QuoteParts от '.$o->supplier_name.': '.self::money((float) ($o->manual_price ?? $o->price), $o->currency)];
+            $out[] = ['at' => self::at($o->created_at), 'kind' => 'price', 'text' => (isset(\App\Models\QuotePartsOffer::ENTERED_SOURCES[$o->source_type ?? '']) ? 'внесена вручную цена от ' : 'цена QuoteParts от ').$o->supplier_name.': '.self::money((float) ($o->manual_price ?? $o->price), $o->currency)];
         }
         usort($out, fn ($a, $b) => strcmp((string) $a['at'], (string) $b['at']));
 

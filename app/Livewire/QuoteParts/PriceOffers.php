@@ -10,6 +10,7 @@ use App\Models\QuotePartsOffer;
 use App\Models\QuotePartsRfq;
 use App\Services\Iqot\IqotCurrencyConverter;
 use App\Services\Procurement\SupplierChoiceService;
+use App\Services\QuoteParts\HandmadeOfferService;
 use App\Services\QuoteParts\PriceActualizationService;
 use App\Services\QuoteParts\PriceRefreshReadiness;
 use App\Services\QuoteParts\QuotePartsPriceService;
@@ -259,6 +260,8 @@ class PriceOffers extends Component
         $seen = array_merge($rows->pluck('sku')->all(), $declines->pluck('sku')->all(), $pending->pluck('sku')->all());
         $mailSeeds = $this->mailOnlySeeds(\Illuminate\Support\Carbon::createFromTimestamp(0))
             ->filter(fn ($r) => in_array($r['sku'], $skus, true) && ! in_array($r['sku'], $seen, true));
+        // Единственное предложение перенесли на другую позицию — позиция заявки остаётся, со строкой «перенесено».
+        $mailSeeds = $mailSeeds->merge($this->movedOut->filter(fn ($r) => in_array($r['sku'], $skus, true) && ! in_array($r['sku'], $seen, true)));
 
         // Одна позиция — один блок: строки под T-кодом (спросили до привязки к каталогу) — под её M-артикулом.
         $aliases = $this->requestAliases;
@@ -278,6 +281,9 @@ class PriceOffers extends Component
             return $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($pos->closed_at) && ! isset($this->repeatOfferIds[$r['id']])) ? 'new' : 'closed';
         }
         $st = $this->readiness[$it['sku']] ?? null;
+        if ($st === null && isset($this->handmade[$it['sku']])) {
+            return 'ready';
+        }
 
         return $st !== null && app(PriceRefreshReadiness::class)->isReady($st) ? 'ready' : 'wait';
     }
@@ -460,11 +466,51 @@ class PriceOffers extends Component
         return QuotePartsOffer::query()->whereIn('id', $it['offers']->reject(fn ($r) => $r['stale'])->pluck('id'))->get();
     }
 
+    /** Цену внесли или предложение перенесли (OfferDialog) — пересчитать разделы. */
+    #[On('qp-offers-changed')]
+    public function onOffersChanged(): void
+    {
+        $this->exportNote = null;
+        unset($this->actualCids, $this->lastPurchases, $this->repeatOfferIds, $this->skuAuthors);
+        $this->forget();
+    }
+
+    /** «вернуть» у перенесённого предложения: снова у позиции, на запрос по которой оно пришло. */
+    public function moveOfferBack(int $offerId, HandmadeOfferService $service): void
+    {
+        abort_unless(PriceRequest::canSend(), 403);
+        try {
+            $o = $service->moveBack(QuotePartsOffer::query()->findOrFail($offerId), auth()->user());
+        } catch (\DomainException $e) {
+            $this->dispatch('toast', type: 'error', message: $e->getMessage());
+
+            return;
+        }
+        $this->onOffersChanged();
+        $this->dispatch('toast', type: 'success', message: 'Предложение вернули к позиции '.($o->catalogItem()->value('sku') ?? $o->sku).'.');
+    }
+
+    /** «Убрать» у цены, внесённой вручную. */
+    public function withdrawEntered(int $offerId, HandmadeOfferService $service): void
+    {
+        abort_unless(PriceRequest::canSend(), 403);
+        try {
+            $service->withdraw(QuotePartsOffer::query()->findOrFail($offerId), auth()->user());
+        } catch (\DomainException $e) {
+            $this->dispatch('toast', type: 'error', message: $e->getMessage());
+
+            return;
+        }
+        $this->onOffersChanged();
+        $this->dispatch('toast', type: 'success', message: 'Внесённая вручную цена убрана.');
+    }
+
     /** Сбросить посчитанное: решения, список выгрузки, разделы. */
     private function forget(): void
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
-            $this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems);
+            $this->positions, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
+            $this->handmade, $this->movedOut);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
         if ($this->requestId !== null) {
             $this->dispatch('price-choice-changed');
@@ -1138,7 +1184,7 @@ class PriceOffers extends Component
         $since = now()->subDays(in_array($this->days, self::DAYS, true) ? $this->days : 7);
 
         return $this->query()
-            ->where(fn ($q) => $q->where('remote_updated_at', '>=', $since)->orWhere('created_at', '>=', $since))
+            ->where(fn ($q) => $q->where('remote_updated_at', '>=', $since)->orWhere('created_at', '>=', $since)->orWhere('moved_at', '>=', $since))
             ->limit(500)
             ->get()
             ->pipe(fn (Collection $offers) => self::rowsOf($offers));
@@ -1187,7 +1233,8 @@ class PriceOffers extends Component
                 'id' => $o->id,
                 'light' => true,
                 'at' => $o->remote_updated_at ?? $o->created_at,
-                'created' => $o->created_at,
+                'created' => $o->arrivedAt(),
+                'handmade' => $o->isHandmade(),
                 'request_id' => $o->request_id,
                 'request' => $o->request,
                 'rfq_tag' => $o->rfq_tag,
@@ -1278,17 +1325,19 @@ class PriceOffers extends Component
     {
         $checker = app(PriceRefreshReadiness::class);
         $ready = array_keys(array_filter($this->readiness, fn ($st) => $checker->isReady($st)));
+        // Цену внесли вручную или перенесли с другой позиции, а через QuoteParts эту не спрашивали: ждать некого.
+        $ready = array_values(array_unique(array_merge(array_map('strval', $ready), array_map('strval', array_keys(array_diff_key($this->handmade, $this->readiness))))));
         if ($ready === []) {
             return collect();
         }
 
         return $this->query()->whereIn('sku', $ready)
-            ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
+            ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
             // Сбор цен по позиции завершён и выгружен — пришедшие до этого предложения не нужны (новые после — раздел
             // «Новое предложение», он грузит их сам).
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('price_positions as pp')
                 ->whereColumn('pp.sku', 'quoteparts_offers.sku')->whereNotNull('pp.closed_at')
-                ->whereColumn('quoteparts_offers.created_at', '<=', 'pp.closed_at'))
+                ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' <= pp.closed_at'))
             ->get()->keyBy('id');
     }
 
@@ -1312,6 +1361,10 @@ class PriceOffers extends Component
         $unanswered = $unanswered->merge($this->mailOnlySeeds($since)->reject(fn ($r) => in_array($r['sku'], $answered, true)
             || $unanswered->contains('sku', $r['sku'])));
 
+        // Единственное предложение перенесли на другую позицию: эта — без цены, но с экрана не пропадает.
+        $unanswered = $unanswered->merge($this->movedOut->filter(fn ($r) => $r['at']->gte($since) && ! in_array($r['sku'], $answered, true)
+            && ! $unanswered->contains('sku', $r['sku'])));
+
         return $this->itemsFrom($rows->reject(fn ($r) => in_array($r['sku'], $ready, true)), $declines, $unanswered)->values();
     }
 
@@ -1331,6 +1384,7 @@ class PriceOffers extends Component
     {
         $declinesBySku = ($declines ?? collect())->groupBy('sku');
         $unansweredBySku = ($unanswered ?? collect())->groupBy('sku');
+        $movedOut = $this->movedOut->groupBy('sku');
         $bySku = $rows->groupBy(fn ($r) => $r['sku'] ?: 'offer-'.$r['id']);
         foreach ($declinesBySku->keys()->merge($unansweredBySku->keys()) as $sku) {
             if (! $bySku->has($sku)) {
@@ -1339,7 +1393,7 @@ class PriceOffers extends Component
         }
 
         return $bySku
-            ->map(function (Collection $offers, string $sku) use ($declinesBySku, $unansweredBySku, $aliases) {
+            ->map(function (Collection $offers, string $sku) use ($declinesBySku, $unansweredBySku, $aliases, $movedOut) {
                 $itemDeclines = $declinesBySku->get($sku, collect())->values();
                 $first = $offers->first() ?? $itemDeclines->first() ?? $unansweredBySku->get($sku)?->first();
                 // Сначала оригиналы, потом копии и аналоги; внутри — дешевле выше.
@@ -1369,6 +1423,7 @@ class PriceOffers extends Component
                     'declines' => $itemDeclines,
                     'best' => $sorted->first(fn ($r) => $r['rub'] !== null && ! $r['stale'] && $r['counts']),
                     'mail' => $mailOffers,
+                    'moved_out' => $movedOut->get($sku, collect()),
                     'at' => $offers->merge($itemDeclines)->merge($mailOffers)->max('at') ?? $unansweredBySku->get($sku)?->max('at'),
                     'detailed' => false,
                 ];
@@ -1509,6 +1564,52 @@ class PriceOffers extends Component
             ->values();
     }
 
+    /**
+     * Позиции, где предложение появилось руками снабжения — внесённая цена или перенос с другой позиции — за окно
+     * запросов: артикул => кто это сделал.
+     *
+     * @return array<string, list<int>>
+     */
+    #[Computed]
+    public function handmade(): array
+    {
+        return QuotePartsOffer::query()->usable()->where(fn ($q) => $q->whereNotNull('entered_by_user_id')->orWhereNotNull('moved_at'))
+            ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
+            ->get(['sku', 'entered_by_user_id', 'moved_by_user_id'])->groupBy('sku')
+            ->map(fn ($g) => $g->flatMap(fn ($o) => [(int) $o->entered_by_user_id, (int) $o->moved_by_user_id])->filter()->unique()->values()->all())->all();
+    }
+
+    /**
+     * Предложения, перенесённые с позиции на другую: у прежней остаётся строка «перенесено на M…» с возможностью вернуть.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    #[Computed]
+    public function movedOut(): Collection
+    {
+        $offers = QuotePartsOffer::query()->with('catalogItem:id,sku,name')->usable()->whereNotNull('moved_at')
+            ->when($this->requestId === null, fn ($q) => $q->where('moved_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)))
+            ->orderByDesc('moved_at')->get();
+        $from = CatalogItem::query()->whereIn('id', $offers->pluck('moved_from_catalog_item_id')->filter()->unique())->pluck('sku', 'id');
+
+        return $this->withCatalog($offers->toBase()->map(fn (QuotePartsOffer $o) => [
+            'id' => $o->id,
+            'at' => $o->moved_at,
+            'request_id' => $o->request_id,
+            'request' => null,
+            'rfq_tag' => $o->rfq_tag,
+            'sku' => (string) ($from[$o->moved_from_catalog_item_id] ?? $o->moved_from_sku),
+            'line_name' => null,
+            'supplier' => (string) ($o->supplier_name ?: $o->supplier_key),
+            'key' => $o->supplier_key,
+            'kind' => $o->moved_from_kind ?? 'original',
+            'price' => $o->price !== null ? (float) $o->price : null,
+            'currency' => $o->currency,
+            'to_sku' => (string) ($o->catalogItem?->sku ?? $o->sku),
+            'to_name' => $o->catalogItem?->name,
+        ]), fn ($r) => [$r['to_sku']]);
+    }
+
     /** Позиции в работе снабжения (список выгрузки, выгружено, завершено): артикул => позиция. */
     #[Computed]
     public function positions(): Collection
@@ -1536,7 +1637,7 @@ class PriceOffers extends Component
             return collect();
         }
         $rows = $this->query()->whereIn('sku', $closed->keys()->all())
-            ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
+            ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
             ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
 
         return $this->byAuthor($this->itemsFrom($rows, $this->allDeclines->whereIn('sku', $closed->keys()->all()))
@@ -1559,7 +1660,8 @@ class PriceOffers extends Component
             return [];
         }
         $cols = ['id', 'sku', 'supplier_key', 'price', 'currency', 'kind', 'created_at'];
-        $after = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())
+        // Внесённое вручную и перенесённое сюда — не повтор письма: человек добавил его намеренно.
+        $after = QuotePartsOffer::query()->whereIn('sku', $closed->keys()->all())->whereNull('moved_at')->whereNull('entered_by_user_id')
             ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))->get($cols)
             ->filter(fn (QuotePartsOffer $o) => $o->created_at->gt($closed[$o->sku]->closed_at));
         if ($after->isEmpty()) {
@@ -1602,6 +1704,13 @@ class PriceOffers extends Component
             }
         }
 
+        // Внёс цену или перенёс предложение сам — позиция «моя», хотя запроса не было.
+        foreach ($this->handmade as $sku => $userIds) {
+            foreach ($userIds as $userId) {
+                $out[(string) $sku][$userId] = true;
+            }
+        }
+
         return array_map('array_keys', $out);
     }
 
@@ -1628,7 +1737,7 @@ class PriceOffers extends Component
         }
         $shown = $this->newItems->pluck('sku')->all();
         $rows = $this->query()->whereIn('sku', $closed->keys()->all())
-            ->where('created_at', '>=', now()->subDays(PriceRefreshReadiness::WINDOW_DAYS))
+            ->whereRaw(QuotePartsOffer::ARRIVED_SQL.' >= ?', [now()->subDays(PriceRefreshReadiness::WINDOW_DAYS)])
             ->get()->pipe(fn (Collection $offers) => self::rowsOf($offers));
 
         // С отказами, как в «Готово»: «ответили 2 из 3 · отказ 1» без строки отказа сбивало с толку (M23123).
@@ -1704,7 +1813,9 @@ class PriceOffers extends Component
      */
     private function idleActual(array $it): bool
     {
-        return $this->priceActual($it) && $this->stateOf($it)['chosen'] === null && ! $this->positions->get($it['sku'])?->in_export_at;
+        return $this->priceActual($it) && $this->stateOf($it)['chosen'] === null && ! $this->positions->get($it['sku'])?->in_export_at
+            // Цену внесли или перенесли сюда руками — по позиции работают: иначе она пропадала бы сразу после ввода.
+            && ! isset($this->handmade[$it['sku']]);
     }
 
     /** Сколько позиций «Готово к актуализации» с уже актуальной ценой — подпись переключателя. */
@@ -1743,7 +1854,7 @@ class PriceOffers extends Component
     /** Все спрошенные отказали: цен нет (ни QuoteParts, ни писем), отказы есть, ждать некого — как красная шапка позиции. */
     public static function refusedAll(array $it): bool
     {
-        return $it['offers']->isEmpty() && ($it['mail'] ?? collect())->isEmpty()
+        return $it['offers']->isEmpty() && ($it['mail'] ?? collect())->isEmpty() && ($it['moved_out'] ?? collect())->isEmpty()
             && ($it['declines']->isNotEmpty() || ($it['mail_declines'] ?? collect())->isNotEmpty()) && ($it['waiting'] ?? []) === [];
     }
 
@@ -1890,7 +2001,12 @@ class PriceOffers extends Component
         return [
             'id' => $o->id,
             'at' => $o->remote_updated_at ?? $o->created_at,
-            'created' => $o->created_at,
+            // Перенесённое с другой позиции — когда перенесли: у завершённой позиции оно «новое».
+            'created' => $o->arrivedAt(),
+            'handmade' => $o->isHandmade(),
+            // Перенесено с другой позиции / внесено вручную (24.12.2026).
+            'moved' => $o->movedNote(),
+            'entered' => $o->isEntered(),
             'request_id' => $o->request_id,
             'request' => $o->request,
             'rfq_tag' => $o->rfq_tag,

@@ -16,7 +16,8 @@
     $best = $originals->count() > 1 ? $originals->sortBy('rub')->first()['id'] : null;
     $only = $live->count() === 1;
     $suppliers = $it['offers']->pluck('key')->filter()->unique()->count();
-    $refusedAll = $it['offers']->isEmpty() && ($it['mail'] ?? collect())->isEmpty()
+    $movedOut = $it['moved_out'] ?? collect();
+    $refusedAll = $it['offers']->isEmpty() && ($it['mail'] ?? collect())->isEmpty() && $movedOut->isEmpty()
         && ($it['declines']->isNotEmpty() || ($it['mail_declines'] ?? collect())->isNotEmpty()) && ($it['waiting'] ?? []) === [];
     $status = match (true) {
         $section === 'new' => 'new',
@@ -75,9 +76,11 @@
             // «Прекратить сбор» (23.12.2026): ответили или отказали все, а в 1С переносить нечего — позиция отработана без
             // выгрузки. В одном ряду с «+ В выгрузку» (отдельной колонкой по центру шапки съезжала от неё, 23.12).
             $canStop = $this->requestId === null && in_array($section, ['new', 'ready', 'wait'], true) && ! ($section === 'wait' && $status === 'refused');
-            // В «Ждём» — только когда выбрана цена из письма: такая позиция в «Готово» не попадает (готовность считает QuoteParts).
+            // В «Ждём» — когда выбрана цена из письма (такая позиция в «Готово» не попадает: готовность считает QuoteParts), внесённая
+            // вручную или перенесённая с другой позиции: остальные ещё не ответили, а закупаем уже здесь.
+            $chosenByHand = is_string($chosen) || ($it['offers']->firstWhere('id', $chosen)['handmade'] ?? false);
             // В карточке заявки «+ В выгрузку» нет: выгружает её нижняя полоса (PriceOffers::$requestId).
-            $showExport = $this->requestId === null && (! in_array($section, ['wait', 'closed'], true) || ($section === 'wait' && is_string($chosen))) && ($it['ckey'] ?? $it['cid']);
+            $showExport = $this->requestId === null && (! in_array($section, ['wait', 'closed'], true) || ($section === 'wait' && $chosen && $chosenByHand)) && ($it['ckey'] ?? $it['cid']);
             $mine = $showExport && $pos?->inExportOf(auth()->id());
         @endphp
         <div class="pa-head-side">
@@ -143,6 +146,30 @@
                 @include('livewire.quoteparts._po-candidate', ['c' => $ac['c'], 'rfqRemoteId' => $ac['rfq']])
             @endforeach
         @endif
+    @endforeach
+
+    {{-- Предложение перенесли на другую позицию каталога: здесь — след, чтобы было видно, куда делся ответ. --}}
+    @foreach($movedOut as $mo)
+        <div wire:key="po-mo-{{ $mo['id'] }}" class="pa-offer">
+            <div class="pa-grid pa-row" style="color: var(--fg-3)">
+                <div class="pa-col">
+                    <div class="pa-who"><span class="pa-sup">{{ $mo['supplier'] }}</span><span class="pa-pill pa-pill-neutral">перенесено</span></div>
+                    <span class="pa-meta">{{ $mo['at']->timezone($tz)->format('d.m H:i') }}</span>
+                </div>
+                <div class="pa-col pa-price"><span class="pa-meta" style="font-size: 13px">{{ $mo['price'] !== null ? number_format($mo['price'], 2, ',', ' ').' '.$mo['currency'] : '—' }}</span></div>
+                <div class="pa-col"></div>
+                <div class="pa-col"><span class="pa-note">↪ Предложение ({{ \App\Models\QuotePartsOffer::kindLabel($mo['kind']) }}) теперь у позиции <b class="mono">{{ $mo['to_sku'] }}</b>{{ $mo['to_name'] ? ' · '.$mo['to_name'] : '' }}</span></div>
+                <div class="pa-col pa-decide">
+                    @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
+                        <button type="button" wire:click="moveOfferBack({{ $mo['id'] }})" wire:loading.attr="disabled" class="pa-btn pa-btn-link"
+                                wire:confirm="Вернуть предложение к позиции {{ $it['sku'] }}?">вернуть сюда</button>
+                    @endif
+                </div>
+            </div>
+            @foreach($it['offers']->contains('key', $mo['key']) || $it['declines']->contains('key', $mo['key']) || $movedOut->firstWhere('key', $mo['key'])['id'] !== $mo['id'] ? [] : ($this->answeredCandidates[$it['sku'].'|'.$mo['key']] ?? []) as $ac)
+                @include('livewire.quoteparts._po-candidate', ['c' => $ac['c'], 'rfqRemoteId' => $ac['rfq']])
+            @endforeach
+        </div>
     @endforeach
 
     {{-- Цены и отказы из писем мимо QuoteParts (MailPriceOffers): переписка запроса — тут же, под строкой. --}}
@@ -261,6 +288,13 @@
             @endif
         </div>
     @endforeach
+    {{-- Цена поставщика, которого через QuoteParts не спрашивали: с сайта, из другого запроса, дана ранее (24.12.2026). --}}
+    @if($section !== 'closed' && $it['sku'] && \App\Livewire\QuoteParts\PriceRequest::canSend())
+        <div class="pa-add">
+            <button type="button" class="pa-btn pa-btn-secondary" wire:click="$dispatch('qp-price-enter', { sku: @js($it['sku']), requestId: @js($this->requestId) })"
+                    title="Поставщика через QuoteParts не спрашивали, но цена известна: с его сайта, из другого запроса или дана ранее">+ Внести цену поставщика</button>
+        </div>
+    @endif
     {{-- Спросили у части группы поставщиков — дослать остальным (24.11.2026): отдельной сиреневой строкой под
          поставщиками, в шапке кнопки терялись. Откроется «Запрос поставщикам» с позицией и отмеченными поставщиками
          группы; уходит, когда нажмут «Отправить». В карточке заявки (01.12.2026) — отмечает позицию и поставщиков в форме

@@ -329,6 +329,30 @@ class SupplierDispatchPanel extends Component
         return RequestSupplierOverview::for($this->requestId);
     }
 
+    /** Цену внесли вручную или предложение перенесли (OfferDialog): блок цен мог только что появиться. */
+    #[\Livewire\Attributes\On('qp-offers-changed')]
+    public function onOffersChanged(): void
+    {
+        unset($this->overview, $this->handmadePrices);
+    }
+
+    /**
+     * Артикулы позиций заявки (M-… и коды новых позиций T-…) и есть ли по ним внесённые вручную или перенесённые
+     * предложения: поставщиков по заявке могли не спрашивать вовсе, а цена известна (24.12.2026).
+     *
+     * @return array{skus: list<string>, any: bool}
+     */
+    #[Computed]
+    public function handmadePrices(): array
+    {
+        $skus = RequestItem::query()->where('request_id', $this->requestId)->where('is_active', true)->with('catalogItem:id,sku')->get()
+            ->flatMap(fn (RequestItem $i) => [(string) $i->catalogItem?->sku, (string) $i->quoteparts_code])->filter()->unique()->values()->all();
+
+        return ['skus' => $skus, 'any' => $skus !== [] && \App\Models\QuotePartsOffer::query()->usable()
+            ->where(fn ($q) => $q->whereNotNull('entered_by_user_id')->orWhereNotNull('moved_at'))
+            ->where(fn ($q) => $q->whereIn('sku', $skus)->orWhereIn('moved_from_sku', $skus))->exists()];
+    }
+
     /**
      * «Выбрать» в сравнении цен: цена этой строки — для 1С (выбор снабжения по позиции, общий с
      * «Актуализацией цен»). Повторное нажатие на выбранную — снять. Копия / аналог из QuoteParts

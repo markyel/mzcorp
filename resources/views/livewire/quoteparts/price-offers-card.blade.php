@@ -45,4 +45,9 @@
             </div>
         @endif
     @endif
+
+    {{-- Окна «Внести цену поставщика» и «Перенести предложение» — своим компонентом: поиск в них не перерисовывает страницу. --}}
+    @if(\App\Livewire\QuoteParts\PriceRequest::canSend())
+        <livewire:quote-parts.offer-dialog wire:key="po-offer-dialog" />
+    @endif
 </div>

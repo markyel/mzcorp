@@ -109,8 +109,7 @@ class CatalogSupplierHistoryService
         }
 
         // QuoteParts: ответы на запросы, цены из кабинета и прайсов — с прежними (вытесненными) ценами.
-        $statuses = ['active' => 'действует', 'expiring' => 'скоро истекает', 'expired' => 'истекла', 'outdated' => 'карточка изменилась'];
-        $sources = ['email' => 'письмо', 'form' => 'форма запроса', 'cabinet' => 'кабинет', 'price_list' => 'прайс', 'api' => 'API'];
+        $statuses = ['active' => 'действует', 'expiring' => 'скоро истекает', 'expired' => 'истекла', 'withdrawn' => 'убрана', 'outdated' => 'карточка изменилась'];
         foreach (\App\Models\QuotePartsOffer::query()->whereIn('catalog_item_id', $catalogIds)->orderByDesc('remote_updated_at')->orderByDesc('id')->get() as $o) {
             $cid = (int) $o->catalog_item_id;
             if (count($out[$cid]['quoteparts']) >= 40) {
@@ -130,7 +129,7 @@ class CatalogSupplierHistoryService
                 'status' => $o->superseded ? 'заменена новой ценой' : ($statuses[$o->status] ?? $o->status),
                 'current' => ! $o->superseded && in_array($o->status, ['active', 'expiring'], true),
                 'review' => $o->review_status,
-                'source' => $sources[$o->source_type] ?? $o->source_type,
+                'source' => \App\Models\QuotePartsOffer::sourceLabel($o->source_type),
                 'note' => $o->note,
                 'photos' => (int) $o->photos,
                 'remote_id' => $o->remote_id,

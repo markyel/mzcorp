@@ -800,7 +800,7 @@ class Index extends Component
             $priced = false;
             $toReview = false;
             foreach ($offers as $o) {
-                $supplier = (string) ($o->supplier_name ?: $o->supplier_key).' · QuoteParts'.($o->source_type === 'price_list' ? ', прайс' : '');
+                $supplier = (string) ($o->supplier_name ?: $o->supplier_key).' · '.($o->isEntered() ? \App\Models\QuotePartsOffer::sourceLabel($o->source_type) : 'QuoteParts'.($o->source_type === 'price_list' ? ', прайс' : ''));
                 // Не оригинал: вид и предложенный товар — рядом с ценой.
                 $variant = ($o->kind && $o->kind !== 'original')
                     ? trim(\App\Models\QuotePartsOffer::kindLabel($o->kind).' '.$o->offeredWhat())

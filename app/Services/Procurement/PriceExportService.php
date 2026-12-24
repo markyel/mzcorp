@@ -341,7 +341,12 @@ class PriceExportService
         // QuoteParts: оригинал и отклонение (копия, аналог, замена — своей строкой с пометкой в комментарии, 23.11.2026).
         // «Игнорировать» — не выгружаем.
         $qp = QuotePartsOffer::query()->with('catalogItem:id,sku')->whereNotNull('catalog_item_id')->where('price', '>', 0)
-            ->where(fn ($q) => $q->whereBetween('remote_updated_at', [$from, $to])->orWhereBetween('reviewed_at', [$from, $to]))
+            ->where(fn ($q) => $q->whereBetween('remote_updated_at', [$from, $to])->orWhereBetween('reviewed_at', [$from, $to])
+                // Внесённая вручную цена бывает с датой задним числом, перенесённая — старше переноса: в период — по дню ввода и переноса.
+                ->orWhereBetween('moved_at', [$from, $to])
+                ->orWhere(fn ($w) => $w->whereNotNull('entered_by_user_id')->whereBetween('created_at', [$from, $to])))
+            // Внесли по ошибке и убрали или заменили — это не слова поставщика, в 1С не идёт.
+            ->where(fn ($q) => $q->whereNull('entered_by_user_id')->orWhere(fn ($w) => $w->where('superseded', false)->where('status', '!=', QuotePartsOffer::STATUS_WITHDRAWN)))
             ->get();
         foreach ($qp as $o) {
             if ($o->ignored_at !== null || $o->catalogItem === null) {
@@ -403,6 +408,14 @@ class PriceExportService
         }
         if (($o->kind ?? 'original') !== 'original') {
             $parts[] = self::deviationNote($o);
+        }
+        // Перенесено с другой позиции: на что поставщик это предложил (24.12.2026).
+        if (($moved = $o->movedNote()) !== null) {
+            $parts[] = $moved;
+        }
+        // Внесено вручную: откуда цена (сайт поставщика, запрос мимо QuoteParts, дана ранее).
+        if ($o->isEntered()) {
+            $parts[] = 'цена '.(QuotePartsOffer::ENTERED_SOURCES[$o->source_type] ?? 'внесена вручную');
         }
         // Как поставщик называет товар (11.11.2026) — если его ещё нет в описании отклонения (у аналога, копии,
         // замены это название товара поставщика).

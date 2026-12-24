@@ -48,6 +48,9 @@
         .pa-card{padding:12px 16px;background:var(--bg-app);border-bottom:1px solid var(--border)}
         .pa-offer{border-top:1px solid var(--border);background:var(--bg-surface)}
         .pa-head + .pa-offer,.pa-reopen + .pa-offer,.pa-card + .pa-offer{border-top:0}
+        .pa-minor{display:flex;justify-content:center;gap:2px}
+        .pa-minor .pa-btn{flex:1 1 0;min-width:0;padding:0 2px}
+        .pa-add{display:flex;padding:8px 16px 8px 20px;border-top:1px solid var(--border-subtle);background:var(--bg-surface)}
         .pa-offer.is-open{background:var(--bg-selected)}
         .pa-row{align-items:start;padding:10px 16px 10px 20px}
         .pa-col{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -115,4 +118,19 @@
         .pa-pop-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fg-2);white-space:nowrap}
         .pa-pop-row .pa-input{width:52px;flex:none;height:26px;text-align:right}
         .pa-pop-actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+        /* Окно «Внести цену поставщика» / «Перенести предложение» (OfferDialog). */
+        .pa-modal{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px 16px;background:rgba(15,18,23,.45);overflow-y:auto}
+        .pa-dialog{width:100%;max-width:560px;display:flex;flex-direction:column;gap:14px;padding:16px 20px 20px;border-radius:10px;background:var(--bg-surface);box-shadow:0 16px 48px -12px rgba(15,18,23,.35);font-size:13px;color:var(--fg-1)}
+        .pa-dialog h3{margin:0;font-size:16px;font-weight:600}
+        .pa-dialog .pa-input{height:32px;font-size:13px}
+        /* Фон поля сбрасывает стрелку списка (повторялась по всей ширине). */
+        .pa-dialog select.pa-input{background-repeat:no-repeat;background-position:right 8px center;background-size:16px;padding-right:28px}
+        .pa-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+        .pa-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--fg-2)}
+        .pa-list{border:1px solid var(--border);border-radius:6px;max-height:220px;overflow-y:auto}
+        .pa-list button{display:block;width:100%;padding:7px 10px;border:0;border-top:1px solid var(--border-subtle);background:none;text-align:left;font-size:12.5px;color:var(--fg-1);cursor:pointer}
+        .pa-list button:first-child{border-top:0}
+        .pa-list button:hover{background:var(--bg-hover)}
+        .pa-picked{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:4px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-surface-2);font-size:13px;color:var(--fg-1)}
+        .pa-err{font-size:12px;color:var(--red-600)}
     </style>

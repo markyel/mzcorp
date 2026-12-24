@@ -3,7 +3,6 @@
      $only (у позиции одно годное предложение; не используется), $pos (PricePosition|null), $reopened (позиция вернулась с новым).
      Строки всегда белые: статус позиции — только в её шапке. --}}
 @php
-    $sources = ['form' => 'форма запроса', 'email' => 'письмо', 'cabinet' => 'кабинет', 'price_list' => 'прайс', 'api' => 'API'];
     $tz = config('app.timezone');
     $kind = $r['kind'] ?? 'original';
     $ignored = $r['ignored'] ?? false;
@@ -40,7 +39,7 @@
                 @if($best === $r['id'])<span class="pa-pill pa-pill-ok">лучшее</span>@endif
                 @if($r['stale'])<span class="pa-pill pa-pill-neutral">устарело</span>@endif
             </div>
-            <span class="pa-meta">{{ $r['at']?->timezone($tz)->format('d.m H:i') }} · {{ $sources[$r['source']] ?? $r['source'] }}</span>
+            <span class="pa-meta">{{ $r['at']?->timezone($tz)->format('d.m H:i') }} · {{ \App\Models\QuotePartsOffer::sourceLabel($r['source']) }}</span>
             @if($r['key'])
                 <button type="button" wire:click="openDialog({{ $r['id'] }})" class="pa-link"
                         title="{{ $r['rfq_remote_id'] ? 'Переписка с поставщиком по запросу '.$r['rfq_tag'] : 'Обращения к поставщику через QuoteParts' }}">{{ $open ? '▾' : '▸' }} {{ $r['rfq_remote_id'] ? 'переписка'.($nLetters ? ' ('.$nLetters.')' : '') : 'обращения' }}</button>
@@ -145,7 +144,12 @@
                 </span>
             @endif
             @if(! empty($r['description']))<span class="pa-note" @isset($orig['description']) title="Оригинал: {{ $orig['description'] }}" @endisset>Наименование поставщика: <b style="font-weight: 600; color: var(--fg-1)">{{ $r['description'] }}</b>@isset($orig['description'])<span style="color: var(--fg-4); font-size: 11px"> · перевод</span>@endisset</span>@endif
-            @if($r['note'])<span class="pa-note" @isset($orig['note']) title="Оригинал: {{ $orig['note'] }}" @endisset>Поставщик: «{{ $r['note'] }}»@isset($orig['note'])<span style="color: var(--fg-4); font-size: 11px"> · перевод</span>@endisset</span>@endif
+            {{-- Перенесено с другой позиции: поставщик предложил это на запрос по ней. --}}
+            @if($r['moved'] ?? null)
+                <span class="pa-note">↪ {{ $r['moved'] }}@if(\App\Livewire\QuoteParts\PriceRequest::canSend()) · <button type="button" class="pa-link" style="display: inline" wire:click="moveOfferBack({{ $r['id'] }})" wire:loading.attr="disabled"
+                    wire:confirm="Вернуть предложение к позиции, на запрос по которой оно пришло?">вернуть обратно</button>@endif</span>
+            @endif
+            @if($r['note'])<span class="pa-note" @isset($orig['note']) title="Оригинал: {{ $orig['note'] }}" @endisset>{{ ($r['entered'] ?? false) ? 'Примечание' : 'Поставщик' }}: «{{ $r['note'] }}»@isset($orig['note'])<span style="color: var(--fg-4); font-size: 11px"> · перевод</span>@endisset</span>@endif
             @if($clState === \App\Services\QuoteParts\OfferClarifications::ANSWERED)
                 <span class="pa-pill pa-pill-info" style="align-self: flex-start; font-size: 12px; font-weight: 500; padding: 2px 8px">↩ ответил на уточнение {{ $cl['answered_at']->timezone($tz)->format('d.m H:i') }} — решите по ответу</span>
             @elseif($clWaiting)
@@ -188,10 +192,21 @@
                     <button type="button" wire:click="openDialog({{ $r['id'] }})" class="pa-btn pa-btn-secondary {{ $open ? 'is-on' : '' }}" title="Уточнить у поставщика — переписка по запросу или обращение">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Уточнить</button>
                 @endif
-                @unless($r['stale'])
+                <div class="pa-minor">
+                @if(! $r['stale'] && \App\Livewire\QuoteParts\PriceRequest::canSend())
+                    @if($r['entered'] ?? false)
+                        <button type="button" wire:click="withdrawEntered({{ $r['id'] }})" wire:confirm="Убрать цену, внесённую вручную? В выгрузку 1С она не пойдёт."
+                                class="pa-btn pa-btn-ghost" title="Цену внесли по ошибке — убрать">Убрать</button>
+                    @elseif($section !== 'closed')
+                        <button type="button" wire:click="$dispatch('qp-offer-move', { offerId: {{ $r['id'] }} })" class="pa-btn pa-btn-ghost"
+                                title="Поставщик предложил товар, который есть у нас в каталоге под другим M-артикулом, — перенести предложение на ту позицию">Перенести…</button>
+                    @endif
+                @endif
+                @unless($r['stale'] || ($r['entered'] ?? false))
                     <button type="button" wire:click="ignore({{ $r['id'] }}, true)" wire:confirm="Игнорировать это предложение? Его цена не пойдёт в выгрузку 1С."
                             class="pa-btn pa-btn-ghost" title="Поставщик предложил не то — цена не пойдёт в выгрузку 1С и в выбор">Игнорировать</button>
                 @endunless
+                </div>
             @endif
         </div>
     </div>
@@ -201,7 +216,7 @@
             @if($rfq = $this->dialogRfq)
                 @include('livewire.quote-parts._rfq-dialog', ['rfq' => $rfq, 'supplierNames' => app(\App\Services\QuoteParts\QuotePartsRfqService::class)->supplierNames([$rfq]), 'refreshAction' => 'refreshQuotePartsRfq', 'onlySupplier' => $r['key']])
             @elseif($sup = $this->dialogSupplier)
-                <div class="pa-meta" style="margin-bottom: 6px">Предложение не по запросу ({{ $sources[$r['source']] ?? $r['source'] }}) — уточнить можно обращением к поставщику через QuoteParts.</div>
+                <div class="pa-meta" style="margin-bottom: 6px">Предложение не по запросу ({{ \App\Models\QuotePartsOffer::sourceLabel($r['source']) }}) — уточнить можно обращением к поставщику через QuoteParts.</div>
                 <livewire:suppliers.quote-parts-conversations :supplier="$sup" :key="'po-conv-'.$r['id']" />
             @else
                 <div class="pa-meta">Поставщик не найден в справочнике — написать ему из mzCorp нельзя.</div>

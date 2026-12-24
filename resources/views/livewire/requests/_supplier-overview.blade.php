@@ -163,14 +163,27 @@
          сквозной, вид один (решение заказчика 19.11.2026). Позиции без артикула (нет в каталоге и в QuoteParts) раздел
          не видит — они ниже прежним видом. --}}
     @php $cmpNoSku = collect($cmp)->filter(fn ($p) => blank($p['sku']))->values()->all(); @endphp
-    @if($cmp !== [])
+    @php
+        $canEnter = $this->handmadePrices['skus'] !== [] && \App\Livewire\QuoteParts\PriceRequest::canSend();
+        $hasPrices = $cmp !== [] || $this->handmadePrices['any'];
+    @endphp
+    @if($hasPrices || $canEnter)
         <section class="rs-card">
             <div class="rs-head">
                 <h2>Предложения поставщиков</h2>
-                <span class="rs-hint" style="flex: 1 1 300px">Как в «Актуализации цен»: по каждой позиции — «Закупаем здесь», «Уточнить» или «Игнорировать». Выгрузка в 1С — внизу.</span>
-                @if($usd)<span class="rs-hint" style="white-space: nowrap">₽ по курсу {{ number_format($usd, 2, ',', ' ') }}</span>@endif
+                <span class="rs-hint" style="flex: 1 1 300px">{{ $hasPrices ? 'Как в «Актуализации цен»: по каждой позиции — «Закупаем здесь», «Уточнить» или «Игнорировать». Выгрузка в 1С — внизу.' : 'Поставщиков пока не спрашивали. Цена уже известна — внесите её без запроса.' }}</span>
+                @if($usd && $hasPrices)<span class="rs-hint" style="white-space: nowrap">₽ по курсу {{ number_format($usd, 2, ',', ' ') }}</span>@endif
+                @if($canEnter)
+                    <button type="button" class="rs-btn" wire:click="$dispatch('qp-price-enter', { requestId: {{ (int) $this->requestId }} })"
+                            title="Цена поставщика без запроса через QuoteParts: с его сайта, из другого запроса, дана ранее">+ Внести цену поставщика</button>
+                @endif
             </div>
-            <livewire:quote-parts.price-offers :request-id="$this->requestId" :can-export="$canPick" :key="'po-card-'.$this->requestId" />
+            @if($hasPrices)
+                <livewire:quote-parts.price-offers :request-id="$this->requestId" :can-export="$canPick" :key="'po-card-'.$this->requestId" />
+            @else
+                @include('livewire.quoteparts._po-styles')
+                <livewire:quote-parts.offer-dialog :key="'po-dialog-'.$this->requestId" />
+            @endif
         </section>
     @endif
     @if($cmpNoSku !== [])
