@@ -229,6 +229,28 @@ class HandmadeOffersTest extends TestCase
         $this->assertSame([], $page->instance()->newItems->pluck('sku')->all());
     }
 
+    /** 24.12.2026: «убрать, где отказали все» убирала и позиции, где один отказал, а другой ещё не ответил. */
+    public function test_a_position_still_waiting_for_a_supplier_is_not_removed_as_refused_by_all(): void
+    {
+        $ask = fn (int $id, array $byCode) => QuotePartsRfq::query()->forceCreate(['remote_id' => $id, 'tag' => 'QP-'.$id, 'status' => 'open', 'created_by_user_id' => 11,
+            'snapshot' => ['suppliers' => array_map(fn ($key) => ['external_id' => $key, 'sent' => true, 'sent_at' => now()->subHour()->toIso8601String(), 'last_reply_at' => now()->toIso8601String(),
+                'lines' => array_map(fn ($code) => ['code' => $code, 'name' => 'x', 'status' => $byCode[$code][$key]], array_keys(array_filter($byCode, fn ($s) => isset($s[$key]))))], ['00-000005', '00-000006'])]]);
+        $ask(70, ['M10001' => ['00-000005' => 'declined', '00-000006' => 'declined'], 'M10003' => ['00-000005' => 'declined', '00-000006' => 'pending']]);
+
+        $page = $this->screen();
+        $this->assertSame(['M10001'], $page->instance()->refusedItems()->pluck('sku')->all());
+        $page->call('closeRefused', 'M10003')->call('closeAllRefused');
+        $this->assertSame(['M10001'], PricePosition::query()->whereNotNull('closed_at')->pluck('sku')->all());
+        $this->assertSame(['M10003'], $page->instance()->waitItems->pluck('sku')->all(), 'та, где ещё ждём, осталась');
+
+        // Убранную запросили снова — вернулась в «Ждём».
+        $ask(71, ['M10001' => ['00-000006' => 'pending']]);
+        DB::table('supplier_organizations')->insert(['id' => 7, 'name' => 'EVE', 'qp_key' => '00-000007']);
+        QuotePartsRfq::query()->forceCreate(['remote_id' => 72, 'tag' => 'QP-72', 'status' => 'open', 'created_by_user_id' => 11, 'snapshot' => ['suppliers' => [['external_id' => '00-000007',
+            'sent' => true, 'sent_at' => now()->toIso8601String(), 'lines' => [['code' => 'M10001', 'name' => 'x', 'status' => 'pending']]]]]]);
+        $this->assertEqualsCanonicalizing(['M10001', 'M10003'], $this->screen()->instance()->waitItems->pluck('sku')->all());
+    }
+
     /** @return list<array<int, mixed>> строки файла для 1С: артикул, код поставщика, цена, дата, валюта, выбор, комментарий */
     private function sheet(string $path): array
     {

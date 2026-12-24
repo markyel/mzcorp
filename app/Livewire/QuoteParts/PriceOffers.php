@@ -1432,6 +1432,31 @@ class PriceOffers extends Component
     }
 
     /**
+     * Кого по позиции ещё ждём через QuoteParts. itemsFrom этого не считает (скорость страницы), поэтому решения по
+     * позициям вне экрана — «убрать, где отказали все», «снова запросили» — спрашивают здесь, а не $it['waiting']:
+     * без него позиция с одним отказом и одним молчащим поставщиком считалась «отказали все» (24.12.2026).
+     *
+     * @param  array<string, mixed>  $it
+     * @return list<string>
+     */
+    private function waitingFor(array $it): array
+    {
+        $sku = (string) $it['sku'];
+        $alias = $it['alias'] ?? null;
+        $st = ($alias !== null ? ($this->readiness[$alias] ?? null) : null) ?? $this->readiness[$sku] ?? null;
+        if ($st === null) {
+            return [];
+        }
+        $mail = $this->mailBySku[$sku] ?? null;
+
+        return self::waitingSuppliers(
+            array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
+                array_diff($st['asked'], $st['offered'], $st['declined'], $it['offers']->pluck('key')->filter()->all(), $mail['offered'] ?? [], $mail['declined'] ?? [])),
+            $this->allPending->whereIn('sku', array_filter([$sku, $alias])),
+        );
+    }
+
+    /**
      * Поля строки позиции — только для тех, что на экране (itemsFrom их не считает): кого спросили и кто ответил,
      * «ждём ответ», «отложил ответ», «дослать группе», сроки, отказы из писем.
      *
@@ -1476,11 +1501,7 @@ class PriceOffers extends Component
             'wait_until' => $st ? app(PriceRefreshReadiness::class)->waitUntil($st['requested_at']) : null,
             'rfqs' => $st['rfqs'] ?? [],
             // Спросили, а он ни цены, ни отказа: строка «ждём ответ».
-            'waiting' => $st ? self::waitingSuppliers(
-                array_map(fn ($k) => $this->supplierNames[$k] ?? $k,
-                    array_diff($st['asked'], $st['offered'], $st['declined'], $offerKeys, $mail['offered'] ?? [], $mail['declined'] ?? [])),
-                $this->allPending->whereIn('sku', array_filter([$sku, $alias])),
-            ) : [],
+            'waiting' => $this->waitingFor($it),
             'postponed' => $postponed[$sku] ?? ($alias !== null ? ($postponed[$alias] ?? []) : []),
             // Спросили у части группы — подсказка «дослать остальным» (только каталожной позиции).
             'group_gaps' => $it['cid'] !== null ? $this->groupGaps(array_values(array_unique(array_merge($st['asked'] ?? [], $mail['asked'] ?? [])))) : [],
@@ -1845,8 +1866,8 @@ class PriceOffers extends Component
     {
         $closed = $this->closedSkus();
         // Убрана потому, что отказали все, а потом снова запросили (есть кого ждать) — снова ждём ответа.
-        $reasked = fn ($it) => ($it['waiting'] ?? []) !== []
-            && ($this->positions->get($it['sku'])?->closed_offer['reason'] ?? null) === PriceActualizationService::REFUSED;
+        $reasked = fn ($it) => ($this->positions->get($it['sku'])?->closed_offer['reason'] ?? null) === PriceActualizationService::REFUSED
+            && $this->waitingFor($it) !== [];
 
         return $this->sorted($this->byAuthor($this->items->reject(fn ($it) => in_array($it['sku'], $closed, true) && ! $reasked($it))->values()));
     }
@@ -1861,14 +1882,23 @@ class PriceOffers extends Component
     /** «Ждём ответа и отказы»: позиции, где отказали все, — для «убрать, где отказали все». */
     public function refusedItems(): Collection
     {
-        return $this->waitItems->filter(fn ($it) => self::refusedAll($it))->values();
+        return $this->waitItems->filter(function ($it) {
+            // Дешёвая проверка первой; «кого ждём» — только у позиций, где есть отказы и нет цен.
+            $mail = $this->mailBySku[(string) $it['sku']] ?? null;
+            if (! self::refusedAll(['waiting' => [], 'mail_declines' => $mail['declines'] ?? collect()] + $it)) {
+                return false;
+            }
+
+            // Спрошенный письмом и промолчавший — тоже «ждём»: разом такую позицию не убираем.
+            return $this->waitingFor($it) === [] && array_diff($mail['asked'] ?? [], $mail['offered'] ?? [], $mail['declined'] ?? []) === [];
+        })->values();
     }
 
     /** «Убрать · отказали все» у позиции. */
     public function closeRefused(string $sku, PriceActualizationService $service): void
     {
         $it = $this->waitItems->firstWhere('sku', $sku);
-        if ($it === null || ! self::refusedAll($it)) {
+        if ($it === null || ! self::refusedAll($this->details($it))) {
             return;
         }
         $service->closeRefused([$sku => $it['cid'] ? (int) $it['cid'] : null], auth()->user());
