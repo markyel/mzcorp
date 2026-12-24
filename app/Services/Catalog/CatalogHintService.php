@@ -5,6 +5,7 @@ namespace App\Services\Catalog;
 use App\Models\CatalogItem;
 use App\Models\RequestItem;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Подсказки каталога к позициям без карточки — перед запросом поставщикам (24.12.2026). За месяц 373 позиции ушли
@@ -24,6 +25,8 @@ class CatalogHintService
     private const MIN_NAME_TOKEN = 6;
 
     private const SIMILAR_PER_ITEM = 3;
+
+    private const SIMILAR_CACHE_MINUTES = 60;
 
     /** Один и тот же код у десятков карточек (общий артикул серии) ничего не подсказывает. */
     private const MAX_EXACT = 3;
@@ -110,6 +113,34 @@ class CatalogHintService
         }
 
         return $out;
+    }
+
+    /**
+     * То же, что similar(), но посчитанное помнит час: позицию открыли снова — не считаем заново; правка названия,
+     * артикула или бренда — считаем. Только действующие карточки, со всеми полями.
+     *
+     * @param  Collection<int, RequestItem>  $items  без карточки каталога
+     * @return array<int, list<CatalogItem>> request_item_id => похожие карточки
+     */
+    public function similarRemembered(Collection $items): array
+    {
+        $items = $items->keyBy('id');
+        if ($items->isEmpty()) {
+            return [];
+        }
+        $keys = $items->map(fn (RequestItem $it) => 'catalog-similar:'.$it->id.':'.md5($it->parsed_name.'|'.$it->parsed_article.'|'.$it->parsed_brand))->all();
+        $known = Cache::many(array_values($keys));
+        $ids = array_map(fn (string $k) => $known[$k] ?? null, $keys);
+        $new = $items->filter(fn (RequestItem $it) => $ids[$it->id] === null);
+        if ($new->isNotEmpty()) {
+            foreach ($this->similar($new) as $id => $cards) { // не нашлось ничего — не помним: возможен сбой поиска по смыслу
+                $ids[$id] = array_map(fn (CatalogItem $c) => (int) $c->id, $cards);
+                Cache::put($keys[$id], $ids[$id], now()->addMinutes(self::SIMILAR_CACHE_MINUTES));
+            }
+        }
+        $cards = CatalogItem::query()->where('is_active', true)->whereIn('id', array_merge([], ...array_values(array_filter($ids))))->get()->keyBy('id');
+
+        return array_map(fn ($list) => array_values(array_filter(array_map(fn ($id) => $cards->get($id), $list ?? []))), $ids);
     }
 
     /**

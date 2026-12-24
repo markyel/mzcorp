@@ -39,6 +39,10 @@ class RequestItem extends Model
         // используется CategoryRefinementService для активации LLM-pathway.
         'category',
         'supplier_note',
+        // Название для иностранного поставщика (без карточки каталога): englishName(), RequestItemEnglishName.
+        'name_en',
+        'name_en_source',
+        'name_en_manual',
         'data_source',
         // Phase 2: привязка к фото-вложению email'а, из которого Vision-парсер
         // извлёк позицию (см. add_image_attachment_id_to_request_items_table).
@@ -105,6 +109,7 @@ class RequestItem extends Model
             'parsed_qty' => 'decimal:3',
             'parsed_length' => 'decimal:3',
             'is_active' => 'boolean',
+            'name_en_manual' => 'boolean',
             'price_refresh_watched' => 'boolean',
             'possibly_discontinued' => 'boolean',
             'quote_resolved_at' => 'datetime',
@@ -121,6 +126,14 @@ class RequestItem extends Model
             'match_path' => \App\Enums\MatchPath::class,
             'parsing_merged_from' => 'array',
         ];
+    }
+
+    /** Английское название, если оно относится к нынешнему русскому: после переименования прежний перевод не действует. */
+    public function englishName(): ?string
+    {
+        $en = trim((string) $this->name_en);
+
+        return $en !== '' && trim((string) $this->name_en_source) === trim((string) $this->parsed_name) ? $en : null;
     }
 
     /**

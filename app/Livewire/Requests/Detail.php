@@ -1497,10 +1497,48 @@ class Detail extends Component
      */
     public function togglePositionExpand(int $itemId): void
     {
-        if (isset($this->expandedPositions[$itemId])) {
-            unset($this->expandedPositions[$itemId]);
-        } else {
-            $this->expandedPositions[$itemId] = true;
+        // До render() позиции ещё не догружены: без отбора в список попали бы удалённые.
+        $this->request->loadMissing($this->cardRelations());
+        $open = ! $this->isPositionOpen($itemId);
+        // Раскрыта одна: рабочее место, а не лента. false — единственную позицию свернули сами (сама раскрывается только сначала).
+        $this->expandedPositions = [$itemId => $open];
+    }
+
+    /** Единственная позиция заявки (так — в половине заявок) открыта сразу. */
+    public function isPositionOpen(int $itemId): bool
+    {
+        return $this->expandedPositions[$itemId]
+            ?? ($this->expandedPositions === [] && $this->request->items->count() === 1 && $this->request->isAccessibleBy(auth()->user()));
+    }
+
+    /** «Следующая без карточки»: дальше по списку, с конца — сначала; кого ждём (клиента, поставщика) — пропускаем. */
+    public function openNextUnlinked(int $afterId, \App\Services\Request\PositionRowState $states): void
+    {
+        $this->request->loadMissing($this->cardRelations());
+        $items = $this->request->items->where('is_active', true)->values();
+        $from = $items->search(fn ($i) => $i->id === $afterId);
+        $awaiting = $this->requestedItemIds;
+        $next = $items->slice((int) $from + 1)->concat($items->slice(0, (int) $from))
+            ->first(fn ($i) => $i->catalog_item_id === null && ! $awaiting->contains($i->id) && ! in_array('wait', $states->of($i)['flags'], true));
+        if ($next === null) {
+            $this->dispatch('toast', message: 'Больше позиций без карточки нет.', type: 'info');
+
+            return;
+        }
+        $this->expandedPositions = [$next->id => true];
+        $this->dispatch('position-opened', id: $next->id);
+    }
+
+    /** @return array<int, list<array{card: CatalogItem, by: string, code: string}>> карточки, названные прямо в позициях */
+    #[Computed]
+    public function cardHints(): array
+    {
+        try {
+            return app(\App\Services\Catalog\CatalogHintService::class)->exact($this->request->items->where('is_active', true));
+        } catch (\Throwable $e) {
+            Log::warning('Detail: card hints failed (non-fatal)', ['request_id' => $this->request->id, 'error' => $e->getMessage()]);
+
+            return [];
         }
     }
 

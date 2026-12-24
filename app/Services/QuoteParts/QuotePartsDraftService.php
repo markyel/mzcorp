@@ -50,6 +50,8 @@ class QuotePartsDraftService
             $typed = trim((string) ($names['en'][$r->id] ?? ''));
             if (\App\Support\EnglishText::isEnglish($typed)) {
                 $en[$r->id] = \App\Support\EnglishText::fold($typed);
+            } elseif ($ru($r) === trim((string) $r->parsed_name) && $r->englishName() !== null) {
+                $en[$r->id] = $r->englishName(); // подготовлено во вкладке «Позиции»
             } else {
                 $toTranslate[$r->id] = $ru($r);
             }

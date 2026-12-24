@@ -5,7 +5,6 @@ namespace App\Livewire\Requests;
 use App\Models\CatalogItem;
 use App\Models\RequestItem;
 use App\Services\Catalog\CatalogHintService;
-use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -17,8 +16,6 @@ use Livewire\Component;
  */
 class CatalogSimilar extends Component
 {
-    private const CACHE_MINUTES = 60;
-
     #[Locked]
     public int $requestId;
 
@@ -37,22 +34,11 @@ class CatalogSimilar extends Component
         }
 
         // Галочку сняли и поставили — не считаем заново; правка названия или артикула — считаем.
-        $keys = $items->map(fn (RequestItem $it) => 'catalog-similar:'.$it->id.':'.md5($it->parsed_name.'|'.$it->parsed_article.'|'.$it->parsed_brand))->all();
-        $known = Cache::many(array_values($keys));
-        $ids = array_map(fn (string $k) => $known[$k] ?? null, $keys);
-        $new = $items->filter(fn (RequestItem $it) => $ids[$it->id] === null);
-        if ($new->isNotEmpty()) {
-            foreach (app(CatalogHintService::class)->similar($new) as $id => $cards) {
-                $ids[$id] = array_map(fn (CatalogItem $c) => (int) $c->id, $cards);
-                Cache::put($keys[$id], $ids[$id], now()->addMinutes(self::CACHE_MINUTES));
-            }
-        }
-        $cards = CatalogItem::query()->where('is_active', true)->whereIn('id', array_merge([], ...array_values(array_filter($ids))))
-            ->get(['id', 'sku', 'name', 'brand', 'brand_article', 'photo_url'])->keyBy('id');
+        $cards = app(CatalogHintService::class)->similarRemembered($items);
 
         return $items->map(fn (RequestItem $it) => [
             'id' => (int) $it->id, 'name' => (string) $it->parsed_name,
-            'cards' => array_values(array_filter(array_map(fn ($id) => $cards->get($id), $ids[$it->id] ?? []))),
+            'cards' => $cards[$it->id] ?? [],
         ])->filter(fn ($r) => $r['cards'] !== [])->values()->all();
     }
 

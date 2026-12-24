@@ -140,6 +140,18 @@ class ClarificationPanel extends Component
         }
     }
 
+    /** Менеджер поправил текст вопроса в раскрытой позиции (PositionPanel); пустой — вопрос убран. */
+    #[On('clarification-set-question')]
+    public function setItemQuestion(int $itemId, ?string $text = null): void
+    {
+        $text = mb_substr(trim((string) $text), 0, 2000);
+        if ($text === '') {
+            $this->clearItemQuestion($itemId);
+        } else {
+            $this->perItem[$itemId] = $text;
+        }
+    }
+
     /**
      * Типовые вопросы по всем непривязанным позициям, по которым вопроса ещё нет: подбор остановился на
      * вариантах одной модели — его вопрос с вариантами из каталога; иначе — два главных вопроса для этого типа
@@ -503,6 +515,9 @@ class ClarificationPanel extends Component
         $canCompose = $request && $user
             && $request->isAccessibleBy($user)
             && ! $user->hasRole('secretary');
+
+        // Список позиций показывает «вопрос в черновике» и сам текст — у раскрытой позиции.
+        $this->dispatch('clarification-drafts', drafts: $this->perItem);
 
         return view('livewire.requests.items.clarification-panel', [
             'request' => $request,

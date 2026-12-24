@@ -1,0 +1,149 @@
+<?php
+
+namespace App\Services\Request;
+
+use App\Enums\QualityAssessmentStatus;
+use App\Models\ClarificationQuestion;
+use App\Models\RequestItem;
+use App\Services\Catalog\IdentificationHintService;
+use Illuminate\Support\Collection;
+
+/**
+ * Состояние позиции для вкладки «Позиции»: по каким фильтрам её искать и что сейчас по ней происходит — одной строкой
+ * («Не хватает: цвет подсветки, маркировка»). Подробности — в раскрытой позиции.
+ */
+class PositionRowState
+{
+    /** Фильтры в том порядке, в каком стоят над списком. */
+    public const FILTERS = [
+        'no' => 'Без карточки',
+        'ask' => 'Не хватает данных',
+        'wait' => 'Ждём клиента',
+        'answered' => 'Клиент ответил',
+        'supplier' => 'Ждём поставщика',
+        'stale' => 'Цена устарела',
+        'open' => 'Нет в КП',
+        'quoted' => 'В КП',
+    ];
+
+    private const MISSING_SHOWN = 3;
+
+    private const NO_ANSWER = ['', 'null', 'none', '—', '-', 'n/a'];
+
+    public function __construct(private readonly IdentificationHintService $hints) {}
+
+    /**
+     * @param  array{card: \App\Models\CatalogItem, by: string, code: string}|null  $hint  карточка, названная в позиции (CatalogHintService::exact)
+     * @param  string|null  $quote  состояние по КП (QuoteCoverageService::itemMarks)
+     * @return array{flags: list<string>, title: ?string, why: ?string, tone: string, answered: int, asked: int}
+     */
+    public function of(RequestItem $item, bool $awaitingSupplier = false, ?array $hint = null, ?string $quote = null): array
+    {
+        $linked = $item->catalog_item_id !== null;
+        $questions = $item->clarificationQuestions;
+        $waiting = $questions->filter(fn (ClarificationQuestion $q) => ! self::hasAnswer($q) && in_array($q->batch?->status, ['sent', 'answered'], true));
+        $answered = $questions->filter(fn (ClarificationQuestion $q) => self::hasAnswer($q))->count();
+        $missing = $linked ? [] : $this->missing($item);
+
+        $flags = [];
+        if (! $linked) {
+            $flags[] = 'no';
+        }
+        if ($missing !== [] && $waiting->isEmpty() && $hint === null) {
+            $flags[] = 'ask';
+        }
+        if ($waiting->isNotEmpty()) {
+            $flags[] = 'wait';
+        } elseif ($answered > 0) {
+            $flags[] = 'answered';
+        }
+        if ($awaitingSupplier) {
+            $flags[] = 'supplier';
+        }
+        if ($linked && $item->catalogItem?->is_price_actual === false) {
+            $flags[] = 'stale';
+        }
+        if (in_array($quote, ['open', 'deferred'], true)) {
+            $flags[] = 'open';
+        } elseif ($quote === 'quoted') {
+            $flags[] = 'quoted';
+        }
+
+        [$title, $why, $tone] = $linked ? [null, null, 'neutral'] : $this->unlinked($item, $waiting, $awaitingSupplier, $hint, $missing);
+
+        return ['flags' => $flags, 'title' => $title, 'why' => $why, 'tone' => $tone, 'answered' => $answered, 'asked' => $waiting->count() + $answered];
+    }
+
+    /**
+     * Сколько позиций под каждым фильтром; пустые не показываем.
+     *
+     * @param  Collection<int, array{flags: list<string>}>  $states
+     * @return array<string, int>
+     */
+    public static function counts(Collection $states): array
+    {
+        $counts = array_count_values($states->flatMap(fn ($s) => $s['flags'])->all());
+
+        return array_filter(array_map(fn ($k) => $counts[$k] ?? 0, array_combine(array_keys(self::FILTERS), array_keys(self::FILTERS))));
+    }
+
+    /**
+     * @param  Collection<int, ClarificationQuestion>  $waiting
+     * @param  list<string>  $missing
+     * @return array{0: string, 1: ?string, 2: string}
+     */
+    private function unlinked(RequestItem $item, Collection $waiting, bool $awaitingSupplier, ?array $hint, array $missing): array
+    {
+        $lack = $missing === [] ? null : 'Не хватает: '.implode(', ', array_slice(array_map(self::lower(...), $missing), 0, self::MISSING_SHOWN))
+            .(count($missing) > self::MISSING_SHOWN ? ' и ещё '.(count($missing) - self::MISSING_SHOWN) : '');
+
+        if ($hint !== null) {
+            return $hint['by'] === 'sku'
+                ? ['В позиции назван '.$hint['code'], (string) $hint['card']->name, 'warn']
+                : ['Артикул '.$hint['code'].' есть в каталоге', $hint['card']->sku.' · '.$hint['card']->name, 'warn'];
+        }
+        if ($waiting->isNotEmpty()) {
+            $sent = $waiting->map(fn ($q) => $q->batch?->sent_at)->filter()->max();
+
+            return ['Ждём ответ клиента', ($sent ? 'Вопрос отправлен '.$sent->format('d.m').'. ' : '').($lack ?? ''), 'info'];
+        }
+        if ($awaitingSupplier) {
+            return ['Ждём предложение поставщика', 'Запрошена без карточки каталога', 'info'];
+        }
+
+        return match ($item->quality_assessment_status) {
+            QualityAssessmentStatus::InternalCatalogPending->value => ['Карточка ещё не загружена', 'Появится после выгрузки каталога из 1С', 'info'],
+            QualityAssessmentStatus::InternalCatalogNotFound->value => ['Нет в каталоге', $lack, 'neutral'],
+            default => ['Карточка не подобрана', $lack, 'warn'],
+        };
+    }
+
+    /**
+     * Чего не хватает, чтобы опознать деталь: на чём остановился подбор, иначе — вопросы по типу детали без ответа.
+     * Позиция ещё не проверена (IdentificationCoverageService) — «не хватает» не утверждаем.
+     *
+     * @return list<string>
+     */
+    private function missing(RequestItem $item): array
+    {
+        $stopped = (array) (($item->quality_assessment_payload ?? [])['catalog_missing']['items'] ?? []);
+        if ($stopped !== []) {
+            return array_values(array_filter(array_map(fn ($m) => trim((string) ($m['name'] ?? '')), $stopped)));
+        }
+        $hint = $this->hints->forItem($item);
+
+        return $hint === null || ! $hint['checked'] ? [] : array_column(IdentificationHintService::toAsk($hint), 'label');
+    }
+
+    /** Пустой ответ и «null»/«—» из старых ответов модели ответом не считаем. */
+    public static function hasAnswer(ClarificationQuestion $q): bool
+    {
+        return ! in_array(mb_strtolower(trim((string) $q->answer)), self::NO_ANSWER, true);
+    }
+
+    /** С маленькой буквы внутри фразы; «QR-код», «OTIS» — как есть. */
+    private static function lower(string $label): string
+    {
+        return preg_match('/^\p{Lu}\p{Ll}/u', $label) === 1 ? mb_strtolower(mb_substr($label, 0, 1)).mb_substr($label, 1) : $label;
+    }
+}

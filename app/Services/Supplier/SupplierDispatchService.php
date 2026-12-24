@@ -397,7 +397,7 @@ class SupplierDispatchService
         }
         $catalog = $it->catalog_item_id ? $it->catalogItem : null;
         if ($lang === 'en') {
-            $name = $catalog ? ($catalog->name_en ?: $catalog->name ?: $it->parsed_name) : $it->parsed_name;
+            $name = $catalog ? ($catalog->name_en ?: $catalog->name ?: $it->parsed_name) : ($it->englishName() ?: $it->parsed_name);
         } else {
             $name = ($catalog?->name) ?: $it->parsed_name;
         }

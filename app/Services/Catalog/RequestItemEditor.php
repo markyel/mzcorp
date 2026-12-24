@@ -288,6 +288,35 @@ class RequestItemEditor
         return $item;
     }
 
+    /**
+     * Название для иностранного поставщика, вписанное менеджером. Пусто — убрать (запрос переведёт сам).
+     *
+     * @throws \InvalidArgumentException в тексте русские буквы
+     */
+    public function setEnglishName(RequestItem $item, string $text, User $author): RequestItem
+    {
+        $this->ensureCanEdit($item, $author);
+        $text = trim($text);
+        if ($text !== '' && ! \App\Support\EnglishText::isEnglish($text)) {
+            throw new \InvalidArgumentException('Название на английском — без русских букв.');
+        }
+        $new = $text === '' ? null : \App\Support\EnglishText::fold($text);
+        $old = $item->englishName();
+        if ($new === $old) {
+            return $item;
+        }
+
+        DB::transaction(function () use ($item, $new, $old, $author) {
+            $item->name_en = $new;
+            $item->name_en_source = $new === null ? null : trim((string) $item->parsed_name);
+            $item->name_en_manual = $new !== null;
+            $this->appendAudit($item, ['action' => 'edit', 'field' => 'name_en', 'old' => $old, 'new' => $new], $author);
+            $item->save();
+        });
+
+        return $item;
+    }
+
     public function softDelete(RequestItem $item, User $author): void
     {
         $this->ensureCanEdit($item, $author);

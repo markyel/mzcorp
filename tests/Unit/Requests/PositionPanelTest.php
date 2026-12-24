@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Unit\Requests;
+
+use App\Livewire\Requests\Items\ClarificationPanel;
+use App\Livewire\Requests\Items\PositionPanel;
+use App\Livewire\Requests\SupplierDispatchPanel;
+use App\Models\RequestItem;
+use App\Models\User;
+use App\Services\Catalog\CatalogEmbeddingService;
+use App\Services\Catalog\RequestItemEditor;
+use App\Services\Request\PositionRowState;
+use App\Services\Supplier\RequestItemEnglishName;
+use App\Services\Supplier\SupplierDispatchService;
+use App\Services\Supplier\SupplierItemTranslator;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+/**
+ * Вкладка «Позиции» (24.12.2026): раскрытая позиция правится на месте; у позиции без карточки новое русское название
+ * сразу готовит английское — для запроса поставщику, — и его можно поправить. База — SQLite в памяти.
+ */
+class PositionPanelTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['database.connections.pos_test' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''], 'database.default' => 'pos_test',
+            'cache.default' => 'array', 'queue.default' => 'null', 'session.driver' => 'array']);
+        $cols = [
+            'users' => ['name', 'email', 'password', 'archived_at'],
+            'roles' => ['name', 'guard_name'], 'permissions' => ['name', 'guard_name'],
+            'requests' => ['status', 'internal_code', 'client_name', 'client_email', 'subject', 'assigned_user_id', 'closed_at', 'merged_into_id', 'last_activity_at', 'complexity_score', 'complexity_level'],
+            'request_items' => (new RequestItem)->getFillable(),
+            'catalog_items' => ['sku', 'name', 'brand', 'brand_article', 'articles', 'brands', 'name_en', 'brand_article_normalized', 'articles_search', 'brands_search', 'photo_url', 'unit_name', 'part_type',
+                'form_factor', 'size_a', 'size_b', 'size_c', 'size_d', 'size_e', 'size_f', 'price', 'stock_available', 'stock_in_transit', 'lead_time_days', 'is_price_actual', 'is_active', 'description', 'comment', 'last_imported_at'],
+            'manufacturer_brands' => ['name'], 'identification_categories' => ['name', 'slug'], 'app_settings' => ['key', 'value', 'type'],
+            'request_item_photos' => ['request_item_id', 'email_attachment_id', 'is_main', 'sort_order', 'source'], 'email_attachments' => ['email_message_id', 'filename', 'mime_type'],
+            'request_delegations' => ['request_id', 'user_id', 'from_user_id', 'to_user_id', 'delegate_user_id', 'acting_user_id', 'starts_at', 'ends_at', 'revoked_at', 'returned_at', 'ended_at', 'is_active'],
+        ];
+        foreach ($cols as $table => $list) {
+            Schema::create($table, function (Blueprint $t) use ($list) {
+                $t->id();
+                foreach (array_unique($list) as $c) {
+                    str_ends_with($c, '_id') || in_array($c, ['position', 'is_active', 'name_en_manual'], true) ? $t->integer($c)->nullable() : $t->text($c)->nullable();
+                }
+                $t->timestamps();
+            });
+        }
+        foreach (['model_has_roles' => 'role_id', 'model_has_permissions' => 'permission_id'] as $table => $key) {
+            Schema::create($table, function (Blueprint $t) use ($key) {
+                $t->integer($key);
+                $t->string('model_type');
+                $t->integer('model_id');
+            });
+        }
+        DB::table('users')->insert([['id' => 1, 'name' => 'Менеджер'], ['id' => 2, 'name' => 'Чужой']]);
+        DB::table('requests')->insert(['id' => 5, 'internal_code' => 'MZ2026-00005', 'status' => 'assigned', 'assigned_user_id' => 1]);
+        DB::table('catalog_items')->insert(['id' => 7, 'sku' => 'M10007', 'name' => 'Кнопка вызова', 'name_en' => 'Call button', 'is_active' => 1]);
+        DB::table('request_items')->insert(['id' => 10, 'request_id' => 5, 'position' => 1, 'parsed_name' => 'Кнопка', 'parsed_qty' => 1, 'parsed_unit' => 'шт', 'is_active' => 1]);
+        $near = $this->mock(CatalogEmbeddingService::class);
+        $near->shouldReceive('buildQueryText')->andReturn('x');
+        $near->shouldReceive('nearestByMeaning')->andReturn([]);
+        $this->translate(fn (array $names) => array_map(fn ($n) => 'Translated '.mb_strlen($n), $names));
+        $this->actingAs(User::query()->find(1));
+    }
+
+    private function translate(callable $how): void
+    {
+        $this->mock(SupplierItemTranslator::class)->shouldReceive('translate')->andReturnUsing($how);
+    }
+
+    private function item(): RequestItem
+    {
+        return RequestItem::query()->findOrFail(10);
+    }
+
+    private function panel()
+    {
+        return Livewire::test(PositionPanel::class, ['requestId' => 5, 'itemId' => 10]);
+    }
+
+    public function test_a_new_russian_name_prepares_the_english_one_and_it_can_be_corrected(): void
+    {
+        $p = $this->panel()->assertSee('Название на английском')->assertDontSeeHtml('x-init="$wire.translateName()"')
+            ->set('name', 'Кнопка вызова 24В')->call('saveField', 'name')->assertDispatched('item-edited')->assertSet('translating', true)
+            ->assertSeeHtml('x-init="$wire.translateName()"')
+            ->call('translateName')->assertSet('nameEn', 'Translated 17')->assertSee('Перевод автоматический');
+        $this->assertSame('Translated 17', $this->item()->englishName());
+
+        $p->set('nameEn', 'Call button 24V')->call('saveEnglish')->assertSee('Вписано вручную');
+        $this->assertSame('Call button 24V', app(SupplierDispatchService::class)->itemName($this->item(), [], 'en'));
+        $p->set('nameEn', 'кнопка')->call('saveEnglish')->assertHasErrors('nameEn');
+        $this->assertSame('Call button 24V', $this->item()->englishName());
+
+        // Название снова сменили: вписанное относилось к прежнему.
+        $p->set('name', 'Кнопка приказа')->call('saveField', 'name')->assertSet('translating', true);
+        $this->assertNull($this->item()->englishName());
+        $p->call('translateName')->assertSet('nameEn', 'Translated 14');
+    }
+
+    public function test_retranslating_replaces_the_typed_name_only_when_it_worked(): void
+    {
+        app(RequestItemEditor::class)->setEnglishName($this->item(), 'Push button', User::query()->find(1));
+        app(RequestItemEnglishName::class)->remember([10 => ['source' => 'Кнопка', 'en' => 'Button']]);
+        $this->assertSame('Push button', $this->item()->englishName(), 'фоновый перевод вписанное не трогает');
+
+        $this->translate(fn () => []);
+        $this->panel()->call('translateName', true)->assertHasErrors('nameEn')->assertSet('nameEn', 'Push button');
+        $this->translate(fn () => [10 => 'Button']);
+        $this->panel()->call('translateName', true)->assertSet('nameEn', 'Button');
+    }
+
+    public function test_a_late_translation_does_not_stick_to_another_name(): void
+    {
+        app(RequestItemEnglishName::class)->remember([10 => ['source' => 'Старое название', 'en' => 'Old name']]);
+        $this->assertNull($this->item()->englishName());
+        DB::table('request_items')->where('id', 10)->update(['catalog_item_id' => 7]);
+        app(RequestItemEnglishName::class)->remember([10 => ['source' => 'Кнопка', 'en' => 'Button']]);
+        $this->assertNull($this->item()->name_en, 'у позиции с карточкой название берётся из каталога');
+    }
+
+    public function test_a_linked_position_shows_the_card_name_instead(): void
+    {
+        DB::table('request_items')->where('id', 10)->update(['catalog_item_id' => 7]);
+        $this->panel()->assertSee('Call button')->assertDontSee('Название на английском')
+            ->set('name', 'Кнопка приказа')->call('saveField', 'name')->assertSet('translating', false);
+    }
+
+    public function test_bad_values_are_not_saved_and_others_cannot_edit(): void
+    {
+        $this->panel()->set('qty', 'abc')->call('saveField', 'qty')->assertHasErrors('qty')
+            ->set('qty', '2,5')->call('saveField', 'qty')->assertHasNoErrors('qty')
+            ->set('name', ' ')->call('saveField', 'name')->assertHasErrors('name');
+        $this->assertSame(2.5, (float) $this->item()->parsed_qty);
+        $this->assertSame('Кнопка', $this->item()->parsed_name);
+
+        $this->actingAs(User::query()->find(2));
+        $this->panel()->assertForbidden();
+    }
+
+    public function test_an_english_name_changed_after_the_draft_wins_over_the_draft(): void
+    {
+        $draft = ['baseNamesEn' => [10 => 'Button', 11 => 'Chain'], 'editedNamesEn' => [10 => 'Button', 11 => 'Step chain']];
+        $this->assertSame([10], SupplierDispatchPanel::englishChangedSinceDraft($draft, [10 => 'Push button', 11 => 'Chain']));
+        $this->assertSame([], SupplierDispatchPanel::englishChangedSinceDraft(['editedNamesEn' => [10 => 'X']], [10 => 'Push button']));
+    }
+
+    public function test_the_row_says_what_is_going_on(): void
+    {
+        $of = fn (...$a) => app(PositionRowState::class)->of($this->item()->setRelation('clarificationQuestions', collect()), ...$a);
+        $this->assertSame(['no'], $of()['flags']);
+        $this->assertSame('Карточка не подобрана', $of()['title']);
+        $this->assertSame('Ждём предложение поставщика', $of(true)['title']);
+        $this->assertSame(['no', 'supplier', 'open'], $of(true, null, 'open')['flags']);
+        $this->assertSame(['no' => 2, 'supplier' => 1], PositionRowState::counts(collect([$of(), $of(true)])));
+
+        $stopped = $this->item()->setRelation('clarificationQuestions', collect());
+        $stopped->quality_assessment_payload = ['catalog_missing' => ['items' => [['name' => 'Цвет подсветки'], ['name' => 'QR-код'], ['name' => 'Размер'], ['name' => 'Марка']]]];
+        $state = app(PositionRowState::class)->of($stopped);
+        $this->assertSame('Не хватает: цвет подсветки, QR-код, размер и ещё 1', $state['why']);
+        $this->assertContains('ask', $state['flags']);
+    }
+
+    public function test_the_question_typed_at_the_position_goes_to_the_letter(): void
+    {
+        Livewire::test(ClarificationPanel::class, ['requestId' => 5])
+            ->call('setItemQuestion', 10, ' Какой цвет? ')->assertSet('perItem', [10 => 'Какой цвет?'])->assertDispatched('clarification-drafts')
+            ->call('setItemQuestion', 10, '')->assertSet('perItem', []);
+    }
+}

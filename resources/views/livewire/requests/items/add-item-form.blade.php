@@ -2,9 +2,9 @@
     @if(! $expanded)
         <button type="button"
                 wire:click="toggle"
-                class="text-sky-700 hover:underline text-[12.5px] inline-flex items-center gap-1"
+                class="btn btn-sm"
                 title="Добавить новую позицию вручную">
-            + добавить позицию
+            Добавить позицию
         </button>
     @else
         <form wire:submit="save"

@@ -201,6 +201,7 @@ class SupplierDispatchPanel extends Component
         // Название позиции поменяли в карточке после черновика — названия из черновика (и их перевод) устарели:
         // MZ2026-04803 (09.12.2026) — менеджер исправил «Отводной блок…», а письмо уходило со старым английским.
         $renamed = self::renamedSinceDraft($data, array_column($this->items(), 'name', 'id'));
+        $renamedEn = self::englishChangedSinceDraft($data, array_column($this->items(), 'en_name', 'id'));
         foreach (self::DRAFT_FIELDS as $field) {
             if (! array_key_exists($field, $data)) {
                 continue;
@@ -209,7 +210,7 @@ class SupplierDispatchPanel extends Component
             if (in_array($field, $perItem, true)) {
                 $value = array_intersect_key((array) $value, $itemIds);
                 if (in_array($field, ['editedNames', 'editedNamesEn'], true)) {
-                    $value = array_diff_key($value, array_flip($renamed));
+                    $value = array_diff_key($value, array_flip($renamed), $field === 'editedNamesEn' ? array_flip($renamedEn) : []);
                 }
                 $this->{$field} = array_replace($this->{$field}, $value);
                 if ($field === 'selectedItems') {
@@ -222,6 +223,27 @@ class SupplierDispatchPanel extends Component
             $this->{$field} = is_array($this->{$field}) ? (array) $value : (string) $value;
         }
         $this->draftSavedAt = $draft->updated_at?->timezone('Europe/Moscow')->format('d.m H:i');
+    }
+
+    /**
+     * Позиции, чьё английское название подготовили или поправили в карточке после черновика: действует новое.
+     * Черновик, сохранённый до этой отметки (без baseNamesEn), своих английских названий не теряет.
+     *
+     * @param  array<string, mixed>  $draft
+     * @param  array<int|string, string>  $current  item_id => английское название позиции сейчас
+     * @return list<int>
+     */
+    public static function englishChangedSinceDraft(array $draft, array $current): array
+    {
+        $base = (array) ($draft['baseNamesEn'] ?? []);
+        $out = [];
+        foreach ($current as $id => $name) {
+            if (array_key_exists($id, $base) && trim((string) $base[$id]) !== trim((string) $name) && \App\Support\EnglishText::isEnglish($name)) {
+                $out[] = (int) $id;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -254,6 +276,7 @@ class SupplierDispatchPanel extends Component
         }
         // От какого названия позиции сделан черновик (renamedSinceDraft).
         $out['baseNames'] = array_column($this->items(), 'name', 'id');
+        $out['baseNamesEn'] = array_column($this->items(), 'en_name', 'id');
 
         return $out;
     }
@@ -746,9 +769,9 @@ class SupplierDispatchPanel extends Component
             return [
                 'id' => $it->id,
                 'name' => (string) ($catName ?: $it->parsed_name ?: '—'),
-                // EN-дефолт: каталожный name_en, иначе формулировка клиента
-                // (менеджер переведёт в превью English).
-                'en_name' => (string) ($catNameEn ?: $it->parsed_name ?: '—'),
+                // EN-дефолт: каталожный name_en, для позиции без карточки — подготовленное во вкладке «Позиции»,
+                // иначе формулировка клиента (менеджер переведёт в превью English).
+                'en_name' => (string) ($catNameEn ?: $it->englishName() ?: $it->parsed_name ?: '—'),
                 'client_name' => $catName && $catName !== $it->parsed_name ? $it->parsed_name : null,
                 // Артикул для письма: позиция сматчена с каталогом — OEM из нашей базы (первый
                 // внешний, не M-код), иначе распознанный у клиента (SupplierDispatchService::itemOem).
@@ -1985,6 +2008,9 @@ class SupplierDispatchPanel extends Component
         foreach ($translated as $id => $en) {
             $this->editedNamesEn[$id] = $en;
         }
+        // Перевод названия из карточки — запомнить у позиции: вкладка «Позиции» его покажет, следующий запрос возьмёт.
+        app(\App\Services\Supplier\RequestItemEnglishName::class)->remember($items->filter(fn ($it) => isset($translated[$it->id]) && ! $it->catalog_item_id && trim((string) $it->parsed_name) === ($toTranslate[$it->id] ?? null))
+            ->mapWithKeys(fn ($it) => [(int) $it->id => ['source' => $toTranslate[$it->id], 'en' => $translated[$it->id]]])->all());
         unset($this->englishNameGaps);
 
         if ($silent) {

@@ -1902,10 +1902,24 @@
 
                 {{-- Запросы поставщикам — в табе «Поставщики» (SupplierDispatchPanel). --}}
 
+                @include('livewire.requests.items._positions-style')
+
                 <div class="ds-card">
                     <div class="ds-card-header">
-                        <h3>Позиции запроса</h3>
-                        <span class="text-[10.5px] font-semibold text-fg-2 bg-neutral-100 px-1.5 py-0.5 rounded-full">{{ $items->count() }}</span>
+                        @php
+                            $_linkedCount = $items->where('is_active', true)->whereNotNull('catalog_item_id')->count();
+                            $_activeCount = $items->where('is_active', true)->count();
+                            $_qmStates = collect($this->quoteMarks)->pluck('state');
+                            $_canSplit = $_qmStates->contains(fn ($s) => in_array($s, ['open', 'deferred'], true))
+                                && $_qmStates->contains(fn ($s) => ! in_array($s, ['open', 'deferred'], true));
+                            // Позиции связанных заявок (sticky) — пункт меню, только если они есть.
+                            $relatedSticky = $this->relatedStickyRequests;
+                            $stickyItemsCount = $relatedSticky->sum(fn ($r) => $r->items->count());
+                        @endphp
+                        <h3>Позиции</h3>
+                        @if($_activeCount > 0)
+                            <span class="tnum" style="font-size: 13px; color: var(--fg-2)">{{ $_activeCount === 1 ? ($_linkedCount ? '1, карточка подобрана' : '1, без карточки') : $_activeCount.', подобрано '.$_linkedCount }}</span>
+                        @endif
                         @if($req->isParsingInFlight())
                             <span class="chip chip-info" title="Парсер позиций ещё работает. Подождите 10–60 секунд — карточка обновится автоматически.">
                                 <svg class="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1915,59 +1929,35 @@
                             </span>
                         @endif
                         <span class="flex-1"></span>
-                        @php
-                            $_qmStates = collect($this->quoteMarks)->pluck('state');
-                            $_canSplit = $_qmStates->contains(fn ($s) => in_array($s, ['open', 'deferred'], true))
-                                && $_qmStates->contains(fn ($s) => ! in_array($s, ['open', 'deferred'], true));
-                        @endphp
-                        @if($_canSplit || $splitByQuote)
-                            <label class="inline-flex items-center gap-1.5 text-[12px] text-fg-2 cursor-pointer select-none"
-                                   title="Сверху — позиции, на которые КП ещё не выдано; ниже — с КП. Номера позиций прежние">
-                                <input type="checkbox" wire:click="toggleSplitByQuote" @checked($splitByQuote)>
-                                разделить по КП
-                            </label>
-                        @endif
-                        <span class="text-[11.5px] text-fg-3">источник: {{ $items->first()?->data_source ?? '—' }}</span>
-                        @if($deletedCount > 0)
-                            <button wire:click="toggleDeletedItems" class="btn btn-sm">
-                                @if($showDeletedItems)
-                                    Скрыть удалённые
-                                @else
-                                    Показать удалённые ({{ $deletedCount }})
-                                @endif
-                            </button>
-                        @endif
-                        @php
-                            // Sticky-positions toggle — отображаем только если у заявки реально есть связанные.
-                            $relatedSticky = $this->relatedStickyRequests;
-                            $stickyItemsCount = $relatedSticky->sum(fn ($r) => $r->items->count());
-                        @endphp
-                        @if($relatedSticky->isNotEmpty())
-                            <button wire:click="toggleStickyItems" class="btn btn-sm"
-                                    title="Показать позиции связанных через sticky заявок ({{ $relatedSticky->count() }} шт · {{ $stickyItemsCount }} позиций)">
-                                @if($includeStickyItems)
-                                    Скрыть sticky-позиции
-                                @else
-                                    📎 Sticky-позиции ({{ $stickyItemsCount }})
-                                @endif
-                            </button>
-                        @endif
-                        @if($canEditItems && $items->isNotEmpty())
+                        @if($canEditItems && $_activeCount > 0)
                             <button type="button"
                                     wire:click="rematchAllItems"
-                                    wire:confirm="Сбросить текущие привязки к каталогу для всех позиций (кроме «нет в каталоге») и заново их сматчить через A/B/C? Это займёт несколько секунд."
+                                    wire:confirm="Снять привязки со всех позиций (кроме «нет в каталоге») и подобрать карточки заново? Займёт до минуты."
                                     wire:loading.attr="disabled"
                                     wire:target="rematchAllItems"
                                     class="btn btn-sm"
-                                    title="Сбросить привязки и заново сматчить через A/B/C">
-                                <span wire:loading.remove wire:target="rematchAllItems">🔄 Refresh всех</span>
-                                <span wire:loading wire:target="rematchAllItems">⏳ Пересматчиваем…</span>
+                                    title="Снять привязки и подобрать карточки каталога заново">
+                                <span wire:loading.remove wire:target="rematchAllItems">Подобрать заново</span>
+                                <span wire:loading wire:target="rematchAllItems">Подбираю…</span>
                             </button>
-                        @else
-                            <button class="btn btn-sm" disabled>Refresh всех</button>
+                        @endif
+                        @if($_canSplit || $splitByQuote || $deletedCount > 0 || $relatedSticky->isNotEmpty())
+                            <div x-data="{ open: false }" class="relative" @click.outside="open = false" @keydown.escape.window="open = false">
+                                <button type="button" class="btn btn-sm btn-ghost" @click="open = ! open" :aria-expanded="open">Вид</button>
+                                <div x-show="open" x-cloak @click="open = false" class="pos-menu" style="right: 0; top: calc(100% + 4px); min-width: 260px">
+                                    @if($_canSplit || $splitByQuote)
+                                        <button type="button" wire:click="toggleSplitByQuote" title="Сверху — позиции, на которые КП ещё не выдано; ниже — с КП. Номера позиций прежние">{{ $splitByQuote ? 'Не разделять по КП' : 'Разделить по КП' }}</button>
+                                    @endif
+                                    @if($deletedCount > 0)
+                                        <button type="button" wire:click="toggleDeletedItems">{{ $showDeletedItems ? 'Скрыть удалённые' : 'Показать удалённые' }} ({{ $deletedCount }})</button>
+                                    @endif
+                                    @if($relatedSticky->isNotEmpty())
+                                        <button type="button" wire:click="toggleStickyItems" title="Что клиент спрашивал в связанных заявках: {{ $relatedSticky->count() }}">{{ $includeStickyItems ? 'Скрыть' : 'Показать' }} позиции связанных заявок ({{ $stickyItemsCount }})</button>
+                                    @endif
+                                </div>
+                            </div>
                         @endif
                     </div>
-
                     @if($items->isEmpty())
                         <div class="ds-card-body text-center text-fg-3 py-8">
                             @if($req->isParsingInFlight())
@@ -1983,7 +1973,7 @@
                                 <div class="text-[12px] mt-2 text-fg-4">
                                     Бывает, когда письмо содержит только фото без читаемой маркировки,
                                     PDF/DOCX-документа со списком позиций нет, или AI-сервис был недоступен.
-                                    «↻ Перезапустить парсер» прогонит те же файлы заново — поможет только при сбое AI.
+                                    «Перезапустить парсер» прогонит те же файлы заново — поможет только при сбое AI.
                                 </div>
                                 <div class="flex items-center justify-center gap-2 mt-4">
                                     <button type="button" wire:click="reparseItems"
@@ -2018,51 +2008,7 @@
                             @php
                                 // Foundation §6.2 + дизайн 04b: slot-based view.
                                 $slotResolver = app(\App\Services\Kb\PositionSlotResolver::class);
-                                $aggregate = $slotResolver->aggregateProgress($items);
-
-                                $itemsWithPending = $items->filter(fn ($i) => $i->is_active
-                                    && $i->clarificationQuestions->isNotEmpty()
-                                    && $i->clarificationQuestions->contains(fn ($q) => trim((string) $q->answer) === ''
-                                        && in_array($q->batch?->status, ['sent', 'answered'], true)))->count();
-                                $itemsWithJustAnswered = $items->filter(fn ($i) => $i->is_active
-                                    && $i->clarificationQuestions->isNotEmpty()
-                                    && $i->clarificationQuestions->contains(fn ($q) => trim((string) $q->answer) !== ''))->count();
-                                $itemsWithEnrichment = $items->filter(function ($i) {
-                                    $sugg = is_array($i->quality_assessment_payload['enrichment_suggestions'] ?? null)
-                                        ? $i->quality_assessment_payload['enrichment_suggestions'] : [];
-                                    return $i->is_active && ! empty(array_filter($sugg,
-                                        fn ($s) => is_array($s) && ($s['status'] ?? 'pending') === 'pending'));
-                                })->count();
                             @endphp
-
-                            {{-- Hero strip: aggregate slot progress + notice chips --}}
-                            <div class="px-[18px] py-2.5 border-b border-border-subtle bg-surface-2 flex items-center gap-3 text-[12.5px] flex-wrap">
-                                <span class="text-fg-3 text-[11px] uppercase tracking-wider font-semibold">Заполнено</span>
-                                <span class="text-fg-1 font-semibold mono">{{ $aggregate['filled'] }}/{{ $aggregate['total'] }}</span>
-                                <div class="flex-1 max-w-[260px] h-1.5 bg-border-subtle rounded-full overflow-hidden">
-                                    <div class="h-full bg-emerald-500 transition-all" style="width: {{ $aggregate['percent'] }}%"></div>
-                                </div>
-                                <span class="mono text-fg-2 text-[11.5px]">{{ $aggregate['percent'] }}%</span>
-                                <span class="flex-1"></span>
-                                @if($itemsWithEnrichment > 0)
-                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-amber-50 text-amber-800 text-[10.5px] font-semibold"
-                                          title="есть предложения для одного клика «применить»">
-                                        💡 предложения · {{ $itemsWithEnrichment }}
-                                    </span>
-                                @endif
-                                @if($itemsWithPending > 0)
-                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-amber-50 text-amber-800 text-[10.5px] font-semibold"
-                                          title="отправленные вопросы без ответа">
-                                        ⏳ ждут ответа · {{ $itemsWithPending }}
-                                    </span>
-                                @endif
-                                @if($itemsWithJustAnswered > 0)
-                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-emerald-50 text-emerald-800 text-[10.5px] font-semibold"
-                                          title="позиции с полученным ответом от клиента">
-                                        ✓ уточнено · {{ $itemsWithJustAnswered }}
-                                    </span>
-                                @endif
-                            </div>
 
                             {{-- Foundation §6.2 Phase E — топ-секция «Предложенные
                                  уточнения»: все pending suggestions со всех позиций,
@@ -2370,12 +2316,40 @@
                             {{-- Отступы шаблона в разметке списка — четверть её веса (60 позиций — 350 КБ): режем перед отдачей,
                                  текст внутри textarea и pre не трогаем. --}}
                             @php ob_start(); @endphp
-                            <div class="p-[8px] bg-app" style="position:relative" wire:key="positions-list-{{ $req->id }}"
+                            <div style="position:relative" wire:key="positions-list-{{ $req->id }}"
                                  data-gallery="{{ json_encode($positionsGallery, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}"
+                                 x-on:clarification-drafts.window="setDrafts($event.detail.drafts)"
+                                 x-on:position-opened.window="reveal($event.detail.id)"
                                  x-data="{
                                      selected: [],
+                                     filter: 'all',
+                                     find: '',
+                                     drafts: {},
                                      rowMenuOpen: false,
                                      rowMenu: { id: null, flags: '', article: '', label: '', top: 0, right: 0 },
+                                     shown(el) {
+                                         return (this.filter === 'all' || el.dataset.f.split(' ').includes(this.filter))
+                                             && (this.find.trim() === '' || el.dataset.q.includes(this.find.trim().toLowerCase()));
+                                     },
+                                     none() {
+                                         return (this.filter !== 'all' || this.find.trim() !== '') && ! [...document.querySelectorAll('[data-pos]')].some(el => this.shown(el));
+                                     },
+                                     setDrafts(list) {
+                                         {{-- Текст, который сейчас набирают, ответом сервера не затираем. --}}
+                                         const typing = document.activeElement?.dataset?.question;
+                                         const next = Array.isArray(list) ? {} : { ...list };
+                                         if (typing && this.drafts[typing] !== undefined) next[typing] = this.drafts[typing];
+                                         this.drafts = next;
+                                     },
+                                     hasNext(id) {
+                                         return [...document.querySelectorAll('[data-pos-next]')].some(el => Number(el.dataset.pos) !== id);
+                                     },
+                                     reveal(id) {
+                                         const el = document.getElementById('position-' + id);
+                                         if (! el) return;
+                                         if (! this.shown(el)) { this.filter = 'all'; this.find = ''; }
+                                         this.$nextTick(() => el.scrollIntoView({ block: 'start' }));
+                                     },
                                      toggleRowMenu(btn) {
                                          const id = Number(btn.dataset.rowMenu);
                                          if (this.rowMenuOpen && this.rowMenu.id === id) { this.rowMenuOpen = false; return; }
@@ -2395,22 +2369,22 @@
                             {{-- Действия над отмеченными позициями (чекбоксы в карточках, 07.12.2026): варианты на выбор
                                  клиенту — открыть строку нового варианта у каждой / убрать все; удалить позиции разом. --}}
                             @if($canEditItems)
-                                <div x-show="selected.length > 0" x-cloak
-                                     class="flex items-center gap-2 flex-wrap px-3 py-2 mb-2 rounded-md border border-sky-300 bg-surface text-[12.5px]"
-                                     style="position:sticky;top:0;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.06)">
-                                    <span class="text-fg-2">Отмечено позиций: <b x-text="selected.length"></b></span>
+                                <div x-show="selected.length > 0" x-cloak class="flex items-center gap-2 flex-wrap"
+                                     style="position:sticky;top:0;z-index:20;padding:8px 16px;border-bottom:1px solid var(--border-strong);background:var(--sky-50);font-size:13px">
+                                    <span style="font-weight: 600; margin-right: 4px">Отмечено: <span x-text="selected.length"></span></span>
                                     <button type="button" class="btn btn-sm"
                                             @click="$dispatch('open-variant-rows', { ids: selected.map(Number) }); selected = []"
-                                            title="У каждой отмеченной позиции откроется строка для нового варианта на выбор клиенту">➕ Сделать субварианты</button>
+                                            title="У каждой отмеченной позиции откроется строка для нового варианта на выбор клиенту">Добавить варианты</button>
                                     <button type="button" class="btn btn-sm"
-                                            @click="if (confirm('Убрать все варианты у отмеченных позиций (' + selected.length + ')? Сами позиции останутся.')) { $wire.removeVariantsOfItems(selected.map(Number)).then(() => selected = []) }"
-                                            title="Удалить все варианты у отмеченных позиций — позиции остаются">✕ Убрать субварианты</button>
-                                    <button type="button" class="btn btn-sm" style="color:#b91c1c"
-                                            @click="if (confirm('Удалить отмеченные позиции (' + selected.length + ')? Их можно будет восстановить из удалённых.')) { $wire.softDeleteItems(selected.map(Number)).then(() => selected = []) }"
-                                            title="Удалить отмеченные позиции разом">🗑 Удалить позиции</button>
-                                    <button type="button" class="text-fg-3 hover:text-fg-1 ml-auto" @click="selected = []">снять отметку</button>
+                                            @click="if (confirm('Убрать все варианты у отмеченных позиций (' + selected.length + ')? Сами позиции останутся.')) { $wire.removeVariantsOfItems(selected.map(Number)); selected = [] }"
+                                            title="Удалить все варианты у отмеченных позиций — позиции остаются">Убрать варианты</button>
+                                    <button type="button" class="btn btn-sm btn-danger"
+                                            @click="if (confirm('Удалить отмеченные позиции (' + selected.length + ')? Их можно будет восстановить из удалённых.')) { $wire.softDeleteItems(selected.map(Number)); selected = [] }"
+                                            title="Удалить отмеченные позиции разом">Удалить позиции</button>
+                                    <button type="button" class="pos-link" style="margin-left: auto" @click="selected = []">Снять отметку</button>
                                 </div>
                             @endif
+
                             @php
                                 // Phase 2.1 — Inheritance link для текущей позиции.
                                 // child  → одна ссылка на parent-item.
@@ -2419,7 +2393,12 @@
                                 $isInhChild = $req->isInheritanceChild();
                                 $requestedSupplierItemIds = $this->requestedItemIds;
                                 $quoteMarks = $this->quoteMarks;
-                                $hintService = app(\App\Services\Catalog\IdentificationHintService::class);
+                                // Состояние каждой позиции — для фильтров и строки «что сейчас» (PositionRowState).
+                                $rowState = app(\App\Services\Request\PositionRowState::class);
+                                $cardHints = $canEditItems ? $this->cardHints : [];
+                                $rowStates = $items->mapWithKeys(fn ($i) => [$i->id => $rowState->of($i, $requestedSupplierItemIds->contains($i->id), $cardHints[$i->id][0] ?? null, $quoteMarks[$i->id]['state'] ?? null)]);
+                                $rowFilters = \App\Services\Request\PositionRowState::counts($rowStates->only($items->where('is_active', true)->pluck('id')->all())->values());
+                                $showFilters = $items->count() > 5;
                                 // «разделить по КП»: сверху без КП (нет в КП, ответим позже), ниже остальное; порядок и номера — прежние.
                                 $quoteGroups = [['title' => null, 'items' => $items]];
                                 if ($splitByQuote && $quoteMarks !== []) {
@@ -2430,35 +2409,48 @@
                                     ];
                                 }
                             @endphp
+                            @if($showFilters)
+                                <div class="flex items-center flex-wrap" style="gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border)">
+                                    @foreach(['all' => 'Все'] + array_intersect_key(\App\Services\Request\PositionRowState::FILTERS, $rowFilters) as $_key => $_label)
+                                        <button type="button" class="pos-filter tnum" :class="filter === '{{ $_key }}' && 'on'" :aria-pressed="filter === '{{ $_key }}'" @click="filter = '{{ $_key }}'">{{ $_label }} <b style="font-weight: 600">{{ $_key === 'all' ? $_activeCount : $rowFilters[$_key] }}</b></button>
+                                    @endforeach
+                                    <span class="flex-1"></span>
+                                    <input type="search" class="pos-in" style="width: 200px; height: 28px" x-model.debounce.150ms="find" placeholder="Найти позицию" aria-label="Найти позицию">
+                                </div>
+                            @endif
+                            <div class="pos-scroll"><div class="pos-body">
+                            <div class="pos-grid pos-head">
+                                <span>№</span><span>Фото</span><span>Просит клиент</span><span class="pos-r">Кол-во</span><span>Карточка каталога</span><span class="pos-r">Цена, наличие</span><span class="pos-r">Сумма</span><span></span>
+                            </div>
                             @foreach($quoteGroups as $_group)
                             @if($_group['title'])
-                                <div class="px-1 pt-2 pb-1 text-[12px] font-semibold" style="{{ $_group['tone'] }}{{ $loop->first ? '' : ';margin-top:10px' }}">
+                                <div class="font-semibold" style="padding: 10px 16px 6px; font-size: 13px; border-bottom: 1px solid var(--border); {{ $_group['tone'] }}">
                                     {{ $_group['title'] }} · {{ $_group['items']->count() }}
                                 </div>
                             @endif
                             @foreach($_group['items'] as $item)
                                 @php
-                                    $_expanded = (bool) ($expandedPositions[$item->id] ?? false);
-                                    $slots = $_expanded ? $slotResolver->resolve($item) : [];
+                                    $_expanded = $this->isPositionOpen($item->id);
                                     $inhLinkForItem = $inhLinksMap->get($item->id);
                                 @endphp
                                 @include('livewire.requests.items._position-card', [
                                     'item' => $item,
-                                    'slots' => $slots,
+                                    'state' => $rowStates[$item->id],
+                                    'hint' => $cardHints[$item->id][0] ?? null,
                                     'isImageAttachment' => $isImageAttachment,
                                     'canEditItems' => $canEditItems,
                                     'items' => $items,
                                     'expanded' => $_expanded,
-                                    'hintService' => $hintService,
                                     'galleryIndex' => $positionsItemIdx[$item->id] ?? null,
                                     'galleryItems' => $positionsGallery,
                                     'inheritanceLink' => $inhLinkForItem,
                                     'inheritanceIsChild' => $isInhChild,
-                                    'awaitingSupplier' => $requestedSupplierItemIds->contains($item->id),
                                     'quoteMark' => $quoteMarks[$item->id] ?? null,
                                 ])
                             @endforeach
                             @endforeach
+                            <div x-show="none()" x-cloak style="padding: 28px 16px; text-align: center; color: var(--fg-2)">Таких позиций нет</div>
+                            </div></div>
                             @if($canEditItems)
                                 @include('livewire.requests.items._position-menu')
                             @endif
@@ -2640,23 +2632,19 @@
                                     : 0.0;
                                 $netto = round($subtotal - $vat, 2);
                                 $hasAnyPrice = $countedItems > 0;
-                                $totalsTitle = $hasAnyPrice
-                                    ? "посчитано позиций: {$countedItems} из {$items->count()}"
-                                    : 'ни одна позиция не привязана к каталогу';
                             @endphp
-                            <div class="px-[18px] py-3 bg-surface-2 flex items-center gap-3.5 text-[12.5px] border-t border-border-subtle rounded-b-md"
-                                 title="{{ $totalsTitle }}">
+                            <div class="flex items-center flex-wrap tnum" style="gap: 6px 18px; padding: 12px 16px; font-size: 13px; color: var(--fg-2)">
                                 @if($canEditItems && ! auth()->user()?->hasRole('secretary'))
                                     <livewire:requests.items.add-item-form
                                         :request-id="$req->id"
                                         :key="'add-item-form-' . $req->id" />
-                                @else
-                                    <span class="text-fg-3">+ добавить позицию</span>
                                 @endif
                                 <span class="flex-1"></span>
-                                <span class="text-fg-3">без НДС:</span><span class="{{ $hasAnyPrice ? 'text-fg-1' : 'text-fg-3' }} mono">{{ $hasAnyPrice ? number_format($netto, 2, '.', ' ') . ' ₽' : '—' }}</span>
-                                <span class="text-fg-3">в т.ч. НДС {{ rtrim(rtrim(number_format($vatPercent, 1, '.', ''), '0'), '.') }}%:</span><span class="{{ $hasAnyPrice ? 'text-fg-1' : 'text-fg-3' }} mono">{{ $hasAnyPrice ? number_format($vat, 2, '.', ' ') . ' ₽' : '—' }}</span>
-                                <span class="text-fg-3">итого:</span><span class="{{ $hasAnyPrice ? 'text-fg-1' : 'text-fg-3' }} mono text-[14px]">{{ $hasAnyPrice ? number_format($totalAll, 2, '.', ' ') . ' ₽' : '—' }}</span>
+                                <span>По ценам каталога: {{ $countedItems }} из {{ $_activeCount }}</span>
+                                @if($hasAnyPrice)
+                                    <span>НДС {{ rtrim(rtrim(number_format($vatPercent, 1, '.', ''), '0'), '.') }}%: {{ number_format($vat, 2, ',', ' ') }} ₽</span>
+                                    <span style="font-size: 14px; font-weight: 600; color: var(--fg-1)" title="Без НДС {{ number_format($netto, 2, ',', ' ') }} ₽">Итого {{ number_format($totalAll, 2, ',', ' ') }} ₽</span>
+                                @endif
                             </div>
                         </div>
                     @endif
@@ -2728,9 +2716,6 @@
                          eager-загрузка практически бесплатна.
                     --}}
                     @if($canEditItems)
-                        <livewire:requests.items.item-edit-dialog
-                            :request-id="$req->id"
-                            wire:key="item-edit-{{ $req->id }}" />
                         <livewire:requests.items.item-catalog-link-dialog
                             :request-id="$req->id"
                             wire:key="item-catalog-link-{{ $req->id }}" />
