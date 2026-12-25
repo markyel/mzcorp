@@ -29,8 +29,10 @@
         ? 'ответили '.$it['offered'].' из '.$it['asked'].($it['declined'] ? ' · отказ '.$it['declined'] : '').($it['offers']->count() > $suppliers && $suppliers > 0 ? ' · предложений '.$it['offers']->count() : '')
         : 'без запроса · предложений '.$it['offers']->count();
     $rub = fn ($v) => number_format((float) $v, 0, ',', ' ');
+    // Карточка заявки: выгружено в 1С и завершено — предложения свёрнуты, остаётся итог (PriceOffers::foldedInCard).
+    $fold = $this->foldedInCard($it, $section);
 @endphp
-<div wire:key="poi-{{ $section }}-{{ $it['sku'] }}" class="pa-pos is-{{ $status }}">
+<div wire:key="poi-{{ $section }}{{ $fold ? '-fold' : '' }}-{{ $it['sku'] }}" @if($fold) x-data="{ open: false }" @endif class="pa-pos is-{{ $status }}">
     <div class="pa-head">
         <div class="pa-head-main">
             @if($it['cid'])
@@ -125,7 +127,10 @@
     @if($section === 'closed' && $pos?->closed_at)
         @php $co = $pos->closed_offer ?? []; @endphp
         <div class="pa-reopen" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
+            <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ($pos->exported_at ? ', в 1С выгружено: ' : ($pos->price_export_id ? ', после выгрузки в 1С выбор изменили. Было: ' : ', без выгрузки в 1С. Выбрано: ')).$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
+            @if($fold)
+                <button type="button" x-on:click="open = ! open" x-bind:aria-expanded="open" class="pa-btn pa-btn-link" style="align-self: center" x-text="open ? 'Свернуть' : 'Показать предложения'">Показать предложения</button>
+            @endif
             <button type="button" wire:click="reopen('{{ $it['sku'] }}')" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary">Вернуть в работу</button>
         </div>
     @endif
@@ -140,6 +145,7 @@
         </div>
     @endif
 
+    @if($fold)<div class="pa-fold" x-show="open" x-cloak>@endif
     @php $candShown = []; @endphp
     @foreach($it['offers'] as $r)
         @include('livewire.quoteparts._po-offer', ['r' => $r, 'it' => $it, 'chosen' => $chosen, 'best' => $best, 'only' => $only, 'pos' => $pos, 'reopened' => $section === 'new'])
@@ -301,4 +307,5 @@
             @endforeach
         </div>
     @endif
+    @if($fold)</div>@endif
 </div>

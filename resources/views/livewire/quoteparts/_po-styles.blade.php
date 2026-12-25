@@ -47,7 +47,7 @@
         .pa-reopen{padding:6px 20px;border-bottom:1px solid var(--border);font-size:12px;color:var(--fg-2);background:var(--bg-surface)}
         .pa-card{padding:12px 16px;background:var(--bg-app);border-bottom:1px solid var(--border)}
         .pa-offer{border-top:1px solid var(--border);background:var(--bg-surface)}
-        .pa-head + .pa-offer,.pa-reopen + .pa-offer,.pa-card + .pa-offer{border-top:0}
+        .pa-fold > .pa-offer:first-child,.pa-head + .pa-offer,.pa-reopen + .pa-offer,.pa-card + .pa-offer{border-top:0}
         .pa-minor{display:flex;justify-content:center;gap:2px}
         .pa-minor .pa-btn{flex:1 1 0;min-width:0;padding:0 2px}
         .pa-add{display:flex;padding:8px 16px 8px 20px;border-top:1px solid var(--border-subtle);background:var(--bg-surface)}

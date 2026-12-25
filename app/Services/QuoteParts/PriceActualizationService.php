@@ -296,6 +296,8 @@ class PriceActualizationService
         DB::transaction(function () use ($positions, $choices, $by, $export) {
             foreach ($positions as $cid => $sku) {
                 $c = $choices->get($cid);
+                // Эту цену уже выгрузили раньше («Выгрузить в 1С» без завершения): закупочное решение — с той выгрузкой.
+                $sent = $export === null ? PricePosition::query()->with('priceExport')->where('sku', $sku)->whereNotNull('exported_at')->first()?->priceExport : null;
                 PricePosition::query()->updateOrCreate(['sku' => $sku], [
                     'catalog_item_id' => $cid,
                     'in_export_at' => null,
@@ -308,8 +310,8 @@ class PriceActualizationService
                     ] : null,
                 ] + ($export ? ['exported_at' => now(), 'price_export_id' => $export->id] : []));
                 // Завершили с выгрузкой в 1С — закупочное решение; без выгрузки цена в 1С не ушла.
-                if ($export !== null) {
-                    self::recordDecision((int) $cid, (string) $sku, $c, $export, $by);
+                if ($export !== null || ($sent !== null && ! DB::table('price_purchase_decisions')->where('sku', $sku)->where('price_export_id', $sent->id)->exists())) {
+                    self::recordDecision((int) $cid, (string) $sku, $c, $export ?? $sent, $by);
                 }
             }
         });

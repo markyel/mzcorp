@@ -491,6 +491,73 @@ class HandmadeOffersTest extends TestCase
         Livewire::test(OfferDialog::class)->dispatch('qp-price-enter', sku: null, requestId: 50)->assertSee('M10003')->assertSee('Плата');
     }
 
+    public function test_the_request_card_stops_asking_to_export_what_is_exported(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['procurement.price_export.disk' => 'local']);
+        Schema::create('price_purchase_decisions', function (Blueprint $t) {
+            $t->id();
+            foreach (['catalog_item_id', 'sku', 'supplier_key', 'supplier_name', 'price', 'currency', 'source', 'offer_ref', 'price_export_id', 'decided_by_user_id', 'decided_at'] as $c) {
+                $t->text($c)->nullable();
+            }
+            $t->timestamps();
+        });
+        DB::table('requests')->insert(['id' => 50, 'internal_code' => 'MZ-TEST', 'created_at' => now()]);
+        foreach ([2, 3] as $i => $cid) {
+            DB::table('request_items')->insert(['id' => 500 + $i, 'request_id' => 50, 'catalog_item_id' => $cid, 'parsed_name' => 'x', 'is_active' => 1, 'position' => $i + 1]);
+        }
+        $enter = fn (string $sku, int $cid, float $price) => app(HandmadeOfferService::class)->enter($sku, $cid, '00-000006', ['source' => 'offline', 'price' => $price, 'currency' => 'USD'], $this->by, 50);
+        $o = $enter('M10003', 3, 12.5);
+        $this->screen();
+        $cardClass = new class extends PriceOffers
+        {
+            #[\Livewire\Attributes\Computed]
+            public function windowRfqs(): \Illuminate\Support\Collection
+            {
+                return new \Illuminate\Database\Eloquent\Collection;
+            }
+        };
+        $open = fn () => Livewire::test($cardClass::class, ['requestId' => 50, 'canExport' => true]);
+        $decisions = fn () => DB::table('price_purchase_decisions')->count();
+        $both = 'Выгрузить и завершить сбор цен';
+
+        // Выгрузили без завершения — осталось завершить; закупочное решение — с той выгрузкой.
+        $open()->call('choose', $o->id)->assertSee($both.' · 1')->call('exportCard', false);
+        $open()->assertDontSee($both)->assertSee('Завершить сбор цен · 1')->assertSee('Выгрузить ещё раз')->assertDontSee('Показать предложения');
+        $this->assertSame(0, $decisions());
+        $open()->call('finishCard');
+        $this->assertSame(1, $decisions());
+
+        // Всё сделано: кнопок нет, предложения свёрнуты; устаревшая страница второй раз не выгружает.
+        $open()->assertDontSee('Завершить сбор цен')->assertDontSee($both)->assertSee('сбор цен завершён')->assertSee('Показать предложения')->assertSee('в 1С выгружено: OSS')
+            ->call('exportCard', true)->assertDispatched('toast');
+        $this->assertSame([1, 1], [\App\Models\PriceExport::query()->count(), $decisions()]);
+        $open()->call('exportCard', false);
+        $this->assertSame([2, 1], [\App\Models\PriceExport::query()->count(), $decisions()], 'файл ещё раз — решение то же');
+
+        // Выбрали поставщика по второй позиции — кнопки про неё одну.
+        $this->travel(1)->minutes();
+        $second = $enter('M10002', 2, 7);
+        $open()->call('choose', $second->id)->assertSee($both.' · 1')->call('exportCard', true);
+        $this->assertSame(['M10002'], array_values(array_unique(array_column($this->sheet((string) \App\Models\PriceExport::query()->latest('id')->first()->file_path), 0))));
+
+        // Сменили выбор после выгрузки — цена в 1С прежняя: позиция развёрнута, её снова выгружают.
+        app(PriceActualizationService::class)->choose($o->fresh(), $this->by);
+        $page = $open()->assertSee('после выгрузки в 1С выбор изменили')->assertSee('Выгрузить в 1С · 1')->assertDontSee($both);
+        $this->assertSame(1, substr_count($page->html(), 'class="pa-fold"'), 'свёрнута только вторая');
+
+        // Выбор сняли, а сбор по всем позициям завершён — неактивных кнопок нет.
+        $kept = DB::table('catalog_item_supplier_choices')->get()->map(fn ($r) => (array) $r)->all();
+        DB::table('catalog_item_supplier_choices')->delete();
+        $open()->assertSee('Сбор цен завершён')->assertDontSee('Завершить сбор цен')->assertDontSee($both);
+        DB::table('catalog_item_supplier_choices')->insert($kept);
+
+        // Новое предложение после завершения — снова в работе.
+        $this->travel(1)->minutes();
+        app(HandmadeOfferService::class)->enter('M10002', 2, '00-000005', ['source' => 'offline', 'price' => 6, 'currency' => 'USD'], $this->by, 50);
+        $open()->assertSee($both.' · 2')->assertDontSee('Показать предложения');
+    }
+
     public function test_the_dialog_enters_a_price_and_moves_an_offer(): void
     {
         $this->screen();

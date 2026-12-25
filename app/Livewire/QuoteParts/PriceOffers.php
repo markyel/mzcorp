@@ -375,7 +375,10 @@ class PriceOffers extends Component
      * выгружаются позиции заявки с выбранным поставщиком. Прежде у карточки была своя полоса со своей выгрузкой: она
      * знала только запросы этой заявки, и выбор на письме по другой заявке в неё не попадал (MZ2026-03291, 02.12.2026).
      *
-     * @return array{chosen: Collection<int, array<string, mixed>>, total: int, sum: float}
+     * «Выгрузить» и «Завершить» — только у позиций, где это ещё не сделано (25.12.2026): прежде красная «Выгрузить и
+     * завершить сбор цен» горела и после выгрузки, а повторное нажатие писало второе закупочное решение.
+     *
+     * @return array{chosen: Collection<int, array<string, mixed>>, export: Collection<int, array<string, mixed>>, finish: Collection<int, array<string, mixed>>, exported_at: ?\Illuminate\Support\Carbon, idle: bool, total: int, sum: float}
      */
     #[Computed]
     public function cardBar(): array
@@ -392,6 +395,11 @@ class PriceOffers extends Component
 
         return [
             'chosen' => $chosen,
+            'export' => $chosen->filter(fn ($it) => $this->cardWork($it)['export'])->values(),
+            'finish' => $chosen->filter(fn ($it) => $this->cardWork($it)['finish'])->values(),
+            'exported_at' => $chosen->map(fn ($it) => $this->positionOf((string) $it['sku'])?->exported_at)->filter()->max(),
+            // Ничего не выбрано и выбирать не ждут: сбор цен по всем позициям завершён.
+            'idle' => $chosen->isEmpty() && $items->every(fn ($it) => $this->cardSection($it) === 'closed'),
             'total' => $items->count(),
             'sum' => (float) $chosen->sum(function ($it) use ($picked) {
                 $c = $picked($it);
@@ -402,12 +410,54 @@ class PriceOffers extends Component
         ];
     }
 
-    /** «Выгрузить в 1С» / «Выгрузить и завершить сбор цен» из карточки заявки — позиции заявки с выбором. */
+    /**
+     * Что по позиции заявки с выбранным поставщиком ещё не сделано: export — цена не выгружена (или после выгрузки сменили
+     * выбор — exported_at снят, пришло новое предложение), finish — сбор цен не завершён.
+     *
+     * @return array{export: bool, finish: bool}
+     */
+    private function cardWork(array $it): array
+    {
+        $at = $this->positionOf((string) $it['sku'])?->exported_at;
+        if ($this->cardSection($it) === 'closed') {
+            return ['export' => $at === null, 'finish' => false];
+        }
+
+        return [
+            // Новую позицию без карточки каталога завершает только выгрузка (finishCard — по карточкам).
+            'export' => $at === null || ! $it['cid'] || $it['offers']->contains(fn ($r) => $r['created'] && $r['created']->gt($at)),
+            'finish' => true,
+        ];
+    }
+
+    /**
+     * Свернуть предложения позиции в карточке заявки: цена выгружена в 1С, сбор завершён, и с тех пор ничего нового —
+     * ни предложения, ни запроса поставщикам, ни смены выбора (25.12.2026).
+     */
+    public function foldedInCard(array $it, string $section): bool
+    {
+        $pos = $this->positionOf((string) $it['sku']);
+
+        return $this->requestId !== null && $section === 'closed' && $pos?->exported_at !== null && ! isset($pos->closed_offer['reason'])
+            && ! (($it['requested_at'] ?? null) && $it['requested_at']->gt($pos->closed_at));
+    }
+
+    /**
+     * «Выгрузить в 1С» / «Выгрузить и завершить сбор цен» из карточки заявки — позиции с выбором, где это ещё не сделано.
+     * Всё уже выгружено — «Выгрузить ещё раз» отдаёт файл по всем выбранным.
+     */
     public function exportCard(bool $finish, bool $ask = false)
     {
         $service = app(PriceActualizationService::class);
         abort_unless($this->requestId !== null && $this->canExport, 403);
-        $positions = $this->cardBar['chosen']->map(fn ($it) => PricePosition::query()->firstOrCreate(['sku' => (string) $it['sku']], ['catalog_item_id' => $it['cid'] ?: null]))->values();
+        $bar = $this->cardBar;
+        $todo = $finish ? $bar['chosen']->filter(fn ($it) => in_array(true, $this->cardWork($it), true))->values() : $bar['export'];
+        if ($finish && $todo->isEmpty() && $bar['chosen']->isNotEmpty()) {
+            $this->dispatch('toast', type: 'success', message: 'Уже выгружено в 1С, сбор цен завершён.');
+
+            return null;
+        }
+        $positions = ($todo->isEmpty() ? $bar['chosen'] : $todo)->map(fn ($it) => PricePosition::query()->firstOrCreate(['sku' => (string) $it['sku']], ['catalog_item_id' => $it['cid'] ?: null]))->values();
         if ($positions->isEmpty()) {
             $this->dispatch('toast', type: 'error', message: 'Нет позиций с выбранным поставщиком — нажмите «Закупаем здесь» у предложения позиции.');
 
@@ -419,14 +469,14 @@ class PriceOffers extends Component
 
         return $this->exportPositions($positions, $finish, $service, $finish
             ? 'Выгружено в 1С и сбор цен завершён: '.$positions->count().' поз. Уйдут из «Актуализации цен», вернутся с новым предложением.'
-            : 'Выгружено в 1С: '.$positions->count().' поз. Сбор цен по ним продолжается.');
+            : 'Выгружено в 1С: '.$positions->count().' поз.'.($bar['finish']->isNotEmpty() ? ' Сбор цен по ним продолжается.' : ''));
     }
 
     /** «Завершить сбор цен» из карточки без выгрузки: позиции заявки с выбором уходят из «Актуализации цен». */
     public function finishCard(PriceActualizationService $service): void
     {
         abort_unless($this->requestId !== null && $this->canExport, 403);
-        $map = $this->cardBar['chosen']->filter(fn ($it) => $it['cid'])->mapWithKeys(fn ($it) => [(int) $it['cid'] => (string) $it['sku']])->all();
+        $map = $this->cardBar['finish']->filter(fn ($it) => $it['cid'])->mapWithKeys(fn ($it) => [(int) $it['cid'] => (string) $it['sku']])->all();
         if ($map === []) {
             return;
         }
