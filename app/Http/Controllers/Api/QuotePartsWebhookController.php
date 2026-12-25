@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Jobs\QuoteParts\HandleQuotePartsConversationJob;
 use App\Jobs\QuoteParts\HandleQuotePartsEventJob;
+use App\Jobs\QuoteParts\HandleQuotePartsPhotosJob;
 use App\Jobs\QuoteParts\HandleQuotePartsPriceListJob;
 use App\Jobs\QuoteParts\SyncQuotePartsDeclinesJob;
 use Illuminate\Http\JsonResponse;
@@ -50,6 +51,19 @@ class QuotePartsWebhookController extends Controller
         // Поставщик прислал прайс: копия офферов и уведомление снабжению.
         if ($event === 'price_list.matched' && is_int($data['price_list_id'] ?? null)) {
             HandleQuotePartsPriceListJob::dispatch(array_intersect_key($data, array_flip(['price_list_id', 'supplier', 'stats'])));
+
+            return response()->json(['ok' => true], 202);
+        }
+
+        // Поставщик добавил фото к предложению или убрал: забрать предложения сразу, о позднем фото — сказать автору.
+        if ($event === 'offer.photos' && is_int($data['offer_id'] ?? null)) {
+            HandleQuotePartsPhotosJob::dispatch(
+                $data['offer_id'],
+                is_int($data['rfq_id'] ?? null) ? $data['rfq_id'] : null,
+                is_string($data['supplier'] ?? null) ? $data['supplier'] : null,
+                (int) ($data['added'] ?? 0),
+                (bool) ($data['with_price'] ?? false),
+            );
 
             return response()->json(['ok' => true], 202);
         }

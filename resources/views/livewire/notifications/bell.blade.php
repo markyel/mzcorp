@@ -49,6 +49,7 @@
                                 'quoteparts_reply' => '📨',
                                 'quoteparts_question' => '❓',
                                 'quoteparts_ready' => '✅',
+                                'quoteparts_photos' => '📷',
                                 'quoteparts_conversation' => '🗂',
                                 'quoteparts_price_list' => '📋',
                                 'quoteparts_letter' => '📭',
@@ -70,6 +71,7 @@
                                 'quoteparts_reply' => 'Поставщик ответил · ' . ($data['tag'] ?? 'QuoteParts') . (! empty($data['internal_code']) ? ' · ' . $data['internal_code'] : ''),
                                 'quoteparts_question' => 'Поставщик спрашивает · ' . ($data['tag'] ?? 'QuoteParts') . (! empty($data['internal_code']) ? ' · ' . $data['internal_code'] : ''),
                                 'quoteparts_ready' => 'Цены собраны, можно выбирать · ' . ($data['tag'] ?? 'QuoteParts') . (! empty($data['internal_code']) ? ' · ' . $data['internal_code'] : ''),
+                                'quoteparts_photos' => 'Поставщик добавил фото · ' . ($data['tag'] ?? 'QuoteParts') . (! empty($data['internal_code']) ? ' · ' . $data['internal_code'] : ''),
                                 'quoteparts_price_list' => 'Прайс поставщика' . (! empty($data['supplier']) ? ' · ' . $data['supplier'] : ''),
                                 'quoteparts_letter' => 'Письмо поставщика без запроса' . (! empty($data['from']) ? ' · ' . $data['from'] : ''),
                                 'quoteparts_conversation' => ($data['topic'] ?? '') === 'support' ? 'Письмо в поддержку QuoteParts: ' . ($data['subject'] ?? '') : (($data['started_by'] ?? '') === 'supplier' ? 'Поставщик написал: ' . ($data['subject'] ?? '') : 'Ответ в обращении: ' . ($data['subject'] ?? '')),
@@ -91,7 +93,7 @@
                                 'quoteparts_price_list' => 'цен записано: ' . ($data['offers'] ?? 0) . ' · на проверку: ' . ($data['check'] ?? 0) . ' · не найдено: ' . ($data['none'] ?? 0),
                                 'quoteparts_ready' => ! empty($data['request_id']) ? 'выберите предложение во вкладке «Поставщики»' : 'выберите предложение в «Актуализации цен»',
                                 'quoteparts_letter' => ($data['subject'] ?? '') . ' · привяжите к запросу в QuoteParts → «Письма без запроса»',
-                                'quoteparts_reply', 'quoteparts_question', 'quoteparts_conversation' => ($data['supplier'] ?? 'поставщик') . (! empty($data['preview']) ? ' · ' . $data['preview'] : ''),
+                                'quoteparts_reply', 'quoteparts_question', 'quoteparts_photos', 'quoteparts_conversation' => ($data['supplier'] ?? 'поставщик') . (! empty($data['preview']) ? ' · ' . $data['preview'] : ''),
                                 default => '',
                             };
                             $reqId = $data['request_id'] ?? null;
@@ -106,7 +108,7 @@
                                     : route('mail.inbox', ['mbox' => $data['mailbox_id'] ?? null, 'folder' => 'drafts', 'open' => $data['draft_id'] ?? null]),
                                 // Ответ / вопрос поставщика через QuoteParts — туда, откуда запрос отправлен: из заявки — её вкладка
                                 // «Поставщики», из «Снабжения» — «Актуализация цен» / «Вопросы поставщиков» по номеру запроса.
-                                'quoteparts_reply', 'quoteparts_ready' => \App\Models\QuotePartsRfq::authorUrl($data['request_id'] ?? null, $data['tag'] ?? null, 'offers'),
+                                'quoteparts_reply', 'quoteparts_ready', 'quoteparts_photos' => \App\Models\QuotePartsRfq::authorUrl($data['request_id'] ?? null, $data['tag'] ?? null, 'offers'),
                                 'quoteparts_question' => \App\Models\QuotePartsRfq::authorUrl($data['request_id'] ?? null, $data['tag'] ?? null, 'question'),
                                 'quoteparts_price_list' => route('quoteparts.index', ['tab' => 'pricelists', 'pl' => $data['price_list_id'] ?? null]),
                                 'quoteparts_letter' => route('quoteparts.index', ['tab' => 'letters']),

@@ -85,6 +85,18 @@ class QuotePartsWebhookTest extends TestCase
         Queue::assertPushed(\App\Jobs\QuoteParts\SyncQuotePartsDeclinesJob::class);
     }
 
+    public function test_photos_added_to_an_offer_are_queued(): void
+    {
+        $this->deliver(['event' => 'offer.photos', 'offer_id' => 5186, 'rfq_id' => 42, 'supplier' => 'org:7', 'added' => 2, 'with_price' => false])->assertStatus(202);
+        Queue::assertPushed(\App\Jobs\QuoteParts\HandleQuotePartsPhotosJob::class, fn ($job) => [$job->offerId, $job->rfqId, $job->supplierKey, $job->added, $job->withPrice]
+            === [5186, 42, 'org:7', 2, false]);
+
+        // Цена из кабинета, без запроса.
+        $this->deliver(['event' => 'offer.photos', 'offer_id' => 5187, 'rfq_id' => null, 'added' => 1, 'with_price' => true])->assertStatus(202);
+        $this->deliver(['event' => 'offer.photos', 'rfq_id' => 42])->assertStatus(422);
+        Queue::assertPushed(\App\Jobs\QuoteParts\HandleQuotePartsPhotosJob::class, 2);
+    }
+
     public function test_unknown_event_is_refused(): void
     {
         $this->deliver(['event' => 'item.deleted', 'rfq_id' => 42])->assertStatus(422);

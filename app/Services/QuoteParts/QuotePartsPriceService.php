@@ -6,6 +6,7 @@ use App\Models\CatalogItem;
 use App\Models\QuotePartsItemDecline;
 use App\Models\QuotePartsOffer;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -176,8 +177,13 @@ class QuotePartsPriceService
 
         foreach ($offers as $i => $o) {
             // Одно предложение с битыми данными не обрывает пачку: остальные доходят до «Снабжения» и заявок.
+            $store = fn () => $this->storeOffer($o, $texts[$i], $translated, $catalog, $names, $requestByRfq, $requestByRef);
             try {
-                $this->storeOffer($o, $texts[$i], $translated, $catalog, $names, $requestByRfq, $requestByRef);
+                try {
+                    $store();
+                } catch (UniqueConstraintViolationException) {
+                    $store(); // её в эту же секунду записал соседний синк (цена и фото к ней приходят подряд) — теперь обновить
+                }
             } catch (\Throwable $e) {
                 Log::error('QuoteParts offer not stored', ['remote_id' => $o['id'] ?? null, 'item_code' => $o['item_code'] ?? null, 'error' => mb_substr($e->getMessage(), 0, 300)]);
             }
@@ -192,6 +198,11 @@ class QuotePartsPriceService
         $tiers = (array) ($o['tiers'] ?? []);
         [$local, $originals] = self::localized($texts, $translated);
         $row = QuotePartsOffer::query()->firstOrNew(['remote_id' => (int) $o['id']]);
+        // Синки по цене и по фото идут рядом: начатый раньше не затирает то, что уже записал более свежий.
+        if ($row->exists && $row->remote_updated_at !== null && isset($o['updated_at'])
+            && (new QuotePartsOffer(['remote_updated_at' => $o['updated_at']]))->remote_updated_at->lt($row->remote_updated_at)) {
+            return;
+        }
         $place = $this->place($row, $o, $catalog[$o['item_code'] ?? ''] ?? null);
         $row->fill($local + $place + [
             'original_texts' => $originals ?: null,

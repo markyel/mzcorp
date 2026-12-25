@@ -521,6 +521,19 @@ class PriceOffers extends Component
         $this->forget();
     }
 
+    /** Карточка заявки: от поставщика пришло новое, пока вкладка открыта, — пересчитать; итог выгрузки в полосе остаётся. */
+    #[On('supplier-news')]
+    public function onSupplierNews(): void
+    {
+        if ($this->requestId === null) {
+            $this->skipRender();
+
+            return;
+        }
+        unset($this->actualCids, $this->lastPurchases, $this->repeatOfferIds, $this->skuAuthors);
+        $this->forget(tellPanel: false); // панель заявки слышит то же событие сама
+    }
+
     /** «вернуть» у перенесённого предложения: снова у позиции, на запрос по которой оно пришло. */
     public function moveOfferBack(int $offerId, HandmadeOfferService $service): void
     {
@@ -552,13 +565,13 @@ class PriceOffers extends Component
     }
 
     /** Сбросить посчитанное: решения, список выгрузки, разделы. */
-    private function forget(): void
+    private function forget(bool $tellPanel = true): void
     {
         unset($this->rows, $this->readyRows, $this->readyModels, $this->readyItems, $this->items, $this->groups, $this->choices, $this->bestIds, $this->closedItems, $this->cardBar,
             $this->positions, $this->closedPositions, $this->skusWithNewOffer, $this->repeatOfferIds, $this->newItems, $this->readyList, $this->readyAll, $this->waitItems, $this->bar, $this->clarifications, $this->cardItems,
             $this->handmade, $this->movedOut, $this->lingering);
         // В карточке заявки: выбор поставщика — её нижней полосе («Выбрано N из M», выгрузка в 1С).
-        if ($this->requestId !== null) {
+        if ($tellPanel && $this->requestId !== null) {
             $this->dispatch('price-choice-changed');
         }
     }

@@ -360,6 +360,13 @@ class SupplierDispatchPanel extends Component
         unset($this->overview, $this->handmadePrices);
     }
 
+    /** Поставщик прислал цену, фото или вопрос, пока вкладка открыта (SupplierNewsWatch): форму запроса не трогаем. */
+    #[\Livewire\Attributes\On('supplier-news')]
+    public function onSupplierNews(): void
+    {
+        unset($this->overview, $this->handmadePrices, $this->quotePartsSent, $this->sentInquiries, $this->supplierCorrespondence, $this->offersByPosition);
+    }
+
     /**
      * Артикулы позиций заявки (M-… и коды новых позиций T-…) и есть ли по ним внесённые вручную или перенесённые
      * предложения: поставщиков по заявке могли не спрашивать вовсе, а цена известна (24.12.2026).
