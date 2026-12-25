@@ -196,8 +196,8 @@
                 <div style="min-width: 760px">
                     <div class="rs-grid rs-colhead"><span>Поставщик · ответ</span><span style="text-align: right">Цена</span><span>Условия</span><span style="text-align: right">Для 1С</span></div>
                     @foreach($cmpNoSku as $p)
-                        <div wire:key="rsp-{{ $p['item_id'] }}" class="rs-pos {{ $p['offers'] > 0 ? 'priced' : 'waiting' }}">
-                            <div class="rs-pos-head">
+                        <div wire:key="rsp-{{ $p['item_id'] }}" x-data="{ shown: false }" class="rs-pos {{ $p['offers'] > 0 ? 'priced' : 'waiting' }}">
+                            <div class="rs-pos-head" style="cursor: pointer" x-on:click="if (! $event.target.closest('button, a') && ! String(getSelection())) shown = ! shown">
                                 @if($p['sku'])<span class="rs-sku">{{ $p['sku'] }}</span>@endif
                                 <span style="font-size: 14px; font-weight: 600; min-width: 0">{{ $p['name'] }}</span>
                                 <span class="rs-pill" style="font-weight: 600; background: var(--rs-ans-bg); color: var(--rs-ans-fg)">ответили {{ $p['answered'] }} из {{ $p['asked'] }}{{ $p['offers'] > $p['answered'] ? ' · предложений '.$p['offers'] : '' }}</span>
@@ -211,7 +211,9 @@
                                     @if($chosenRow)<b style="color: var(--sky-700)">{{ $chosenRow['supplier'] }} · {{ $money($chosenRow['price']) }} {{ $chosenRow['currency'] }}</b>
                                     @elseif($p['choice'])<b style="color: var(--sky-700)" title="Выбор сделан в другом месте (другая заявка, «Актуализация цен»)">{{ $p['choice']->supplier_name }}</b>
                                     @else<b style="color: var(--fg-3); font-weight: 500">не выбрано</b>@endif</span>
+                                <button type="button" class="rs-btn" x-on:click="shown = ! shown" x-bind:aria-expanded="shown" x-text="shown ? 'Свернуть' : 'Показать предложения'">Показать предложения</button>
                             </div>
+                            <div x-show="shown" x-cloak>
                             @foreach($p['rows'] as $r)
                                 @php $isSel = $p['chosen'] === $r['id']; @endphp
                                 <div wire:key="rsr-{{ $p['item_id'] }}-{{ $r['id'] }}" class="rs-grid rs-row {{ $isSel ? 'sel' : '' }}">
@@ -256,6 +258,7 @@
                                     </div>
                                 </div>
                             @endforeach
+                            </div>
                         </div>
                     @endforeach
                 </div>

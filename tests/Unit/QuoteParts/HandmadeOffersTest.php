@@ -523,13 +523,13 @@ class HandmadeOffersTest extends TestCase
 
         // Выгрузили без завершения — осталось завершить; закупочное решение — с той выгрузкой.
         $open()->call('choose', $o->id)->assertSee($both.' · 1')->call('exportCard', false);
-        $open()->assertDontSee($both)->assertSee('Завершить сбор цен · 1')->assertSee('Выгрузить ещё раз')->assertDontSee('Показать предложения');
+        $open()->assertDontSee($both)->assertSee('Завершить сбор цен · 1')->assertSee('Выгрузить ещё раз');
         $this->assertSame(0, $decisions());
         $open()->call('finishCard');
         $this->assertSame(1, $decisions());
 
-        // Всё сделано: кнопок нет, предложения свёрнуты; устаревшая страница второй раз не выгружает.
-        $open()->assertDontSee('Завершить сбор цен')->assertDontSee($both)->assertSee('сбор цен завершён')->assertSee('Показать предложения')->assertSee('в 1С выгружено: OSS')
+        // Всё сделано: кнопок нет; устаревшая страница второй раз не выгружает.
+        $open()->assertDontSee('Завершить сбор цен')->assertDontSee($both)->assertSee('сбор цен завершён')->assertSee('в 1С выгружено: OSS')
             ->call('exportCard', true)->assertDispatched('toast');
         $this->assertSame([1, 1], [\App\Models\PriceExport::query()->count(), $decisions()]);
         $open()->call('exportCard', false);
@@ -541,10 +541,9 @@ class HandmadeOffersTest extends TestCase
         $open()->call('choose', $second->id)->assertSee($both.' · 1')->call('exportCard', true);
         $this->assertSame(['M10002'], array_values(array_unique(array_column($this->sheet((string) \App\Models\PriceExport::query()->latest('id')->first()->file_path), 0))));
 
-        // Сменили выбор после выгрузки — цена в 1С прежняя: позиция развёрнута, её снова выгружают.
+        // Сменили выбор после выгрузки — цена в 1С прежняя: её снова выгружают.
         app(PriceActualizationService::class)->choose($o->fresh(), $this->by);
-        $page = $open()->assertSee('после выгрузки в 1С выбор изменили')->assertSee('Выгрузить в 1С · 1')->assertDontSee($both);
-        $this->assertSame(1, substr_count($page->html(), 'class="pa-fold"'), 'свёрнута только вторая');
+        $open()->assertSee('после выгрузки в 1С выбор изменили')->assertSee('Выгрузить в 1С · 1')->assertDontSee($both);
 
         // Выбор сняли, а сбор по всем позициям завершён — неактивных кнопок нет.
         $kept = DB::table('catalog_item_supplier_choices')->get()->map(fn ($r) => (array) $r)->all();
@@ -555,7 +554,44 @@ class HandmadeOffersTest extends TestCase
         // Новое предложение после завершения — снова в работе.
         $this->travel(1)->minutes();
         app(HandmadeOfferService::class)->enter('M10002', 2, '00-000005', ['source' => 'offline', 'price' => 6, 'currency' => 'USD'], $this->by, 50);
-        $open()->assertSee($both.' · 2')->assertDontSee('Показать предложения');
+        $open()->assertSee($both.' · 2');
+    }
+
+    public function test_the_request_card_folds_every_position_and_says_the_main_thing_in_its_head(): void
+    {
+        DB::table('requests')->insert(['id' => 50, 'internal_code' => 'MZ-TEST', 'created_at' => now()]);
+        foreach ([1, 2, 3] as $cid) {
+            DB::table('request_items')->insert(['id' => 500 + $cid, 'request_id' => 50, 'catalog_item_id' => $cid, 'parsed_name' => 'x', 'is_active' => 1, 'position' => $cid]);
+        }
+        // M10001 — только аналог с фото; M10002 — оригинал дороже копии; M10003 — выбран не самый дешёвый.
+        $this->sync($this->remote(['photos' => 1]));
+        $this->sync($this->remote(['id' => 901, 'item_code' => 'M10002', 'kind' => 'copy', 'tiers' => [['min_qty' => 1, 'price' => 5]]]));
+        $this->sync($this->remote(['id' => 902, 'item_code' => 'M10002', 'kind' => 'original', 'tiers' => [['min_qty' => 1, 'price' => 9]]]));
+        $cheap = app(HandmadeOfferService::class)->enter('M10003', 3, '00-000006', ['source' => 'site', 'price' => 3, 'currency' => 'USD'], $this->by, 50);
+        $dear = app(HandmadeOfferService::class)->enter('M10003', 3, '00-000005', ['source' => 'site', 'price' => 4, 'currency' => 'USD'], $this->by, 50);
+        $this->screen();
+        $cardClass = new class extends PriceOffers
+        {
+            #[\Livewire\Attributes\Computed]
+            public function windowRfqs(): \Illuminate\Support\Collection
+            {
+                return new \Illuminate\Database\Eloquent\Collection;
+            }
+        };
+        $card = Livewire::test($cardClass::class, ['requestId' => 50, 'canExport' => true])->call('choose', $dear->id);
+
+        $this->assertSame(3, substr_count($card->html(), 'class="pa-fold"'), 'свёрнуты все, не только выгруженные');
+        $card->assertSee('Развернуть все');
+        $sum = $card->instance()->cardItems->mapWithKeys(fn ($it) => [$it['sku'] => $card->instance()->cardSummary($it, $card->instance()->stateOf($it)['chosen'])]);
+        $this->assertSame([false, 7.5, 'аналог', true], [$sum['M10001']['chosen'], $sum['M10001']['price']['price'], $sum['M10001']['price']['kind'], $sum['M10001']['photos']]);
+        $this->assertSame([false, 9.0, null, false], [$sum['M10002']['chosen'], $sum['M10002']['price']['price'], $sum['M10002']['price']['kind'], $sum['M10002']['photos']]);
+        $this->assertSame([null, 5.0, 'копия', null], [$sum['M10001']['cheaper'], $sum['M10002']['cheaper']['price'], $sum['M10002']['cheaper']['kind'], $sum['M10003']['cheaper']]);
+        $card->assertSee('Оригинал от')->assertSee('Дешевле всего')->assertSee('Закупаем');
+        $this->assertSame([true, 4.0, 'YuanQi'], [$sum['M10003']['chosen'], $sum['M10003']['price']['price'], $sum['M10003']['price']['supplier']]);
+        $this->assertTrue($cheap->isUsable());
+
+        // В «Актуализации цен» позиции раскрыты, как прежде.
+        $this->screen()->assertDontSee('Показать предложения');
     }
 
     public function test_the_dialog_enters_a_price_and_moves_an_offer(): void

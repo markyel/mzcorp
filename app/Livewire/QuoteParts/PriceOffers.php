@@ -431,15 +431,42 @@ class PriceOffers extends Component
     }
 
     /**
-     * Свернуть предложения позиции в карточке заявки: цена выгружена в 1С, сбор завершён, и с тех пор ничего нового —
-     * ни предложения, ни запроса поставщикам, ни смены выбора (25.12.2026).
+     * Карточка заявки: предложения каждой позиции свёрнуты (25.12.2026, пожелание заказчика — компактный вид), в шапке — что
+     * важно знать, не раскрывая: у кого закупаем или самая низкая цена, есть ли фото, цена на проверке, кого не спросили.
+     *
+     * @param  int|string|null  $chosen  выбор позиции — stateOf()
+     * @return array{chosen: bool, price: ?array{supplier: string, price: float, currency: ?string, kind: ?string}, cheaper: ?array{supplier: string, price: float, currency: ?string, kind: ?string}, photos: bool, doubtful: bool, gaps: bool}
      */
-    public function foldedInCard(array $it, string $section): bool
+    public function cardSummary(array $it, int|string|null $chosen): array
     {
-        $pos = $this->positionOf((string) $it['sku']);
+        $live = $it['offers']->reject(fn ($r) => $r['stale'] || $r['ignored']);
+        $priced = $live->concat(($it['mail'] ?? collect())->map(fn ($m) => ['id' => 'm'.$m['id'], 'kind' => $m['deviation'] ? 'deviation' : 'original'] + $m))
+            ->filter(fn ($r) => $r['price'] !== null);
+        // Как «лучшее» в раскрытой позиции: сначала оригиналы, копия или аналог — когда других цен нет.
+        $originals = $priced->filter(fn ($r) => $r['kind'] === 'original');
+        $row = $chosen !== null
+            ? $it['offers']->concat($priced)->firstWhere('id', $chosen)
+            : ($originals->isNotEmpty() ? $originals : $priced)->sortBy(fn ($r) => $r['rub'] ?? INF)->first();
+        $lowest = $priced->sortBy(fn ($r) => $r['rub'] ?? INF)->first();
+        $price = fn (?array $r) => $r === null || $r['price'] === null ? null : ['supplier' => (string) $r['supplier'], 'price' => (float) $r['price'], 'currency' => $r['currency'],
+            'kind' => match ($r['kind']) {
+                'original' => null,
+                'deviation' => 'не оригинал?',
+                default => mb_strtolower(QuotePartsOffer::kindLabel($r['kind'])),
+            }];
+        $sku = (string) $it['sku'];
+        $doubtful = collect($it['waiting'] ?? [])->contains(fn ($w) => ! empty($this->pendingOf($sku, (string) $w)['candidates']))
+            || collect($this->answeredCandidates)->keys()->contains(fn ($k) => str_starts_with((string) $k, $sku.'|'));
 
-        return $this->requestId !== null && $section === 'closed' && $pos?->exported_at !== null && ! isset($pos->closed_offer['reason'])
-            && ! (($it['requested_at'] ?? null) && $it['requested_at']->gt($pos->closed_at));
+        return [
+            'chosen' => $chosen !== null && $row !== null,
+            'price' => $price($row),
+            // Есть копия или аналог дешевле самого дешёвого оригинала — называем и её.
+            'cheaper' => $chosen === null && $lowest !== null && $lowest['id'] !== $row['id'] ? $price($lowest) : null,
+            'photos' => $live->contains(fn ($r) => $r['photos'] !== []),
+            'doubtful' => $doubtful,
+            'gaps' => ($it['group_gaps'] ?? []) !== [],
+        ];
     }
 
     /**

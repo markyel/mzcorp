@@ -29,11 +29,14 @@
         ? 'ответили '.$it['offered'].' из '.$it['asked'].($it['declined'] ? ' · отказ '.$it['declined'] : '').($it['offers']->count() > $suppliers && $suppliers > 0 ? ' · предложений '.$it['offers']->count() : '')
         : 'без запроса · предложений '.$it['offers']->count();
     $rub = fn ($v) => number_format((float) $v, 0, ',', ' ');
-    // Карточка заявки: выгружено в 1С и завершено — предложения свёрнуты, остаётся итог (PriceOffers::foldedInCard).
-    $fold = $this->foldedInCard($it, $section);
+    // Карточка заявки: предложения свёрнуты, в шапке — итог (PriceOffers::cardSummary). Что раскрыто, помнит страница
+    // (price-offers-card, shown): обновление данных раскрытое не сворачивает, завершение сбора — сворачивает.
+    $fold = $this->requestId !== null;
+    $fkey = $it['sku'].($section === 'closed' ? ':closed' : '');
+    $sum = $fold ? $this->cardSummary($it, $chosen) : null;
 @endphp
-<div wire:key="poi-{{ $section }}{{ $fold ? '-fold' : '' }}-{{ $it['sku'] }}" @if($fold) x-data="{ open: false }" @endif class="pa-pos is-{{ $status }}">
-    <div class="pa-head">
+<div wire:key="poi-{{ $fold ? 'card' : $section }}-{{ $it['sku'] }}" class="pa-pos is-{{ $status }}">
+    <div class="pa-head" @if($fold) style="cursor: pointer" x-on:click="if (! $event.target.closest('button, input, a') && ! String(getSelection())) flip(@js($fkey))" @endif>
         <div class="pa-head-main">
             @if($it['cid'])
                 <button type="button" wire:click="toggleItem({{ $it['cid'] }})" class="pa-sku" title="Карточка каталога">
@@ -73,6 +76,17 @@
                 <b class="tnum">{{ $it['purchase'] !== null ? $rub($it['purchase']).' ₽' : '—' }}</b>
                 <span class="pa-dim">@if($last)· {{ $last->supplier_name_1c }}{{ $last->priced_at ? ', '.$last->priced_at->format('d.m.Y') : '' }}@elseif($it['purchase'] === null)закупок не было@endif</span>
             </span>
+            @if($fold)
+                <span x-show="! shown[@js($fkey)]" style="display: inline-flex; align-items: center; gap: 6px 8px; flex-wrap: wrap">
+                    @if($sum['price'])
+                        <span style="white-space: nowrap"><span class="pa-dim">{{ $sum['chosen'] ? 'Закупаем' : ($sum['cheaper'] ? 'Оригинал от' : 'Дешевле всего') }}</span>
+                            <b class="tnum" style="color: {{ $sum['chosen'] ? 'var(--sky-700)' : 'var(--fg-1)' }}">{{ number_format($sum['price']['price'], 2, ',', ' ') }} {{ $sum['price']['currency'] }} · {{ $sum['price']['supplier'] }}</b>{{ $sum['price']['kind'] ? ' · '.$sum['price']['kind'] : '' }}@if($sum['cheaper']) · {{ $sum['cheaper']['kind'] }} от <b class="tnum">{{ number_format($sum['cheaper']['price'], 2, ',', ' ') }} {{ $sum['cheaper']['currency'] }}</b>@endif</span>
+                    @endif
+                    @if($sum['photos'])<span class="pa-pill pa-pill-info">есть фото</span>@endif
+                    @if($sum['doubtful'])<span class="pa-pill pa-pill-attn" title="Поставщик ответил, но разбор не уверен в цене — раскройте позицию и решите">цена на проверке</span>@endif
+                    @if($sum['gaps'] && $section !== 'closed' && \App\Livewire\QuoteParts\PriceRequest::canSend())<span class="pa-pill" style="background: #ede9fe; color: #5b21b6" title="В группе есть поставщики, которых не спрашивали, — раскройте позицию, чтобы дослать">не всех спросили</span>@endif
+                </span>
+            @endif
         </div>
         @php
             // «Прекратить сбор» (23.12.2026): ответили или отказали все, а в 1С переносить нечего — позиция отработана без
@@ -86,6 +100,10 @@
             $mine = $showExport && $pos?->inExportOf(auth()->id());
         @endphp
         <div class="pa-head-side">
+            @if($fold)
+                <button type="button" x-on:click="flip(@js($fkey))" x-bind:aria-expanded="!! shown[@js($fkey)]" class="pa-btn pa-btn-secondary" style="height: 28px">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" x-bind:style="shown[@js($fkey)] ? 'transform: rotate(180deg)' : ''"><path d="m6 9 6 6 6-6"/></svg><span x-text="shown[@js($fkey)] ? 'Свернуть' : 'Показать предложения'">Показать предложения</span></button>
+            @endif
             {{-- Отказали все — убрать из «Актуализации цен»; вернётся с предложением или новым запросом. --}}
             @if($this->requestId === null && $section === 'wait' && $status === 'refused')
                 <button type="button" wire:click="closeRefused(@js($it['sku']))" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary" style="height: 26px"
@@ -128,9 +146,6 @@
         @php $co = $pos->closed_offer ?? []; @endphp
         <div class="pa-reopen" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
             <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ($pos->exported_at ? ', в 1С выгружено: ' : ($pos->price_export_id ? ', после выгрузки в 1С выбор изменили. Было: ' : ', без выгрузки в 1С. Выбрано: ')).$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
-            @if($fold)
-                <button type="button" x-on:click="open = ! open" x-bind:aria-expanded="open" class="pa-btn pa-btn-link" style="align-self: center" x-text="open ? 'Свернуть' : 'Показать предложения'">Показать предложения</button>
-            @endif
             <button type="button" wire:click="reopen('{{ $it['sku'] }}')" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary">Вернуть в работу</button>
         </div>
     @endif
@@ -145,7 +160,7 @@
         </div>
     @endif
 
-    @if($fold)<div class="pa-fold" x-show="open" x-cloak>@endif
+    @if($fold)<div class="pa-fold" x-show="shown[@js($fkey)]" x-cloak>@endif
     @php $candShown = []; @endphp
     @foreach($it['offers'] as $r)
         @include('livewire.quoteparts._po-offer', ['r' => $r, 'it' => $it, 'chosen' => $chosen, 'best' => $best, 'only' => $only, 'pos' => $pos, 'reopened' => $section === 'new'])

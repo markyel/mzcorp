@@ -2,22 +2,31 @@
      цен» (_po-item: «Закупаем здесь» / «Уточнить» / «Игнорировать», комментарий для 1С, последняя закупка, переписка под
      строкой). Нижняя полоса — та же, что в «Актуализации цен», и выгружает тем же путём (PriceOffers::cardBar / exportCard);
      вместо списка «+ В выгрузку» — все позиции заявки с выбранным поставщиком, поэтому «+ В выгрузку» в шапке позиции нет.
-     Кнопки — только для того, что ещё не сделано (25.12.2026): выгруженная и завершённая позиция свёрнута, красной кнопки нет. --}}
+     Кнопки — только для того, что ещё не сделано (25.12.2026): всё выгружено и завершено — красной кнопки нет. --}}
 @php
     $cardItems = $this->cardItems;
 @endphp
 <div class="pa" style="gap: 0">
     @include('livewire.quoteparts._po-styles')
     @if($cardItems->isNotEmpty())
+        {{-- Все позиции свёрнуты (25.12.2026). Раскрытые помнит страница; шапка колонок и ширина под них — когда есть что показывать. --}}
+        @php $foldKeys = $cardItems->map(fn ($it) => $it['sku'].($this->cardSection($it) === 'closed' ? ':closed' : ''))->values()->all(); @endphp
+        <div x-data="{ shown: {}, flip(k) { this.shown[k] = ! this.shown[k] }, any(keys) { return keys.some(k => this.shown[k]) }, all(keys, on) { keys.forEach(k => this.shown[k] = on) } }">
+        @if(count($foldKeys) > 1)
+            <div style="display: flex; justify-content: flex-end; padding: 6px 16px; border-bottom: 1px solid var(--border)">
+                <button type="button" class="pa-btn pa-btn-link" style="height: 22px" x-on:click="all(@js($foldKeys), ! any(@js($foldKeys)))" x-text="any(@js($foldKeys)) ? 'Свернуть все' : 'Развернуть все'">Развернуть все</button>
+            </div>
+        @endif
         <div style="overflow-x: auto">
-            <div style="min-width: 860px">
-                <div class="pa-grid pa-colhead">
+            <div x-bind:style="any(@js($foldKeys)) ? 'min-width: 860px' : ''">
+                <div class="pa-grid pa-colhead" x-show="any(@js($foldKeys))" x-cloak>
                     <span>Поставщик · ответ</span><span style="text-align: right">Цена</span><span>Условия</span><span>Комментарий для 1С</span><span style="text-align: right">Решение</span>
                 </div>
                 @foreach($cardItems as $it)
                     @include('livewire.quoteparts._po-item', ['it' => $it, 'section' => $this->cardSection($it)])
                 @endforeach
             </div>
+        </div>
         </div>
 
         @if($canExport)
