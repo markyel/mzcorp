@@ -832,7 +832,195 @@ class BotConversationTest extends TestCase
             $t->string('cancel_reason', 20)->nullable();
             $t->timestamps();
         });
+        // Настоящая миграция учёта выдачи — поверх прежней таблицы.
+        Schema::create('users', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->string('email');
+            $t->string('password')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('app_settings', function (Blueprint $t) {
+            $t->id();
+            $t->string('key')->unique();
+            $t->text('value')->nullable();
+            $t->string('type', 16);
+            $t->text('description')->nullable();
+            $t->unsignedBigInteger('updated_by_user_id')->nullable();
+            $t->timestamps();
+        });
+        (require database_path('migrations/2026_12_25_160000_add_handout_to_calendar_gift_recipients_table.php'))->up();
         config(['services.calendar_gift.campaign' => '2027', 'services.calendar_gift.until' => null, 'services.calendar_gift.pickup_address' => 'Москва, ул. Бибиревская, д. 2']);
+    }
+
+    /** Записавшийся с чатом 77 и проверкой подписки. */
+    private function calendarRecipient(array $with = [], ?bool $subscribed = true): \App\Models\CalendarGiftRecipient
+    {
+        $this->calendarTable();
+        $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
+        $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
+        $checker->shouldReceive('isSubscribed')->andReturnUsing(function () use (&$subscribed) {
+            return $subscribed;
+        });
+        $this->app->instance(\App\Services\CalendarGift\ChannelSubscriptionChecker::class, $checker);
+        $chat = MessengerChat::query()->create(['channel' => 'telegram', 'external_user_id' => '77', 'chat_id' => '77']);
+
+        return \App\Models\CalendarGiftRecipient::query()->create($with + ['campaign' => '2027', 'channel' => 'telegram', 'external_user_id' => '77',
+            'messenger_chat_id' => $chat->id, 'contact_name' => 'Иван Петров', 'company_name' => 'ООО «Лифт-Сервис»', 'phone' => '+79001234567',
+            'subscribed' => true, 'delivery' => 'pickup']);
+    }
+
+    private function calendarStaff(): \App\Models\User
+    {
+        return \App\Models\User::query()->forceCreate(['name' => 'Анна Секретарь', 'email' => 'anna@example.ru', 'password' => 'x']);
+    }
+
+    /** @return list<string> */
+    private function buttonData(): array
+    {
+        return collect($this->messenger->lastButtons())->flatten(1)->pluck('data')->filter()->values()->all();
+    }
+
+    public function test_calendar_pickup_notice_day_arrival_and_code(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00'); // пятница
+        $r = $this->calendarRecipient();
+        $handout = app(\App\Services\CalendarGift\CalendarHandout::class);
+        \Illuminate\Support\Facades\Queue::fake();
+        $staff = $this->calendarStaff();
+        $this->assertSame(1, $handout->start('pickup', $staff));
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\CalendarGift\SendCalendarGiftNoticeJob::class, 1);
+        (new \App\Jobs\CalendarGift\SendCalendarGiftNoticeJob($r->id))->handle($handout);
+        $this->assertStringContainsString('готов к выдаче', $this->messenger->sent[0]['html']);
+        // Сегодня, понедельник, вторник, среда; 31.12 — нерабочий.
+        $this->assertSame(['cal_day:2026-12-25', 'cal_day:2026-12-28', 'cal_day:2026-12-29', 'cal_day:2026-12-30', 'cal_day_other', 'cal_here'], $this->buttonData());
+        $this->assertNotNull($r->fresh()->notified_at);
+        // Второй раз тому же не пишем.
+        (new \App\Jobs\CalendarGift\SendCalendarGiftNoticeJob($r->id))->handle($handout);
+        $this->assertCount(1, $this->messenger->sent);
+
+        // День кнопкой — код; выходной — просим другой.
+        $this->assertStringContainsString('понедельник, 28 декабря', $this->send(callback: 'cal_day:2026-12-28'));
+        $code = $r->fresh()->pickup_code;
+        $this->assertMatchesRegularExpression('/^\d{4}$/', $code);
+        $this->assertSame('2026-12-28', $r->fresh()->pickup_date->toDateString());
+        $this->assertStringContainsString('Напишите день', $this->send(callback: 'cal_day_other'));
+        $this->assertStringContainsString('офис не работает', $this->send('27.12'));
+        $this->assertStringContainsString('30 декабря', $this->send('приеду 30 декабря'));
+        $this->assertSame('2026-12-30', $r->fresh()->pickup_date->toDateString());
+
+        // В день забора — словами, вне вопроса.
+        $this->travelTo('2026-12-30 11:00:00');
+        $this->assertStringContainsString('сегодня, 30 декабря', $this->send('Заберу сегодня'));
+        $here = $this->send('Я приехал');
+        $this->assertStringContainsString($code, $here);
+        $this->assertTrue($r->fresh()->isHere());
+        // Записан и пишет про календарь — его код, а не «запишитесь».
+        $this->assertStringContainsString($code, $this->send('где мой календарь?'));
+
+        // Выдали: сообщение в бот, второй раз — нельзя, бот второй раз не записывает.
+        $gifts = app(\App\Services\CalendarGift\CalendarGiftService::class);
+        $this->messenger->sent = [];
+        $this->assertTrue($gifts->issue($r->fresh(), $staff, 2));
+        $this->assertStringContainsString('выдан', $this->messenger->sent[0]['html']);
+        $this->assertSame(['sent', 2, $staff->id], [$r->fresh()->status, $r->fresh()->quantity, $r->fresh()->issued_by_user_id]);
+        $this->assertNull($gifts->issue($r->fresh(), $staff));
+        $this->assertStringContainsString('вы уже получили', $this->send(callback: 'cal_start'));
+        $this->assertStringContainsString('вы уже получили', $this->send(callback: 'cal_edit'));
+        $this->assertStringContainsString('вы уже получили', $this->send(callback: 'cal_here'));
+        $this->assertSame('sent', $r->fresh()->status);
+    }
+
+    public function test_calendar_notice_does_not_capture_other_messages(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00');
+        $r = $this->calendarRecipient();
+        $handout = app(\App\Services\CalendarGift\CalendarHandout::class);
+        $handout->notify($r);
+        $this->assertSame('cal_day', $this->chat()->stateGet('awaiting'));
+        // Вопрос о цене — обычным путём (подтверждение e-mail), а не «напишите день».
+        $this->assertStringContainsString('e-mail', $this->send('Нужна цена на ролик 5 шт'));
+        $this->assertSame('email', $this->chat()->stateGet('awaiting'));
+        // Чат занят своим шагом — вопрос приходит, шаг не сбивается; «бот отключён» — отметка для звонка.
+        $handout->notify($r->fresh());
+        $this->assertSame('email', $this->chat()->stateGet('awaiting'));
+        // Регистрация брошена давно — день, написанный текстом, понимаем.
+        $this->travelTo('2026-12-25 13:00:00');
+        $handout->notify($r->fresh());
+        $this->assertStringContainsString('28 декабря', $this->send('28.12'));
+        $this->messenger->blocked = true;
+        $this->assertFalse($handout->notify($r->fresh()));
+        $this->assertNotNull($r->fresh()->notice_failed_at);
+    }
+
+    public function test_calendar_with_order_asks_the_invoice_and_can_switch_to_pickup(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00');
+        $r = $this->calendarRecipient(['delivery' => 'with_order']);
+        $handout = app(\App\Services\CalendarGift\CalendarHandout::class);
+        \Illuminate\Support\Facades\Queue::fake();
+        $staff = $this->calendarStaff();
+        $handout->start('with_order', $staff);
+        $handout->notify($r);
+        $this->assertStringContainsString('номер счёта', $this->messenger->sent[0]['html']);
+        $this->assertStringContainsString('счёт № 13825', $this->send('счёт 13825 от 24.12'));
+        $this->assertSame('13825', $r->fresh()->invoice_number);
+        $this->assertStringContainsString('Напишите номер', $this->send(callback: 'cal_inv_ask'));
+        $this->assertStringContainsString('цифрами', $this->send('не знаю'));
+        $this->assertStringContainsString('13826', $this->send('13826'));
+        $this->assertStringContainsString('календарь за вами', $this->send(callback: 'cal_inv_none'));
+
+        // Передумал — самовывоз: счёт снят; раздача самовывоза ещё не началась — без дня.
+        $this->assertStringContainsString('самовывоз', $this->send(callback: 'cal_dlv_pickup'));
+        $this->assertSame(['pickup', null], [$r->fresh()->delivery, $r->fresh()->invoice_number]);
+
+        // На складе — способ и счёт уже не меняются, второй в офисе не выдаём.
+        $r->fresh()->forceFill(['delivery' => 'with_order', 'invoice_number' => '13826', 'warehouse_told_at' => now()])->save();
+        foreach (['cal_dlv_pickup', 'cal_inv:999', 'cal_here'] as $data) {
+            $this->assertStringContainsString('уже передали на склад', $this->send(callback: $data));
+        }
+        $this->assertSame(['with_order', '13826', null], [$r->fresh()->delivery, $r->fresh()->invoice_number, $r->fresh()->pickup_code]);
+    }
+
+    public function test_calendar_registration_in_the_office_gives_the_code_at_once(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00');
+        $subscribed = false;
+        $this->calendarTable();
+        $checker = Mockery::mock(\App\Services\CalendarGift\ChannelSubscriptionChecker::class);
+        $checker->shouldReceive('channelUrl')->andReturn('https://t.me/myzipru');
+        $checker->shouldReceive('isSubscribed')->andReturnUsing(function () use (&$subscribed) {
+            return $subscribed;
+        });
+        $this->app->instance(\App\Services\CalendarGift\ChannelSubscriptionChecker::class, $checker);
+        $office = function () {
+            $this->messenger->sent = [];
+            app(BotConversationService::class)->handle(new BotUpdate(MessengerChannel::Telegram, (string) ++$this->updateNo, '77', '77', 'ivan', 'Иван', null,
+                text: '/start calendar_office', isStart: true));
+
+            return implode("\n", array_column($this->messenger->sent, 'html'));
+        };
+        $this->assertStringContainsString('календарь выдадут сразу', $office());
+        $this->assertStringContainsString('не вижу вашей подписки', $this->send(callback: 'cal_check'));
+        $subscribed = true;
+        $this->send(callback: 'cal_check');
+        $this->send(callback: 'cal_consent');
+        $this->send('Иван Петров');
+        $this->send('ООО «Лифт-Сервис»');
+        // Способ получения не спрашиваем.
+        $this->assertStringContainsString('Проверьте', $this->send(phone: '+79001234567'));
+        $done = $this->send(callback: 'cal_ok');
+        $r = \App\Models\CalendarGiftRecipient::query()->sole();
+        $this->assertStringContainsString((string) $r->pickup_code, $done);
+        $this->assertSame(['pickup', true], [$r->delivery, $r->isHere()]);
+
+        // Записанный раньше «с заказом» приехал сам: тот же код с плаката; отписался — сначала подписка.
+        $r->forceFill(['delivery' => 'with_order', 'invoice_number' => '13825', 'arrived_at' => null, 'pickup_date' => null])->save();
+        $subscribed = false;
+        $this->assertStringContainsString('подписчикам канала', $office());
+        $subscribed = true;
+        $this->assertStringContainsString((string) $r->pickup_code, $this->send(callback: 'cal_here'));
+        $this->assertSame(['pickup', null], [$r->fresh()->delivery, $r->fresh()->invoice_number]);
     }
 
     public function test_calendar_gift_recipient_who_unsubscribed_is_cancelled_and_told_by_the_bot(): void

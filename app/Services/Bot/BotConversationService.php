@@ -167,8 +167,9 @@ class BotConversationService
         }
         if ($u->isStart) {
             // Ссылка «Календарь в подарок» (?start=calendar): свой сценарий, без подтверждения e-mail.
-            if (\App\Services\CalendarGift\CalendarGiftFlow::isStartPayload((string) preg_replace('/^\/start\s*/u', '', $text))) {
-                app(\App\Services\CalendarGift\CalendarGiftFlow::class)->start($chat, $this->sayTo($chat));
+            $payload = (string) preg_replace('/^\/start\s*/u', '', $text);
+            if (\App\Services\CalendarGift\CalendarGiftFlow::isStartPayload($payload)) {
+                app(\App\Services\CalendarGift\CalendarGiftFlow::class)->startByLink($chat, $payload, $this->sayTo($chat));
 
                 return;
             }
@@ -193,6 +194,13 @@ class BotConversationService
         }
 
         $awaiting = (string) $chat->stateGet('awaiting', '');
+
+        // Сами спросили день или номер счёта для календаря, а человек пишет о другом — обычным путём.
+        if (\App\Services\CalendarGift\CalendarHandoutFlow::notForUs($chat, $awaiting, $text)) {
+            $chat->stateForget('awaiting', 'cal_soft');
+            $chat->save();
+            $awaiting = '';
+        }
 
         // Анкета «Календарь в подарок»: имя, компания, телефон, адрес — до общих правил (артикулы, файлы, e-mail).
         if (str_starts_with($awaiting, 'cal_')) {
@@ -250,6 +258,23 @@ class BotConversationService
         if ($u->isEmpty()) {
             $this->say($chat, 'Не смог прочитать это сообщение: бот понимает текст, фото и файлы (Excel, PDF, Word). '
                 .'Если отправляли фото или файл — пришлите его сюда ещё раз через скрепку 📎.');
+
+            return;
+        }
+
+        // «Я приехал», «заберу сегодня» от записавшегося на самовывоз — код получения. Идёт разговор с менеджером по
+        // заявке — только если назвали календарь: приезжают и за заказом.
+        $calendar = \App\Services\CalendarGift\CalendarGiftFlow::class;
+        if (in_array($awaiting, ['', 'email', 'code'], true) && \App\Services\CalendarGift\CalendarHandoutFlow::isPickupPhrase($text)
+            && ($calendar::mentionsCalendar($text) || $this->ongoingConversation($chat) === null)
+            && app($calendar)->onPickupPhrase($chat, $text, $this->sayTo($chat))) {
+            return;
+        }
+        // Уже записан и пишет про календарь — его запись: день, счёт, код, а не «запишитесь».
+        if (in_array($awaiting, ['', 'email', 'code'], true) && $calendar::mentionsCalendar($text)
+            && (int) $chat->stateGet('cal_declined_at', 0) < now()->subDay()->getTimestamp()
+            && app($calendar)->isRegistered($chat)) {
+            app($calendar)->start($chat, $this->sayTo($chat));
 
             return;
         }
@@ -326,7 +351,7 @@ class BotConversationService
 
         // «Календарь в подарок» — без подтверждения e-mail.
         if (str_starts_with($action, 'cal_')) {
-            app(\App\Services\CalendarGift\CalendarGiftFlow::class)->onButton($chat, $action, $this->sayTo($chat));
+            app(\App\Services\CalendarGift\CalendarGiftFlow::class)->onButton($chat, $action, $this->sayTo($chat), $arg);
 
             return;
         }

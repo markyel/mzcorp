@@ -65,6 +65,7 @@
                     request()->routeIs('clients.*')         => 'clients',
                     request()->routeIs('suppliers.*')       => 'suppliers',
                     request()->routeIs('procurement.*')     => 'procurement',
+                    request()->routeIs('calendar-gift.*')   => 'calendar-gift',
                     default                                  => null,
                 };
                 $showRail = ($rail ?? true);

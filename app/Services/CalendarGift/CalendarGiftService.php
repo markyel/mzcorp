@@ -4,12 +4,13 @@ namespace App\Services\CalendarGift;
 
 use App\Models\CalendarGiftRecipient;
 use App\Models\MessengerMessage;
+use App\Models\User;
 use App\Services\Bot\BotMessengers;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Действия со списком получателей календаря: статус и сообщение получателю в бот — «календарь в пути», как обещали
- * при записи (CalendarGiftFlow::save), и «заявка отменена», если записавшийся отписался от канала (03.12.2026).
+ * Действия со списком получателей календаря: выдача (кто, сколько, кому — по списку и без него), статус и сообщение
+ * получателю в бот — «выдан», «положили в ваш заказ» и «заявка отменена», если записавшийся отписался от канала (03.12.2026).
  */
 class CalendarGiftService
 {
@@ -18,23 +19,94 @@ class CalendarGiftService
         private readonly ChannelSubscriptionChecker $checker,
     ) {}
 
+    /**
+     * Выдать календарь: кто выдал, сколько, когда; получателю — сообщение в бот. Двое нажали одновременно — второму null.
+     *
+     * @return bool|null сообщение в бот ушло; null — уже выдан или заявка отменена, ничего не изменили
+     */
+    public function issue(CalendarGiftRecipient $r, User $by, int $quantity = 1): ?bool
+    {
+        $done = CalendarGiftRecipient::query()->whereKey($r->id)->where('status', CalendarGiftRecipient::STATUS_NEW)->update([
+            'status' => CalendarGiftRecipient::STATUS_SENT,
+            'sent_at' => now(),
+            'issued_by_user_id' => $by->id,
+            'quantity' => max(1, $quantity),
+            'updated_at' => now(),
+        ]);
+        $r->refresh();
+        if ($done === 0) {
+            return null;
+        }
+        Log::info('CalendarGift: issued', ['recipient_id' => $r->id, 'user_id' => $by->id, 'quantity' => $r->quantity, 'invoice' => $r->invoice_number]);
+
+        return $this->tellSent($r);
+    }
+
+    /**
+     * Без списка (заказчик, 25.12.2026): сотрудник отдаёт календарь клиенту для лояльности и заполняет анкету. Отдан
+     * сейчас — сразу выдан; с заказом — ждёт отправки по номеру счёта вместе с остальными.
+     *
+     * @param  array{company_name: string, contact_name: string, phone?: ?string, organization_id?: ?int, quantity: int, note?: ?string, invoice_number?: ?string, source?: string}  $data
+     */
+    public function giveWithoutList(array $data, User $by): CalendarGiftRecipient
+    {
+        $invoice = trim((string) ($data['invoice_number'] ?? '')) ?: null;
+
+        return CalendarGiftRecipient::query()->create([
+            'campaign' => (string) config('services.calendar_gift.campaign'),
+            'source' => $data['source'] ?? CalendarGiftRecipient::SOURCE_MANAGER,
+            'contact_name' => trim($data['contact_name']),
+            'company_name' => trim($data['company_name']),
+            'phone' => trim((string) ($data['phone'] ?? '')) ?: null,
+            'organization_id' => $data['organization_id'] ?? null,
+            'quantity' => max(1, (int) $data['quantity']),
+            'note' => trim((string) ($data['note'] ?? '')) ?: null,
+            'delivery' => $invoice !== null ? CalendarGiftRecipient::DELIVERY_WITH_ORDER : CalendarGiftRecipient::DELIVERY_PICKUP,
+            'invoice_number' => $invoice,
+            'created_by_user_id' => $by->id,
+        ] + ($invoice !== null ? [] : [
+            'status' => CalendarGiftRecipient::STATUS_SENT, 'sent_at' => now(), 'issued_by_user_id' => $by->id,
+        ]));
+    }
+
+    /** Номер счёта, с которым поедет календарь, вписал сотрудник; пусто — убрать. На складе уже знают — не меняем. */
+    public function setInvoice(CalendarGiftRecipient $r, ?string $number): bool
+    {
+        if ($r->status !== CalendarGiftRecipient::STATUS_NEW || $r->warehouse_told_at !== null) {
+            return false;
+        }
+        $number = mb_substr(trim((string) preg_replace('/^\s*(?:сч[её]т|№|\s)+/iu', '', (string) $number)), 0, 30);
+
+        return $r->forceFill(['invoice_number' => $number !== '' ? $number : null, 'delivery' => CalendarGiftRecipient::DELIVERY_WITH_ORDER])->save();
+    }
+
     /** @return bool сообщение в бот ушло (false — статус сменён, написать не удалось) */
-    public function setStatus(CalendarGiftRecipient $r, string $status): bool
+    public function setStatus(CalendarGiftRecipient $r, string $status, User $by): bool
     {
         if (! array_key_exists($status, CalendarGiftRecipient::STATUSES) || $r->status === $status) {
             return true;
+        }
+        if ($status === CalendarGiftRecipient::STATUS_SENT) {
+            // Из отменённых — сначала вернуть, выдаём только записанным.
+            if ($r->status === CalendarGiftRecipient::STATUS_CANCELLED) {
+                $r->forceFill(['status' => CalendarGiftRecipient::STATUS_NEW, 'cancelled_at' => null, 'cancel_reason' => null])->save();
+            }
+
+            return (bool) $this->issue($r, $by, (int) $r->quantity);
         }
         $wasSent = $r->status === CalendarGiftRecipient::STATUS_SENT;
         $cancelled = $status === CalendarGiftRecipient::STATUS_CANCELLED;
         $r->forceFill([
             'status' => $status,
-            'sent_at' => $status === CalendarGiftRecipient::STATUS_SENT ? now() : ($wasSent ? null : $r->sent_at),
+            'sent_at' => $wasSent ? null : $r->sent_at,
+            'issued_by_user_id' => $wasSent ? null : $r->issued_by_user_id,
             // Вернули из отменённых — отметка отмены больше не нужна.
             'cancelled_at' => $cancelled ? now() : null,
             'cancel_reason' => $cancelled ? CalendarGiftRecipient::CANCEL_MANUAL : null,
         ])->save();
+        Log::info('CalendarGift: status changed', ['recipient_id' => $r->id, 'status' => $status, 'was_issued' => $wasSent, 'user_id' => $by->id]);
 
-        return $status === CalendarGiftRecipient::STATUS_SENT ? $this->tellSent($r) : true;
+        return true;
     }
 
     /**
@@ -65,22 +137,18 @@ class CalendarGiftService
 
     private function tellSent(CalendarGiftRecipient $r): bool
     {
-        // По способу получения (самовывоз / с очередным заказом — CalendarGiftFlow); у старых записей без выбора — общий текст.
-        $text = match ($r->delivery) {
-            CalendarGiftRecipient::DELIVERY_PICKUP => 'Календарь MyZip '.$r->campaign.' готов 🎁 Забрать можно в нашем офисе: '
-                .e(CalendarGiftRecipient::pickupAddress()).'. Спасибо, что вы с нами!',
-            CalendarGiftRecipient::DELIVERY_WITH_ORDER => 'Календарь MyZip '.$r->campaign.' положили в ваш заказ 🎁 Спасибо, что вы с нами!',
-            default => 'Календарь MyZip '.$r->campaign.' передан 🎁 Спасибо, что вы с нами!',
-        };
+        $text = $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER
+            ? 'Календарь MyZip '.e($r->campaign).' положили в ваш заказ'.($r->invoice_number ? ' по счёту № '.e($r->invoice_number) : '').' 🎁 Спасибо, что вы с нами!'
+            : 'Календарь MyZip '.e($r->campaign).' выдан 🎁 Спасибо, что вы с нами!';
 
         return $this->tell($r, $text);
     }
 
     /** Сообщение получателю в его бот с записью в журнал чата. */
-    private function tell(CalendarGiftRecipient $r, string $text, array $buttons = []): bool
+    public function tell(CalendarGiftRecipient $r, string $text, array $buttons = []): bool
     {
         $chat = $r->chat;
-        $messenger = $chat ? $this->messengers->for($r->channel) : null;
+        $messenger = $chat && $r->channel !== null ? $this->messengers->for($r->channel) : null;
         if ($chat === null || $messenger === null || $chat->blocked_at !== null) {
             return false;
         }

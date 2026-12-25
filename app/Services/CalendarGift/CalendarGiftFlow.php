@@ -14,6 +14,9 @@ use Illuminate\Support\Carbon;
  * самовывоз из офиса или вместе с очередным заказом — доставки отдельно нет, адрес бот не спрашивает. Записавшихся раньше
  * без выбора бот спрашивает при заходе. Лимита на организацию нет.
  *
+ * Дальше — получение (25.12.2026): раздача началась — день самовывоза или номер счёта, код получения
+ * (CalendarHandoutFlow). Ссылка в офисе ?start=calendar_office — запись на месте: способ не спрашиваем, код сразу.
+ *
  * Кнопки — «cal_…», шаги анкеты — awaiting «cal_…»; BotConversationService передаёт их сюда до общих правил
  * (в т.ч. до проверки e-mail). $say — его отправка с журналом: fn (string $html, array $buttons = []).
  */
@@ -26,11 +29,46 @@ class CalendarGiftFlow
         'cal_phone' => ['phone', 'Телефон или e-mail для связи — по нему согласуем, как передать вам календарь.'],
     ];
 
-    public function __construct(private readonly ChannelSubscriptionChecker $checker) {}
+    public function __construct(
+        private readonly ChannelSubscriptionChecker $checker,
+        private readonly CalendarHandout $handout,
+        private readonly CalendarHandoutFlow $receiving,
+    ) {}
 
     public static function isStartPayload(string $payload): bool
     {
         return str_starts_with(mb_strtolower(trim($payload)), 'calendar');
+    }
+
+    /** Ссылка с плаката в офисе: человек уже здесь. */
+    public const OFFICE_PAYLOAD = 'calendar_office';
+
+    /** Пришёл по ссылке с меткой календаря: обычной или с плаката в офисе. */
+    public function startByLink(MessengerChat $chat, string $payload, Closure $say): void
+    {
+        str_starts_with(mb_strtolower(trim($payload)), self::OFFICE_PAYLOAD)
+            ? $chat->stateSet('cal_office', now()->toDateString()) : $chat->stateForget('cal_office');
+        $this->start($chat, $say);
+    }
+
+    /** Записан и заявка в силе — писать «запишитесь на календарь» незачем. */
+    public function isRegistered(MessengerChat $chat): bool
+    {
+        return $this->recipient($chat) !== null;
+    }
+
+    /** «Я приехал», «заберу сегодня» от записавшегося. @return bool разобрали */
+    public function onPickupPhrase(MessengerChat $chat, string $text, Closure $say): bool
+    {
+        $mine = $this->recipient($chat);
+
+        return $mine !== null && $this->receiving->onPickupPhrase($chat, $mine, $text, $say);
+    }
+
+    /** Записывается на месте, в офисе (плакат) — только в тот же день. */
+    private function inOffice(MessengerChat $chat): bool
+    {
+        return $chat->stateGet('cal_office') === now()->toDateString();
     }
 
     /**
@@ -56,14 +94,30 @@ class CalendarGiftFlow
 
     public function start(MessengerChat $chat, Closure $say): void
     {
-        $chat->stateForget('awaiting', 'cal');
+        $chat->stateForget('awaiting', 'cal', 'cal_soft');
         $chat->save();
-        if (! $this->isOpen()) {
+        $mine = $this->recipient($chat);
+        if ($mine === null && ! $this->isOpen()) {
             $say('Запись на календарь '.$this->campaign().' закончилась. Спасибо, что вы с нами!', [[['text' => 'Меню', 'data' => 'menu']]]);
 
             return;
         }
-        if (($mine = $this->recipient($chat)) !== null) {
+        if ($mine !== null) {
+            if ($mine->isIssued()) {
+                $this->alreadyIssued($mine, $say);
+
+                return;
+            }
+            if ($this->inOffice($chat)) {
+                $this->receiving->arrived($chat, $mine, $say);
+
+                return;
+            }
+            if ($this->handout->started($mine->delivery) || $mine->pickup_code !== null) {
+                $this->receiving->ask($chat, $mine, $say);
+
+                return;
+            }
             if ($mine->delivery === null) {
                 $this->askDelivery($chat, $say, 'Вы в списке получателей календаря '.$this->campaign().".\n\n".self::DELIVERY_QUESTION);
 
@@ -80,6 +134,15 @@ class CalendarGiftFlow
             $buttons[] = [['text' => '📣 Подписаться на канал', 'url' => $url]];
         }
         $buttons[] = [['text' => '✅ Я подписался', 'data' => 'cal_check']];
+        if ($this->inOffice($chat)) {
+            $say('<b>Фирменный календарь MyZip '.$this->campaign().' в подарок</b> 🎁'."\n\n"
+                .'Дарим его подписчикам нашего канала в '.$chat->channel->label().":\n"
+                ."1. Подпишитесь на канал — кнопка ниже.\n"
+                ."2. Нажмите «Я подписался» и оставьте контакты.\n"
+                .'3. Получите код — по нему календарь выдадут сразу.', $buttons);
+
+            return;
+        }
         $say('<b>Фирменный календарь MyZip '.$this->campaign().' в подарок</b> 🎁'."\n\n"
             .'Отправим календарь подписчикам нашего канала в '.$chat->channel->label().". Два шага:\n"
             ."1. Подпишитесь на канал — кнопка ниже.\n"
@@ -87,8 +150,16 @@ class CalendarGiftFlow
             .'<b>самовывоз</b> из нашего офиса или <b>вместе с вашим очередным заказом</b>.', $buttons);
     }
 
-    public function onButton(MessengerChat $chat, string $action, Closure $say): void
+    public function onButton(MessengerChat $chat, string $action, Closure $say, ?string $arg = null): void
     {
+        // Получение: день, «я приехал», номер счёта. Выдан или записи уже нет — start() так и скажет.
+        if (in_array($action, CalendarHandoutFlow::BUTTONS, true)) {
+            $mine = $this->recipient($chat);
+            $mine !== null && ! $mine->isIssued()
+                ? $this->receiving->onButton($chat, $mine, $action, $arg, $say) : $this->start($chat, $say);
+
+            return;
+        }
         match ($action) {
             'cal_start' => $this->start($chat, $say),
             'cal_check' => $this->check($chat, $say),
@@ -107,6 +178,13 @@ class CalendarGiftFlow
     public function onAnswer(MessengerChat $chat, string $step, string $text, Closure $say): void
     {
         $text = trim($text);
+        if (in_array($step, [CalendarHandoutFlow::STEP_DAY, CalendarHandoutFlow::STEP_INVOICE], true)) {
+            $mine = $this->recipient($chat);
+            $mine !== null && ! $mine->isIssued()
+                ? $this->receiving->onAnswer($chat, $mine, $step, $text, $say) : $this->start($chat, $say);
+
+            return;
+        }
         $error = match ($step) {
             'cal_name' => mb_strlen($text) < 2 ? 'Напишите, пожалуйста, имя получателя.' : null,
             'cal_company' => mb_strlen($text) < 2 ? 'Напишите название компании.' : null,
@@ -139,7 +217,8 @@ class CalendarGiftFlow
 
     private function check(MessengerChat $chat, Closure $say): void
     {
-        if (! $this->isOpen()) {
+        $mine = $this->recipient($chat);
+        if ($mine?->isIssued() || ($mine === null && ! $this->isOpen())) {
             $this->start($chat, $say);
 
             return;
@@ -214,6 +293,10 @@ class CalendarGiftFlow
             return;
         }
         $chat->stateForget('awaiting');
+        $draft = (array) $chat->stateGet('cal', []);
+        if ($this->inOffice($chat)) {
+            $chat->stateSet('cal', array_merge($draft, ['delivery' => CalendarGiftRecipient::DELIVERY_PICKUP]));
+        }
         $chat->save();
         if (empty(((array) $chat->stateGet('cal', []))['delivery'])) {
             $this->askDelivery($chat, $say);
@@ -291,7 +374,24 @@ class CalendarGiftFlow
 
             return;
         }
-        $mine->forceFill(['delivery' => $delivery])->save();
+        if ($mine->isIssued()) {
+            $this->alreadyIssued($mine, $say);
+
+            return;
+        }
+        // Календарь уже на складе с заказом — второй в офисе не выдаём.
+        if ($mine->warehouse_told_at !== null) {
+            $this->receiving->ask($chat, $mine, $say);
+
+            return;
+        }
+        $mine->forceFill($mine->delivery === $delivery ? ['delivery' => $delivery]
+            : ['delivery' => $delivery, 'pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null])->save();
+        if ($this->handout->started($delivery)) {
+            $this->receiving->ask($chat, $mine, $say);
+
+            return;
+        }
         $say('Записали. Получение: '.self::deliveryText($delivery), [[['text' => 'Меню', 'data' => 'menu']]]);
     }
 
@@ -323,7 +423,18 @@ class CalendarGiftFlow
 
             return;
         }
-        CalendarGiftRecipient::query()->updateOrCreate(
+        $before = $this->recipient($chat);
+        if ($before?->isIssued()) {
+            $this->start($chat, $say);
+
+            return;
+        }
+        // Уже на складе с заказом — способ не меняется, только данные; сменил способ — день и счёт прежнего не нужны.
+        if ($before?->warehouse_told_at !== null) {
+            $draft['delivery'] = $before->delivery;
+        }
+        $stale = $before !== null && $before->delivery !== $draft['delivery'] ? ['pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null] : [];
+        $saved = CalendarGiftRecipient::query()->updateOrCreate(
             ['campaign' => $this->campaign(), 'channel' => $chat->channel->value, 'external_user_id' => (string) $chat->external_user_id],
             [
                 'messenger_chat_id' => $chat->id,
@@ -339,10 +450,23 @@ class CalendarGiftFlow
                 // Отменённая (отписался — RecheckCalendarGiftSubscriptionsJob) и записавшийся снова — заявка снова в силе.
                 'cancelled_at' => null,
                 'cancel_reason' => null,
-            ],
+            ] + $stale,
         );
         $chat->stateForget('awaiting', 'cal');
         $chat->save();
+        $saved->setRelation('chat', $chat);
+        if ($this->inOffice($chat)) {
+            $this->receiving->arrived($chat, $saved, $say);
+
+            return;
+        }
+        // Раздача уже идёт — сразу день самовывоза или номер счёта.
+        if ($this->handout->started($saved->delivery)) {
+            $say('Готово! Вы в списке получателей календаря '.$this->campaign().'.');
+            $this->receiving->ask($chat, $saved, $say);
+
+            return;
+        }
         $say('Готово! Вы в списке получателей календаря '.$this->campaign().'. Получение: '.self::deliveryText($draft['delivery'])
             .' Оставайтесь с нами в канале 🙂', [[['text' => 'Меню', 'data' => 'menu']]]);
     }
@@ -355,9 +479,16 @@ class CalendarGiftFlow
 
     private function recipient(MessengerChat $chat): ?CalendarGiftRecipient
     {
+        // Чат — тот же экземпляр: шаг диалога пишут и сюда, и в CalendarHandout.
         return CalendarGiftRecipient::query()->where('campaign', $this->campaign())
             ->where('channel', $chat->channel->value)->where('external_user_id', (string) $chat->external_user_id)
-            ->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED)->first();
+            ->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED)->first()?->setRelation('chat', $chat);
+    }
+
+    private function alreadyIssued(CalendarGiftRecipient $mine, Closure $say): void
+    {
+        $say('Календарь '.$this->campaign().($mine->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER ? ' уже отправлен с вашим заказом' : ' вы уже получили')
+            .($mine->sent_at ? ' '.$mine->sent_at->format('d.m.Y') : '').'. Спасибо, что вы с нами!', [[['text' => 'Меню', 'data' => 'menu']]]);
     }
 
     /** Значение шага из прошлой записи или профиля бота (имя, телефон, компания). */

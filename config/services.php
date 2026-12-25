@@ -652,6 +652,12 @@ return [
         // Способы получения — самовывоз или с очередным заказом (решение заказчика 30.11.2026). Адрес самовывоза; пусто —
         // адрес офиса из services.company.brand_address.
         'pickup_address' => env('CALENDAR_GIFT_PICKUP_ADDRESS') ?: null,
+        // Часы выдачи словами для сообщений бота («пн–пт с 9 до 18»); пусто — не пишем. После pickup_until_hour бот не
+        // предлагает «сегодня». Дни — по производственному календарю (russian_calendar).
+        'pickup_hours' => env('CALENDAR_GIFT_PICKUP_HOURS') ?: null,
+        'pickup_until_hour' => (int) env('CALENDAR_GIFT_PICKUP_UNTIL_HOUR', 18),
+        // Раздел «Календари» в левом меню — на время раздачи.
+        'in_menu' => (bool) env('CALENDAR_GIFT_IN_MENU', true),
     ],
 
     // Сайт mylift.ru: страница товара по M-артикулу (?code=M…&fn=view). Товар там появляется сразу после заведения в 1С —

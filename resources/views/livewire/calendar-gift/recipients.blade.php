@@ -3,13 +3,13 @@
     $tz = config('app.timezone');
     $rows = $this->recipients;
     $c = $this->counts;
-    $filters = ['active' => 'Все', 'new' => 'Записаны', 'sent' => 'Переданы', 'cancelled' => 'Отменены'];
+    $filters = ['active' => 'Все', 'new' => 'Записаны', 'sent' => 'Выданы', 'manager' => 'Без списка', 'cancelled' => 'Отменены'];
+    $manages = $this->manages();
 @endphp
 <div style="display: flex; flex-direction: column; gap: 12px;">
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <h1 style="font-size: 18px; font-weight: 600; margin: 0;">Календарь {{ $this->campaign() }} в подарок</h1>
         <span class="chip {{ $open ? 'chip-ok' : 'chip-neutral' }}">{{ $open ? 'запись открыта' : 'запись закрыта' }}{{ $until ? ' · до '.\Illuminate\Support\Carbon::parse($until)->format('d.m.Y') : '' }}</span>
-        <span style="font-size: 13px; color: var(--fg-3);">записались {{ $c['total'] }} · самовывоз {{ $c['pickup'] }} · с заказом {{ $c['with_order'] }} · передано {{ $c['sent'] }}@if($c['unsubscribed']) · <span style="color: var(--red-700);">отписались {{ $c['unsubscribed'] }}</span>@endif @if($c['cancelled'])· отменены {{ $c['cancelled'] }}@endif</span>
+        <span style="font-size: 13px; color: var(--fg-3);">записались {{ $c['total'] }} · самовывоз {{ $c['pickup'] }} · с заказом {{ $c['with_order'] }} · выдано {{ $c['sent'] }}@if($c['outside']) · без списка {{ $c['outside'] }} шт.@endif @if($c['unsubscribed']) · <span style="color: var(--red-700);">отписались {{ $c['unsubscribed'] }}</span>@endif @if($c['cancelled'])· отменены {{ $c['cancelled'] }}@endif</span>
     </div>
 
     <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface-2); font-size: 13px;">
@@ -36,8 +36,10 @@
             <button type="button" wire:click="$set('statusFilter', '{{ $key }}')" class="chip {{ $statusFilter === $key ? 'chip-info' : 'chip-neutral' }}">{{ $label }}</button>
         @endforeach
         <span style="flex: 1"></span>
+        @if($manages)
         <button type="button" wire:click="recheck" wire:loading.attr="disabled" class="btn btn-sm" title="Проверяется и само каждый день в 11:00: записался и отписался — заявка отменяется, бот пишет получателю">Проверить подписки</button>
-        <a href="{{ route('calendar-gift.export') }}" class="btn btn-sm btn-primary">Скачать Excel</a>
+        <a href="{{ route('calendar-gift.export') }}" class="btn btn-sm">Скачать Excel</a>
+        @endif
     </div>
 
     <div style="overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">
@@ -59,22 +61,29 @@
                         <td style="padding: 8px 10px; white-space: nowrap;">{{ $r->phone }}</td>
                         <td style="padding: 8px 10px; max-width: 360px;">
                             <span class="chip {{ $r->delivery ? 'chip-info' : 'chip-warn' }}">{{ $r->deliveryLabel() }}</span>
+                            @if($r->delivery === 'with_order' && $r->invoice_number)<div style="font-size: 12px; color: var(--fg-2);">счёт № {{ $r->invoice_number }}{{ $r->warehouse_told_at ? ', передан на склад' : '' }}</div>@endif
+                            @if($r->pickup_date && ! $r->isIssued())<div style="font-size: 12px; color: var(--fg-2);">заберёт {{ $r->pickup_date->format('d.m') }}, код {{ $r->pickup_code }}</div>@endif
+                            @if($r->note)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->note }}</div>@endif
                             @if($r->address)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->address }}</div>@endif
                         </td>
-                        <td style="padding: 8px 10px;">{{ $r->channel->label() }}</td>
+                        <td style="padding: 8px 10px;">{{ $r->channel?->label() ?? $r->sourceLabel() }}@if($r->createdBy)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->createdBy->name }}</div>@endif</td>
                         <td style="padding: 8px 10px; white-space: nowrap;">
-                            <span class="chip {{ $r->subscribed ? 'chip-ok' : 'chip-danger' }}">{{ $r->subscribed ? 'подписан' : 'отписался' }}</span>
+                            @if($r->channel)<span class="chip {{ $r->subscribed ? 'chip-ok' : 'chip-danger' }}">{{ $r->subscribed ? 'подписан' : 'отписался' }}</span>@else<span style="color: var(--fg-3);">—</span>@endif
                             @if($r->subscription_checked_at)<div style="font-size: 11.5px; color: var(--fg-3);">проверено {{ $r->subscription_checked_at->timezone($tz)->format('d.m H:i') }}</div>@endif
                         </td>
                         <td style="padding: 8px 10px; white-space: nowrap; color: var(--fg-3);">{{ $r->created_at?->timezone($tz)->format('d.m.Y H:i') }}</td>
                         <td style="padding: 8px 10px; white-space: nowrap;">
-                            <select wire:change="setStatus({{ $r->id }}, $event.target.value)" style="font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--border-strong); border-radius: 6px;"
-                                    title="«Передан» — получателю уйдёт сообщение в бот: самовывоз — календарь ждёт в офисе, с заказом — положили в заказ">
+                            @if($manages)
+                            <select wire:change="setStatus({{ $r->id }}, $event.target.value)" style="font-size: 12.5px; padding: 3px 28px 3px 8px; border: 1px solid var(--border-strong); border-radius: 6px;"
+                                    title="«Выдан» — получателю уйдёт сообщение в бот">
                                 @foreach(\App\Models\CalendarGiftRecipient::STATUSES as $key => $label)
                                     <option value="{{ $key }}" @selected($r->status === $key)>{{ $label }}</option>
                                 @endforeach
                             </select>
-                            @if($r->sent_at)<div style="font-size: 11.5px; color: var(--fg-3);">{{ $r->sent_at->timezone($tz)->format('d.m.Y') }}</div>@endif
+                            @else
+                                <span class="chip {{ $r->isIssued() ? 'chip-ok' : 'chip-neutral' }}">{{ $r->statusLabel() }}</span>
+                            @endif
+                            @if($r->sent_at)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->sent_at->timezone($tz)->format('d.m.Y') }}{{ $r->quantity > 1 ? ', '.$r->quantity.' шт.' : '' }}{{ $r->issuedBy ? ' · '.$r->issuedBy->name : '' }}</div>@endif
                             @if($r->status === 'cancelled' && $r->cancel_reason)<div style="font-size: 11.5px; color: var(--fg-3);">{{ $r->cancelReasonLabel() }}{{ $r->cancelled_at ? ', '.$r->cancelled_at->timezone($tz)->format('d.m H:i') : '' }}</div>@endif
                         </td>
                     </tr>

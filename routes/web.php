@@ -155,10 +155,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard/calendar-poll', fn () => view('calendar-poll.manage'))->name('calendar-poll.manage');
         Route::get('/dashboard/calendar-poll/{poll}/winners.zip', [\App\Http\Controllers\CalendarPollAdminController::class, 'winners'])
             ->name('calendar-poll.winners');
-        // «Календарь в подарок» подписчикам каналов: кто записался через бота, проверка подписок, Excel.
-        Route::get('/dashboard/calendar-gift', fn () => view('calendar-gift.index'))->name('calendar-gift.index');
-        Route::get('/dashboard/calendar-gift/export.xlsx', \App\Http\Controllers\CalendarGiftExportController::class)->name('calendar-gift.export');
     });
+
+    // «Календари»: выдача по коду, самовывоз, с заказами, без списка — менеджеры, секретарь, руководство; выгрузка
+    // списка — MANAGE_ROLES (App\Models\CalendarGiftRecipient).
+    Route::get('/dashboard/calendar-gift', fn () => view('calendar-gift.index'))
+        ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::ISSUE_ROLES))->name('calendar-gift.index');
+    Route::get('/dashboard/calendar-gift/poster', fn () => view('calendar-gift.poster'))
+        ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::ISSUE_ROLES))->name('calendar-gift.poster');
+    Route::get('/dashboard/calendar-gift/export.xlsx', \App\Http\Controllers\CalendarGiftExportController::class)
+        ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::MANAGE_ROLES))->name('calendar-gift.export');
 
     // Заявки — пул менеджера и карточка. Все 4 роли;
     // фильтрация «своё/всё» — внутри Pool component. claims_manager — менеджер по
