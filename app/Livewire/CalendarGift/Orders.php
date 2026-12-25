@@ -13,7 +13,7 @@ use Livewire\Component;
 
 /**
  * «Календари» → «С заказом»: номер счёта, с которым поедет календарь (спрашивает бот, подсказывают счета клиента), список
- * для склада и обратно — что склад отправил за день.
+ * для склада и обратно — что отправили за день. Часть заказов уезжает из офиса: их складу не передаём.
  */
 class Orders extends Component
 {
@@ -21,8 +21,10 @@ class Orders extends Component
 
     public ?string $note = null;
 
-    /** Список отправленных от склада. */
+    /** Список отправленных за день: со склада или из офиса (sentFrom). */
     public string $sentList = '';
+
+    public string $sentFrom = CalendarGiftRecipient::FROM_WAREHOUSE;
 
     public bool $previewing = false;
 
@@ -43,6 +45,26 @@ class Orders extends Component
         $this->note = $gifts->setInvoice($r, $number)
             ? $r->contact_name.': '.($r->invoice_number ? 'счёт № '.$r->invoice_number.'.' : 'счёт убран.')
             : $r->contact_name.': уже передан на склад или закрыт.';
+        $this->forgetRows();
+    }
+
+    /** Откуда уедет заказ с календарём. */
+    public function shipFrom(int $id, bool $office, CalendarGiftService $gifts): void
+    {
+        $r = CalendarGiftRecipient::query()->current()->findOrFail($id);
+        $this->note = $gifts->setShipFrom($r, $office)
+            ? $r->contact_name.': заказ уедет '.($office ? 'из офиса, календарь возьмём из офисных.' : 'со склада.')
+            : $r->contact_name.': уже передан на склад или закрыт.';
+        $this->forgetRows();
+    }
+
+    /** Офис отправил заказ — календарь уехал с ним. */
+    public function sentFromOffice(int $id, CalendarGiftService $gifts): void
+    {
+        $r = CalendarGiftRecipient::query()->current()->findOrFail($id);
+        $told = $r->shipsFromOffice() ? $gifts->issue($r, auth()->user(), (int) $r->quantity, CalendarGiftRecipient::FROM_OFFICE_ORDER) : null;
+        $this->note = $told === null ? $r->contact_name.': уже отправлен, отменён или едет со склада.'
+            : $r->contact_name.': отправлен с заказом из офиса'.self::toldSuffix($r, $told);
         $this->forgetRows();
     }
 
@@ -80,10 +102,11 @@ class Orders extends Component
     public function applySent(CalendarWarehouse $warehouse): void
     {
         $choices = collect($this->choices)->mapWithKeys(fn ($v, $k) => [substr((string) $k, 1) => (string) $v])->all();
-        $r = $warehouse->apply($this->sentList, $choices, auth()->user());
-        $this->note = 'Внесли: по списку '.$r['issued'].' шт., без списка '.$r['outside'].' шт.'
+        $from = $this->sentFrom === CalendarGiftRecipient::FROM_OFFICE_ORDER ? CalendarGiftRecipient::FROM_OFFICE_ORDER : CalendarGiftRecipient::FROM_WAREHOUSE;
+        $r = $warehouse->apply($this->sentList, $choices, auth()->user(), $from);
+        $this->note = 'Внесли '.($from === CalendarGiftRecipient::FROM_WAREHOUSE ? 'отправленное со склада' : 'отправленное из офиса').': по списку '.$r['issued'].' шт., без списка '.$r['outside'].' шт.'
             .($r['skipped'] ? ' Пропущены счета: '.implode(', ', $r['skipped']).'.' : '');
-        $this->reset('sentList', 'previewing', 'choices');
+        $this->reset('sentList', 'sentFrom', 'previewing', 'choices');
         $this->forgetRows();
     }
 

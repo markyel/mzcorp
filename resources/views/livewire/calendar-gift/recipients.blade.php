@@ -61,7 +61,7 @@
                         <td style="padding: 8px 10px; white-space: nowrap;">{{ $r->phone }}</td>
                         <td style="padding: 8px 10px; max-width: 360px;">
                             <span class="chip {{ $r->delivery ? 'chip-info' : 'chip-warn' }}">{{ $r->deliveryLabel() }}</span>
-                            @if($r->delivery === 'with_order' && $r->invoice_number)<div style="font-size: 12px; color: var(--fg-2);">счёт № {{ $r->invoice_number }}{{ $r->warehouse_told_at ? ', передан на склад' : '' }}</div>@endif
+                            @if($r->delivery === 'with_order' && $r->invoice_number)<div style="font-size: 12px; color: var(--fg-2);">счёт № {{ $r->invoice_number }}{{ $r->shipsFromOffice() ? ', уедет из офиса' : ($r->warehouse_told_at ? ', передан на склад' : '') }}</div>@endif
                             @if($r->pickup_date && ! $r->isIssued())<div style="font-size: 12px; color: var(--fg-2);">заберёт {{ $r->pickup_date->format('d.m') }}, код {{ $r->pickup_code }}</div>@endif
                             @if($r->note)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->note }}</div>@endif
                             @if($r->address)<div style="font-size: 12px; color: var(--fg-3);">{{ $r->address }}</div>@endif

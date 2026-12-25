@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Календари, которые едут с заказами (заказчик, 25.12.2026): что передать на склад и список отправленных, который склад
- * отдаёт каждый день («по каким счетам, сколько») — сотрудник вставляет его в раздел, записи закрываются.
+ * отдаёт каждый день («по каким счетам, сколько») — сотрудник вставляет его в раздел, записи закрываются. Заказы, которые
+ * отправляет офис (ship_from), складу не передаём; их список вносится так же, но тратит офисный запас.
  */
 class CalendarWarehouse
 {
@@ -23,11 +24,11 @@ class CalendarWarehouse
         private readonly CalendarGiftService $gifts,
     ) {}
 
-    /** Счёт есть, на склад ещё не передали. @return Collection<int, CalendarGiftRecipient> */
+    /** Счёт есть, поедет со склада, туда ещё не передали. @return Collection<int, CalendarGiftRecipient> */
     public function toTell(): Collection
     {
         return CalendarGiftRecipient::query()->current()->waiting()->where('delivery', CalendarGiftRecipient::DELIVERY_WITH_ORDER)
-            ->whereNotNull('invoice_number')->whereNull('warehouse_told_at')->orderBy('invoice_number')->orderBy('id')->get();
+            ->whereNotNull('invoice_number')->whereNull('warehouse_told_at')->whereNull('ship_from')->orderBy('invoice_number')->orderBy('id')->get();
     }
 
     /**
@@ -150,28 +151,29 @@ class CalendarWarehouse
      * выбрал сотрудник ($choices): запись клиента, «без списка» или пропустить.
      *
      * @param  array<string, string>  $choices  номер => id записи | outside | skip
+     * @param  string  $from  откуда отправили: CalendarGiftRecipient::FROM_WAREHOUSE или FROM_OFFICE_ORDER
      * @return array{issued: int, outside: int, skipped: list<string>} issued и outside — штук
      */
-    public function apply(string $text, array $choices, User $by): array
+    public function apply(string $text, array $choices, User $by, string $from = CalendarGiftRecipient::FROM_WAREHOUSE): array
     {
         $result = ['issued' => 0, 'outside' => 0, 'skipped' => []];
         foreach ($this->preview($text) as $row) {
             $number = $row['number'];
             if ($row['lines'] !== []) {
                 foreach ($row['lines'] as $line) {
-                    $result['issued'] += $this->gifts->issue($line['r'], $by, $line['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE) !== null ? $line['quantity'] : 0;
+                    $result['issued'] += $this->gifts->issue($line['r'], $by, $line['quantity'], $from) !== null ? $line['quantity'] : 0;
                 }
 
                 continue;
             }
             $choice = $row['issued'] ? self::SKIP : (string) ($choices[$number] ?? $row['default']);
             if ($choice === self::OUTSIDE) {
-                $r = $this->outside($number, $row, $by);
-                $this->gifts->issue($r, $by, $row['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE);
+                $r = $this->outside($number, $row, $by, $from);
+                $this->gifts->issue($r, $by, $row['quantity'], $from);
                 $result['outside'] += $row['quantity'];
             } elseif (($r = $row['options']->firstWhere('id', (int) $choice)) !== null) {
                 $r->forceFill(['invoice_number' => $number])->save();
-                $result['issued'] += $this->gifts->issue($r, $by, $row['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE) !== null ? $row['quantity'] : 0;
+                $result['issued'] += $this->gifts->issue($r, $by, $row['quantity'], $from) !== null ? $row['quantity'] : 0;
             } else {
                 $result['skipped'][] = $number;
             }
@@ -206,7 +208,7 @@ class CalendarWarehouse
     }
 
     /** @param  array<string, mixed>  $row */
-    private function outside(string $number, array $row, User $by): CalendarGiftRecipient
+    private function outside(string $number, array $row, User $by, string $from): CalendarGiftRecipient
     {
         $request = $this->matcher->byNumbers([$number])->get($number)?->request;
 
@@ -217,7 +219,7 @@ class CalendarWarehouse
             'organization_id' => $request?->organization_id,
             'quantity' => $row['quantity'],
             'invoice_number' => $number,
-            'source' => CalendarGiftRecipient::SOURCE_WAREHOUSE,
+            'source' => $from === CalendarGiftRecipient::FROM_WAREHOUSE ? CalendarGiftRecipient::SOURCE_WAREHOUSE : CalendarGiftRecipient::SOURCE_MANAGER,
         ], $by);
     }
 }

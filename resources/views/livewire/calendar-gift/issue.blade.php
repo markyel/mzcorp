@@ -77,6 +77,7 @@
                     <label style="display: flex; align-items: center; gap: 6px;"><input type="radio" wire:model.live="how" value="order"> Поедет с заказом</label>
                     @if($how === 'order')
                         <label style="display: flex; align-items: center; gap: 6px;">Счёт № <input type="text" inputmode="numeric" wire:model="invoice" style="{{ $field }} width: 110px;"></label>
+                        <label style="display: flex; align-items: center; gap: 6px;"><input type="checkbox" wire:model="fromOffice"> Заказ уедет из офиса</label>
                         @error('invoice')<span style="color: var(--red-700);">{{ $message }}</span>@enderror
                     @endif
                     <span style="flex: 1;"></span>
@@ -100,7 +101,7 @@
             @forelse($done as $r)
                 <div wire:key="done-{{ $r->id }}" style="display: flex; gap: 12px; padding: 8px 14px; font-size: 13px; {{ $loop->first ? '' : 'border-top: 1px solid var(--border-subtle);' }}">
                     <span style="color: var(--fg-3); font-variant-numeric: tabular-nums;">{{ $r->sent_at->format('H:i') }}</span>
-                    <span style="flex: 1; min-width: 0; overflow-wrap: anywhere;"><b>{{ $r->contact_name }}</b>, {{ $r->company_name }}<span style="color: var(--fg-3);"> · {{ $r->issued_from === 'warehouse' ? 'с заказом'.($r->invoice_number ? ', счёт № '.$r->invoice_number : '') : ($r->source === 'bot' ? 'в офисе' : 'без списка') }}{{ $r->issuedBy ? ' · '.$r->issuedBy->name : '' }}</span></span>
+                    <span style="flex: 1; min-width: 0; overflow-wrap: anywhere;"><b>{{ $r->contact_name }}</b>, {{ $r->company_name }}<span style="color: var(--fg-3);"> · {{ $r->wentWithOrder() ? 'с заказом '.($r->issued_from === 'warehouse' ? 'со склада' : 'из офиса').($r->invoice_number ? ', счёт № '.$r->invoice_number : '') : ($r->source === 'bot' ? 'в офисе' : 'без списка') }}{{ $r->issuedBy ? ' · '.$r->issuedBy->name : '' }}</span></span>
                     <span style="white-space: nowrap;">{{ $r->quantity }} шт.</span>
                 </div>
             @empty

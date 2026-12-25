@@ -386,7 +386,7 @@ class CalendarGiftFlow
             return;
         }
         $mine->forceFill($mine->delivery === $delivery ? ['delivery' => $delivery]
-            : ['delivery' => $delivery, 'pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'notified_at' => null, 'notice_failed_at' => null])->save();
+            : ['delivery' => $delivery, 'pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'ship_from' => null, 'notified_at' => null, 'notice_failed_at' => null])->save();
         if ($this->handout->started($delivery)) {
             $this->receiving->ask($chat, $mine, $say);
 
@@ -434,7 +434,7 @@ class CalendarGiftFlow
         if ($before?->warehouse_told_at !== null) {
             $draft['delivery'] = $before->delivery;
         }
-        $stale = $before !== null && $before->delivery !== $draft['delivery'] ? ['pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'notified_at' => null, 'notice_failed_at' => null] : [];
+        $stale = $before !== null && $before->delivery !== $draft['delivery'] ? ['pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'ship_from' => null, 'notified_at' => null, 'notice_failed_at' => null] : [];
         $saved = CalendarGiftRecipient::query()->updateOrCreate(
             ['campaign' => $this->campaign(), 'channel' => $chat->channel->value, 'external_user_id' => (string) $chat->external_user_id],
             [

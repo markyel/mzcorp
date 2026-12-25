@@ -5,11 +5,12 @@
     $line = 'display: flex; align-items: center; gap: 12px; padding: 8px 14px; font-size: 13px;';
     $field = 'height: 32px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; background-color: var(--bg-surface);';
     $num = 'width: 104px; text-align: right; font-variant-numeric: tabular-nums;';
-    $free = $balance['total'] - $plan['pickup'] - $plan['orders'];
-    $afterAll = $balance['office'] - $plan['pickup'];
+    $fromOffice = $plan['pickup'] + $plan['officeOrders'];
+    $free = $balance['total'] - $fromOffice - $plan['orders'];
+    $afterAll = $balance['office'] - $fromOffice;
     $tiles = [
         ['Осталось всего', $balance['total'], 'из '.$balance['received'].', выдано '.$balance['issued'].($balance['lost'] ? ', списано '.$balance['lost'] : '')],
-        ['В офисе', $balance['office'], $balance['office'] < 0 ? 'выдали больше, чем привезли по записям, — внесите привоз' : 'на самовывоз ждут '.$plan['pickup']],
+        ['В офисе', $balance['office'], $balance['office'] < 0 ? 'выдали больше, чем привезли по записям, — внесите привоз' : 'на самовывоз ждут '.$plan['pickup'].($plan['officeOrders'] ? ', с заказами из офиса '.$plan['officeOrders'] : '')],
         ['На складе', $balance['warehouse'], 'поедут с заказами '.$plan['orders']],
         ['Свободно', $free, $free < 0 ? 'записавшихся больше, чем календарей' : 'никому не обещаны'],
     ];
@@ -45,11 +46,11 @@
                     <span style="{{ $num }} {{ $balance['kept'] && $d['left'] < 0 ? 'color: var(--red-700); font-weight: 600;' : '' }}">{{ ! $balance['kept'] ? '—' : ($d['left'] < 0 ? 'не хватает '.abs($d['left']) : $d['left']) }}</span>
                 </div>
             @endforeach
-            <div style="{{ $line }} font-size: 12px; color: var(--fg-3); border-top: 1px solid var(--border);">Без дня — могут приехать когда угодно</div>
-            @foreach(['Сообщили, день не выбрали' => $plan['noDay'], 'Не приехали в свой день' => $plan['late'], 'Ещё не сообщали' => $plan['notTold']] as $title => $n)
+            <div style="{{ $line }} font-size: 12px; color: var(--fg-3); border-top: 1px solid var(--border);">Без дня — могут понадобиться когда угодно</div>
+            @foreach(['Сообщили, день не выбрали' => $plan['noDay'], 'Не приехали в свой день' => $plan['late'], 'Ещё не сообщали' => $plan['notTold'], 'Поедут с заказами из офиса' => $plan['officeOrders']] as $title => $n)
                 <div style="{{ $line }} border-top: 1px solid var(--border-subtle);"><span style="flex: 1;">{{ $title }}</span><span style="{{ $num }} {{ $n ? '' : 'color: var(--fg-3);' }}">{{ $n }}</span><span style="{{ $num }}"></span></div>
             @endforeach
-            <div style="{{ $line }} border-top: 1px solid var(--border); font-weight: 600;"><span style="flex: 1;">Все на самовывоз</span><span style="{{ $num }}">{{ $plan['pickup'] }}</span>
+            <div style="{{ $line }} border-top: 1px solid var(--border); font-weight: 600;"><span style="flex: 1;">Всего из офиса</span><span style="{{ $num }}">{{ $fromOffice }}</span>
                 <span style="{{ $num }} {{ $balance['kept'] && $afterAll < 0 ? 'color: var(--red-700);' : '' }}">{{ ! $balance['kept'] ? '—' : ($afterAll < 0 ? 'не хватает '.abs($afterAll) : $afterAll) }}</span></div>
         </div>
 

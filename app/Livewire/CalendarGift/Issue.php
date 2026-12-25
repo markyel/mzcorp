@@ -46,6 +46,9 @@ class Issue extends Component
 
     public string $invoice = '';
 
+    /** Заказ уедет из офиса — календарь из офисных. */
+    public bool $fromOffice = false;
+
     public function issue(int $id, CalendarGiftService $gifts): void
     {
         $r = CalendarGiftRecipient::query()->current()->findOrFail($id);
@@ -95,11 +98,12 @@ class Issue extends Component
             'company_name' => $data['company'], 'organization_id' => $this->organizationId, 'contact_name' => $data['contactName'],
             'phone' => $data['contact'], 'quantity' => (int) $data['giveQuantity'], 'note' => $data['comment'],
             'invoice_number' => $data['how'] === 'order' ? $data['invoice'] : null,
+            'ship_from' => $this->fromOffice ? CalendarGiftRecipient::FROM_OFFICE : null,
         ], auth()->user());
         $this->note = $r->isIssued()
             ? $r->company_name.', '.$r->contact_name.': записали выдачу, '.$r->quantity.' шт.'
-            : $r->company_name.', '.$r->contact_name.': поедет с заказом по счёту № '.$r->invoice_number.' — запись в «С заказом».';
-        $this->reset('giving', 'company', 'organizationId', 'contactName', 'contact', 'giveQuantity', 'comment', 'how', 'invoice');
+            : $r->company_name.', '.$r->contact_name.': поедет с заказом '.($r->shipsFromOffice() ? 'из офиса' : 'со склада').' по счёту № '.$r->invoice_number.' — запись в «С заказом».';
+        $this->reset('giving', 'company', 'organizationId', 'contactName', 'contact', 'giveQuantity', 'comment', 'how', 'invoice', 'fromOffice');
         $this->dispatch(Tabs::CHANGED);
         unset($this->issuedToday);
     }

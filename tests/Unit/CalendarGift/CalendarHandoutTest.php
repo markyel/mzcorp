@@ -356,7 +356,7 @@ class CalendarHandoutTest extends TestCase
         $this->assertSame(['2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30', '2027-01-11'], array_map(fn ($d) => $d['day']->toDateString(), $plan['days']));
         $this->assertSame([1, -2, -2, -2, -2], array_column($plan['days'], 'left'));
         $this->assertSame([2, '2026-12-28'], [$plan['short'], $plan['shortFrom']->toDateString()]);
-        $this->assertSame([1, 1, 1, 8, 0], [$plan['late'], $plan['noDay'], $plan['notTold'], $plan['pickup'], $plan['orders']]);
+        $this->assertSame([1, 1, 1, 8, 0, 0], [$plan['late'], $plan['noDay'], $plan['notTold'], $plan['pickup'], $plan['officeOrders'], $plan['orders']]);
         $page = Livewire::test(Stock::class)->assertSee('Привезите 2 шт. к 28.12');
         Livewire::test(Tabs::class)->assertSee('привезти в офис 2 шт. к 28.12')->assertSee('всего осталось 995');
 
@@ -368,6 +368,56 @@ class CalendarHandoutTest extends TestCase
         // Менеджер видит, но не правит.
         $this->actingAs($this->staff());
         Livewire::test(Stock::class)->assertSee('В офисе')->assertDontSee('Записать')->call('record')->assertForbidden();
+    }
+
+    /** Заказ уезжает из офиса — тратится офисный запас, со склада — складской (заказчик, 25.12.2026). */
+    public function test_order_sent_from_the_office_takes_the_office_stock(): void
+    {
+        $stock = app(CalendarStock::class);
+        $user = $this->staff();
+        $this->actingAs($user);
+        $stock->record('received', 100, now(), null, null);
+        $stock->record('to_office', 10, now(), null, null);
+        $both = fn () => [$stock->balance()['office'], $stock->balance()['warehouse']];
+        $a = $this->recipient(['contact_name' => 'Офисный Олег', 'delivery' => 'with_order', 'invoice_number' => '1001', 'quantity' => 2]);
+        $b = $this->recipient(['contact_name' => 'Складской Семён', 'delivery' => 'with_order', 'invoice_number' => '1002']);
+        $warehouse = app(CalendarWarehouse::class);
+
+        // Отметили «уедет из офиса» — складу не передаём, в плане — офисный.
+        $page = Livewire::test(Orders::class)->assertDontSee('Отправим из офиса')
+            ->call('shipFrom', $a->id, true)->assertSee('Отправим из офиса')->assertSee('заказ уедет из офиса');
+        $this->assertSame([$b->id], $warehouse->toTell()->pluck('id')->all());
+        $this->assertSame([2, 1], [$stock->plan(10)['officeOrders'], $stock->plan(10)['orders']]);
+        Livewire::test(Stock::class)->assertSee('с заказами из офиса 2');
+
+        // Отправили: из офиса — минус два офисных; по списку склада — минус складской.
+        $page->call('sentFromOffice', $b->id)->assertSee('едет со склада');
+        $page->call('sentFromOffice', $a->id)->assertSee('отправлен с заказом из офиса');
+        $this->assertSame([8, 90], $both());
+        $page->set('sentList', '1002')->call('check')->call('applySent')->assertSee('отправленное со склада');
+        $this->assertSame([8, 89], $both());
+        Livewire::test(Issue::class)->assertSee('с заказом из офиса, счёт № 1001')->assertSee('с заказом со склада, счёт № 1002');
+
+        // Списком из офиса, в том числе без записи; после — снова «со склада».
+        $c = $this->recipient(['delivery' => 'with_order', 'invoice_number' => '1003']);
+        $page->set('sentFrom', 'office_order')->set('sentList', "1003\n1004 3")->call('check')->set('choices.n1004', 'outside')->call('applySent')
+            ->assertSee('отправленное из офиса')->assertSet('sentFrom', 'warehouse');
+        $this->assertSame([4, 89], $both());
+        $this->assertSame('office_order', $c->fresh()->issued_from);
+
+        // Сменили счёт — откуда уедет, решают заново; передали на склад — уже не офис.
+        $d = $this->recipient(['delivery' => 'with_order', 'invoice_number' => '1005']);
+        $gifts = app(CalendarGiftService::class);
+        $this->assertTrue($gifts->setShipFrom($d, true));
+        $gifts->setInvoice($d, '1006');
+        $this->assertNull($d->fresh()->ship_from);
+        $warehouse->markTold([$d->id], $user);
+        $this->assertFalse($gifts->setShipFrom($d->fresh(), true));
+
+        // Менеджер отдаёт без списка с заказом, который отправит офис.
+        Livewire::test(Issue::class)->set('giving', true)->set('company', 'ООО Лояльный')->set('contactName', 'Иван')->set('how', 'order')
+            ->set('invoice', '1007')->set('fromOffice', true)->call('give')->assertHasNoErrors();
+        $this->assertTrue(CalendarGiftRecipient::query()->where('invoice_number', '1007')->first()->shipsFromOffice());
     }
 
     public function test_migration_rolls_back_when_no_records_without_a_messenger(): void

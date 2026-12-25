@@ -4,7 +4,8 @@
     $invoices = $this->invoices;
     $suggestions = $this->suggestions;
     $withInvoice = $rows->whereNotNull('invoice_number');
-    $toTell = $withInvoice->whereNull('warehouse_told_at')->sortBy('invoice_number')->values();
+    $office = $withInvoice->filter(fn ($r) => $r->shipsFromOffice() && ! $r->warehouse_told_at)->sortBy('invoice_number')->values();
+    $toTell = $withInvoice->whereNull('warehouse_told_at')->reject(fn ($r) => $r->shipsFromOffice())->sortBy('invoice_number')->values();
     $told = $withInvoice->whereNotNull('warehouse_told_at')->sortBy('invoice_number')->values();
     $noInvoice = $rows->whereNull('invoice_number')->sortBy(fn ($r) => (isset($suggestions[$r->id]) ? ($suggestions[$r->id][0]['sure'] ? '0' : '1') : '2').sprintf('%09d', $r->id))->values();
     $paid = fn ($r) => in_array($invoices->get((string) $r->invoice_number)?->status?->value, ['paid', 'partially_paid'], true);
@@ -34,10 +35,13 @@
                 @php($inv = $invoices->get((string) $r->invoice_number))
                 <div wire:key="tt-{{ $r->id }}" style="{{ $line }} {{ $loop->first ? '' : 'border-top: 1px solid var(--border-subtle);' }}">
                     <input type="checkbox" x-model="rows[{{ $i }}].on" aria-label="Передать: {{ $r->contact_name }}">
-                    <span style="flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere;"><b>№ {{ $r->invoice_number }}</b> · {{ $r->company_name }}, {{ $r->contact_name }}{{ $r->quantity > 1 ? ' · '.$r->quantity.' шт.' : '' }}
+                    <span style="flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere;"><b>№ {{ $r->invoice_number }}</b> · {{ $r->company_name }}, {{ $r->contact_name }}{{ $r->quantity > 1 ? ' · '.$r->quantity.' шт.' : '' }}
                         @if($inv && ($client = \App\Services\CalendarGift\CalendarInvoiceMatcher::client($inv)) && \App\Models\CalendarGiftRecipient::companyKey($client) !== \App\Models\CalendarGiftRecipient::companyKey($r->company_name))<span style="display: block; color: var(--fg-3);">счёт выставлен: {{ $client }}</span>@endif</span>
                     <span class="chip {{ $inv ? $inv->status->chipClass() : 'chip-danger' }}">{{ $inv ? mb_strtolower($inv->status->label()) : 'счёт не найден' }}</span>
-                    <button type="button" wire:click="setInvoice({{ $r->id }}, '')" class="btn btn-sm btn-ghost">Убрать счёт</button>
+                    <span style="display: flex; gap: 6px;">
+                        <button type="button" wire:click="shipFrom({{ $r->id }}, true)" class="btn btn-sm">Уедет из офиса</button>
+                        <button type="button" wire:click="setInvoice({{ $r->id }}, '')" class="btn btn-sm btn-ghost">Убрать счёт</button>
+                    </span>
                 </div>
             @empty
                 <div style="padding: 14px; font-size: 13px; color: var(--fg-3);">Новых счетов для склада нет.</div>
@@ -45,8 +49,12 @@
         </div>
 
         <div style="{{ $card }}">
-            <div style="{{ $head }}">Склад отправил</div>
+            <div style="{{ $head }}">Отправлено с заказами</div>
             <div style="padding: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+                <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+                    <label style="display: flex; align-items: center; gap: 6px;"><input type="radio" wire:model="sentFrom" value="warehouse"> Со склада</label>
+                    <label style="display: flex; align-items: center; gap: 6px;"><input type="radio" wire:model="sentFrom" value="office_order"> Из офиса</label>
+                </div>
                 <textarea wire:model="sentList" rows="4" aria-label="Список отправленных календарей" placeholder="По строке на счёт:&#10;13825 — 2 шт&#10;13826"
                           style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; background: var(--bg-surface); resize: vertical;"></textarea>
                 @if($previewing && $this->preview !== [])
@@ -79,6 +87,21 @@
             </div>
         </div>
     </div>
+
+    @if($office->isNotEmpty())
+        <div style="{{ $card }}">
+            <div style="{{ $head }}">Отправим из офиса <span style="font-weight: 400; color: var(--fg-3);">{{ $office->count() }}</span></div>
+            @foreach($office as $r)
+                @php($inv = $invoices->get((string) $r->invoice_number))
+                <div wire:key="of-{{ $r->id }}" style="{{ $line }} {{ $loop->first ? '' : 'border-top: 1px solid var(--border-subtle);' }}">
+                    <span style="flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere;"><b>№ {{ $r->invoice_number }}</b> · {{ $r->company_name }}, {{ $r->contact_name }}{{ $r->quantity > 1 ? ' · '.$r->quantity.' шт.' : '' }}</span>
+                    <span class="chip {{ $inv ? $inv->status->chipClass() : 'chip-danger' }}">{{ $inv ? mb_strtolower($inv->status->label()) : 'счёт не найден' }}</span>
+                    <button type="button" wire:click="shipFrom({{ $r->id }}, false)" class="btn btn-sm btn-ghost">Уедет со склада</button>
+                    <button type="button" wire:click="sentFromOffice({{ $r->id }})" wire:loading.attr="disabled" wire:confirm="Заказ по счёту № {{ $r->invoice_number }} отправлен из офиса, календарь положили?" class="btn btn-sm">Отправлен</button>
+                </div>
+            @endforeach
+        </div>
+    @endif
 
     <div style="{{ $card }}">
         <div style="{{ $head }}">Ждём номер счёта <span style="font-weight: 400; color: var(--fg-3);">{{ $noInvoice->count() }}</span>

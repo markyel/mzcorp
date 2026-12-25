@@ -47,7 +47,7 @@ class CalendarGiftService
      * Без списка (заказчик, 25.12.2026): сотрудник отдаёт календарь клиенту для лояльности и заполняет анкету. Отдан
      * сейчас — сразу выдан; с заказом — ждёт отправки по номеру счёта вместе с остальными.
      *
-     * @param  array{company_name: string, contact_name: string, phone?: ?string, organization_id?: ?int, quantity: int, note?: ?string, invoice_number?: ?string, source?: string}  $data
+     * @param  array{company_name: string, contact_name: string, phone?: ?string, organization_id?: ?int, quantity: int, note?: ?string, invoice_number?: ?string, ship_from?: ?string, source?: string}  $data
      */
     public function giveWithoutList(array $data, User $by): CalendarGiftRecipient
     {
@@ -65,7 +65,7 @@ class CalendarGiftService
             'delivery' => $invoice !== null ? CalendarGiftRecipient::DELIVERY_WITH_ORDER : CalendarGiftRecipient::DELIVERY_PICKUP,
             'invoice_number' => $invoice,
             'created_by_user_id' => $by->id,
-        ] + ($invoice !== null ? [] : [
+        ] + ($invoice !== null ? ['ship_from' => $data['ship_from'] ?? null] : [
             'status' => CalendarGiftRecipient::STATUS_SENT, 'sent_at' => now(), 'issued_by_user_id' => $by->id,
             'issued_from' => CalendarGiftRecipient::FROM_OFFICE,
         ]));
@@ -79,7 +79,19 @@ class CalendarGiftService
         }
         $number = mb_substr(trim((string) preg_replace('/^\s*(?:сч[её]т|№|\s)+/iu', '', (string) $number)), 0, 30);
 
-        return $r->forceFill(['invoice_number' => $number !== '' ? $number : null, 'delivery' => CalendarGiftRecipient::DELIVERY_WITH_ORDER])->save();
+        return $r->forceFill(['invoice_number' => $number !== '' ? $number : null, 'delivery' => CalendarGiftRecipient::DELIVERY_WITH_ORDER,
+            // Другой заказ — откуда он уедет, решают заново.
+            'ship_from' => $number === (string) $r->invoice_number ? $r->ship_from : null])->save();
+    }
+
+    /** Откуда уедет заказ с календарём: из офиса или со склада. На складе уже знают — сначала вернуть. */
+    public function setShipFrom(CalendarGiftRecipient $r, bool $office): bool
+    {
+        if ($r->status !== CalendarGiftRecipient::STATUS_NEW || $r->delivery !== CalendarGiftRecipient::DELIVERY_WITH_ORDER || $r->warehouse_told_at !== null) {
+            return false;
+        }
+
+        return $r->forceFill(['ship_from' => $office ? CalendarGiftRecipient::FROM_OFFICE : null])->save();
     }
 
     /** @return bool сообщение в бот ушло (false — статус сменён, написать не удалось) */
@@ -95,7 +107,7 @@ class CalendarGiftService
             }
 
             return (bool) $this->issue($r, $by, (int) $r->quantity,
-                $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER ? CalendarGiftRecipient::FROM_WAREHOUSE : CalendarGiftRecipient::FROM_OFFICE);
+                $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER ? $r->orderSource() : CalendarGiftRecipient::FROM_OFFICE);
         }
         $wasSent = $r->status === CalendarGiftRecipient::STATUS_SENT;
         $cancelled = $status === CalendarGiftRecipient::STATUS_CANCELLED;
@@ -142,7 +154,7 @@ class CalendarGiftService
     private function tellSent(CalendarGiftRecipient $r): bool
     {
         // Записан «с заказом», а отдали в офисе — в заказ ничего не клали.
-        $text = $r->issued_from === CalendarGiftRecipient::FROM_WAREHOUSE
+        $text = $r->wentWithOrder()
             ? 'Календарь MyZip '.e($r->campaign).' положили в ваш заказ'.($r->invoice_number ? ' по счёту № '.e($r->invoice_number) : '').' 🎁 Спасибо, что вы с нами!'
             : 'Календарь MyZip '.e($r->campaign).' выдан 🎁 Спасибо, что вы с нами!';
 

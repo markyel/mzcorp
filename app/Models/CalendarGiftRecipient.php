@@ -50,9 +50,13 @@ class CalendarGiftRecipient extends Model
 
     public const SOURCES = [self::SOURCE_BOT => 'через бота', self::SOURCE_MANAGER => 'без списка', self::SOURCE_WAREHOUSE => 'по списку склада'];
 
-    /** Откуда взят выданный календарь: из офиса или со склада, с заказом клиента (остатки — CalendarStock). */
+    /** Откуда взят выданный календарь (issued_from, остатки — CalendarStock): отдали в офисе в руки. */
     public const FROM_OFFICE = 'office';
 
+    /** Уехал с заказом, который отправляли из офиса. */
+    public const FROM_OFFICE_ORDER = 'office_order';
+
+    /** Уехал с заказом со склада. */
     public const FROM_WAREHOUSE = 'warehouse';
 
     /** Кто выдаёт календари: ищет по коду, отмечает выдачу, вносит список склада, выдаёт без списка. */
@@ -66,7 +70,7 @@ class CalendarGiftRecipient extends Model
         'organization_id', 'status', 'consent_at', 'subscribed', 'subscription_checked_at', 'sent_at', 'note', 'delivery',
         'cancelled_at', 'cancel_reason', 'source', 'created_by_user_id', 'notified_at', 'notice_failed_at', 'pickup_code',
         'pickup_date', 'arrived_at', 'invoice_number', 'warehouse_told_at', 'issued_by_user_id', 'quantity',
-        'code_sent_at', 'issued_from',
+        'code_sent_at', 'issued_from', 'ship_from',
     ];
 
     protected $attributes = ['source' => self::SOURCE_BOT, 'status' => self::STATUS_NEW, 'quantity' => 1];
@@ -128,6 +132,24 @@ class CalendarGiftRecipient extends Model
     public function isHere(): bool
     {
         return ! $this->isIssued() && ($this->arrived_at?->isToday() ?? false);
+    }
+
+    /** Заказ с этим календарём отправит офис, а не склад (заказчик, 25.12.2026): тратится офисный запас. */
+    public function shipsFromOffice(): bool
+    {
+        return $this->delivery === self::DELIVERY_WITH_ORDER && $this->ship_from === self::FROM_OFFICE;
+    }
+
+    /** Чем станет issued_from, когда заказ уедет. */
+    public function orderSource(): string
+    {
+        return $this->shipsFromOffice() ? self::FROM_OFFICE_ORDER : self::FROM_WAREHOUSE;
+    }
+
+    /** Выдан с заказом, а не в руки. */
+    public function wentWithOrder(): bool
+    {
+        return in_array($this->issued_from, [self::FROM_OFFICE_ORDER, self::FROM_WAREHOUSE], true);
     }
 
     /** Выбран день самовывоза, и он ещё не прошёл. */

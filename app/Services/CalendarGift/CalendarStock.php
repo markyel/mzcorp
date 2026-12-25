@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Остатки календарей (заказчик, 25.12.2026): тираж лежит на складе, в офис его привозят партиями. Остаток не хранится, а
- * считается: движения (CalendarGiftStockMove) минус выданное — в офисе из офисных, с заказом из складских. Вернули статус
- * «записан» — календарь сам вернулся в остаток.
+ * считается: движения (CalendarGiftStockMove) минус выданное. Отдали в руки или с заказом, который отправлял офис, — из
+ * офисных; с заказом со склада — из складских. Вернули статус «записан» — календарь сам вернулся в остаток.
  */
 class CalendarStock
 {
@@ -88,15 +88,16 @@ class CalendarStock
 
     /**
      * Хватит ли офисного остатка на тех, кто назначил день: по дням нарастающим итогом. Без дня — отдельно: могут прийти
-     * когда угодно. short — сколько не хватит на назначенные дни, shortFrom — с какого дня.
+     * когда угодно, как и уехать заказы из офиса. short — сколько не хватит на назначенные дни, shortFrom — с какого дня.
      *
-     * @return array{days: list<array{day: CarbonImmutable, people: int, quantity: int, left: int}>, short: int, shortFrom: ?CarbonImmutable, late: int, noDay: int, notTold: int, pickup: int, orders: int}
+     * @return array{days: list<array{day: CarbonImmutable, people: int, quantity: int, left: int}>, short: int, shortFrom: ?CarbonImmutable, late: int, noDay: int, notTold: int, pickup: int, officeOrders: int, orders: int}
      */
     public function plan(int $office): array
     {
         $today = CarbonImmutable::today(config('app.timezone'));
-        $waiting = CalendarGiftRecipient::query()->current()->waiting()->get(['id', 'delivery', 'quantity', 'pickup_date', 'notified_at', 'code_sent_at']);
+        $waiting = CalendarGiftRecipient::query()->current()->waiting()->get(['id', 'delivery', 'ship_from', 'quantity', 'pickup_date', 'notified_at', 'code_sent_at']);
         [$orders, $pickup] = $waiting->partition(fn ($r) => $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER);
+        [$officeOrders, $orders] = $orders->partition(fn ($r) => $r->shipsFromOffice());
         [$dated, $undated] = $pickup->partition(fn ($r) => $r->hasDayAhead());
         $byDay = $dated->groupBy(fn ($r) => $r->pickup_date->toDateString());
 
@@ -133,6 +134,7 @@ class CalendarStock
             'noDay' => (int) $told->sum('quantity'),
             'notTold' => (int) $undated->sum('quantity') - (int) $late->sum('quantity') - (int) $told->sum('quantity'),
             'pickup' => (int) $pickup->sum('quantity'),
+            'officeOrders' => (int) $officeOrders->sum('quantity'),
             'orders' => (int) $orders->sum('quantity'),
         ];
     }

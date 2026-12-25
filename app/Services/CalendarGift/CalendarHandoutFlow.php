@@ -149,7 +149,7 @@ class CalendarHandoutFlow
         $code = $this->handout->ensureCode($r);
         $r->forceFill([
             'arrived_at' => now(), 'pickup_date' => now()->toDateString(), 'delivery' => CalendarGiftRecipient::DELIVERY_PICKUP,
-            'notified_at' => $r->notified_at ?? now(), 'code_sent_at' => now(), 'invoice_number' => null,
+            'notified_at' => $r->notified_at ?? now(), 'code_sent_at' => now(), 'invoice_number' => null, 'ship_from' => null,
         ])->save();
         $this->done($chat);
         $say('Ваш код получения: <b>'.$code."</b>\n\nНазовите его секретарю или менеджеру — вам выдадут календарь.");
@@ -194,7 +194,8 @@ class CalendarHandoutFlow
 
             return;
         }
-        $r->forceFill(['invoice_number' => $number, 'delivery' => CalendarGiftRecipient::DELIVERY_WITH_ORDER, 'notified_at' => $r->notified_at ?? now()])->save();
+        $r->forceFill(['invoice_number' => $number, 'delivery' => CalendarGiftRecipient::DELIVERY_WITH_ORDER, 'notified_at' => $r->notified_at ?? now(),
+            'ship_from' => $number === (string) $r->invoice_number ? $r->ship_from : null])->save();
         $this->done($chat);
         $say('Записали: счёт № '.e($number).'. Положим календарь в этот заказ и напишем, когда отправим.',
             [[['text' => '✍️ Другой счёт', 'data' => 'cal_inv_ask']], [['text' => 'Меню', 'data' => 'menu']]]);

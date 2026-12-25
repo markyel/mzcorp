@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Остатки календарей (заказчик, 25.12.2026): тираж на складе, партии в офис, списания — журналом; откуда взят выданный
- * календарь (офис или склад, с заказом) — в записи получателя.
+ * календарь (issued_from) и откуда уедет заказ с ним (ship_from: office — из офиса, пусто — со склада) — в записи получателя.
  */
 return new class extends Migration
 {
@@ -31,6 +31,9 @@ return new class extends Migration
                 $table->timestamps();
             });
         }
+        if (Schema::hasTable(self::RECIPIENTS) && ! Schema::hasColumn(self::RECIPIENTS, 'ship_from')) {
+            Schema::table(self::RECIPIENTS, fn (Blueprint $table) => $table->string('ship_from', 16)->nullable());
+        }
         if (Schema::hasTable(self::RECIPIENTS) && ! Schema::hasColumn(self::RECIPIENTS, 'issued_from')) {
             Schema::table(self::RECIPIENTS, fn (Blueprint $table) => $table->string('issued_from', 16)->nullable());
             DB::table(self::RECIPIENTS)->where('status', 'sent')->where('delivery', 'with_order')->update(['issued_from' => 'warehouse']);
@@ -41,8 +44,10 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists(self::MOVES);
-        if (Schema::hasTable(self::RECIPIENTS) && Schema::hasColumn(self::RECIPIENTS, 'issued_from')) {
-            Schema::table(self::RECIPIENTS, fn (Blueprint $table) => $table->dropColumn('issued_from'));
+        foreach (['issued_from', 'ship_from'] as $column) {
+            if (Schema::hasTable(self::RECIPIENTS) && Schema::hasColumn(self::RECIPIENTS, $column)) {
+                Schema::table(self::RECIPIENTS, fn (Blueprint $table) => $table->dropColumn($column));
+            }
         }
     }
 };
