@@ -116,16 +116,16 @@
                 @php $metaParts = array_filter([$item->brand?->name ?: $item->parsed_brand, $item->parsed_article ? 'арт. '.$item->parsed_article : null, $item->kbCategory?->name]); @endphp
                 @if($metaParts !== [])<span style="overflow-wrap: anywhere">{{ implode(' · ', $metaParts) }}</span>@endif
                 {{-- «в КП / нет в КП» (QuoteCoverageService::itemMarks, 20.11.2026, M-2026-21151): по тем же правилам, что
-                     и статус «Частичное КП». «поз. 7» — номер строки в КП. --}}
+                     и статус «Частичное КП». «поз. 7» — номер строки в свежем КП, остальные — в подсказке и на вкладке «КП». --}}
                 @if($qm)
-                    <button type="button" wire:click="setTab('quotes')" class="chip {{ match ($qm['state']) { 'quoted' => 'chip-ok', 'open', 'deferred' => 'chip-warn', default => 'chip-neutral' } }}" style="border: 0; cursor: pointer; font-size: 12px"
+                    <button type="button" wire:click="setTab('quotes')" class="chip {{ match ($qm['state']) { 'quoted' => 'chip-ok', 'open', 'deferred' => 'chip-warn', default => 'chip-neutral' } }}" style="border: 0; cursor: pointer; font-size: 12px; max-width: 100%; white-space: normal; text-align: left"
                             title="{{ match ($qm['state']) {
-                                'quoted' => 'Позиция в КП'.($qm['docs'] !== [] ? ' '.implode(', ', $qm['docs']) : '').($qm['lines'] > 1 ? ' — '.$qm['lines'].' строк' : ''),
+                                'quoted' => 'Позиция в КП'.($qm['history'] !== [] ? ' '.implode('; ', $qm['history']) : ''),
                                 'open' => 'По позиции клиенту ещё не дали КП',
                                 'deferred' => 'Клиенту сказали, что по позиции ответим позже',
                                 'spare' => 'Строка КП с позицией не связана, но в КП есть предложенная замена',
                                 default => 'Позиция закрыта отметкой менеджера',
-                            } }} — открыть «КП»">{{ $qm['state'] === 'quoted' ? 'в КП'.($qm['positions'] !== [] ? ', поз. '.implode(', ', $qm['positions']) : '') : match ($qm['state']) { 'open' => 'нет в КП', 'deferred' => 'ответим позже', 'spare' => 'в КП — замена?', default => $qm['label'] } }}</button>
+                            } }} — открыть «КП»">{{ match ($qm['state']) { 'quoted' => $qm['text'], 'open' => 'нет в КП', 'deferred' => 'ответим позже', 'spare' => 'в КП — замена?', default => $qm['label'] } }}</button>
                 @endif
                 @if($awaiting && $linked)<span class="chip chip-info" style="font-size: 12px" title="Отправлен запрос цены поставщику">ждём поставщика</span>@endif
                 @if($waiting && $linked)<span class="chip chip-warn" style="font-size: 12px">ждём ответ клиента</span>@endif

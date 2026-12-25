@@ -139,12 +139,27 @@ class QuoteCoverageTest extends TestCase
         $marks = QuoteCoverageService::itemMarksOf($items, $lines);
 
         $this->assertSame('quoted', $marks[1]['state']);
-        $this->assertSame(['1'], array_map('strval', $marks[1]['positions']));
+        $this->assertSame('в КП, поз. 1', $marks[1]['text']);
         $this->assertSame(['№374209 от 20.11'], $marks[1]['docs']);
         $this->assertSame('open', $marks[2]['state']);
         $this->assertSame('deferred', $marks[3]['state']);
         $this->assertSame('resolved', $marks[4]['state']);
         $this->assertSame('мы отказали', $marks[4]['label']);
-        $this->assertSame(['2'], array_map('strval', $marks[5]['positions']), 'строка доставки — не позиция КП товара');
+        $this->assertSame('в КП, поз. 2', $marks[5]['text'], 'строка доставки — не позиция КП товара');
+    }
+
+    public function test_the_mark_names_the_freshest_quote_and_counts_the_rest(): void
+    {
+        // MZ2026-02043: два номера КП в шести версиях — подпись из всех строк заезжала на карточку каталога.
+        $line = fn (int $quote, string $number, string $date, int $position) => (object) ['raw_name' => 'Поручень', 'matched_request_item_id' => 1, 'matched_catalog_item_id' => null, 'position' => $position, 'quote_id' => $quote, 'document_number' => $number, 'document_date' => $date];
+        $lines = collect([$line(10, '100', '2026-11-18', 1), $line(11, '200', '2026-11-20', 3), $line(12, '100', '2026-11-30', 1), $line(12, '100', '2026-11-30', 2), $line(13, '200', '2026-12-21', 11), $line(14, '200', '2026-12-22', 10)]);
+
+        $mark = QuoteCoverageService::itemMarksOf(collect([$this->item(1)]), $lines)[1];
+        $this->assertSame('в КП №200, поз. 10 · ещё 1 КП', $mark['text']);
+        $this->assertSame(['№200 от 22.12, поз. 10', '№100 от 30.11, поз. 1, 2'], $mark['history']);
+
+        $many = collect(range(1, 22))->map(fn (int $p) => $line(15, '300', '2026-12-23', $p));
+        $this->assertSame('в КП, поз. 1, 2, 3, 4 и ещё 18', QuoteCoverageService::itemMarksOf(collect([$this->item(1)]), $many)[1]['text']);
+        $this->assertSame('в КП', QuoteCoverageService::itemMarksOf(collect([$this->item(1)]), collect(), [1])[1]['text']);
     }
 }

@@ -181,7 +181,7 @@ class QuoteCoverageService
      * Пометка у каждой позиции во вкладке «Позиции»: на какие КП уже выдано, а на какие нет (M-2026-21151, 20.11.2026:
      * «Частичное КП», а по списку не видно, чего не хватает). По тем же правилам, что и статус. Без КП — пусто.
      *
-     * @return array<int, array{state: string, positions: list<string>, lines: int, docs: list<string>, label: ?string}>
+     * @return array<int, array{state: string, text: string, history: list<string>, docs: list<string>, label: ?string}>
      */
     public function itemMarks(Request $request): array
     {
@@ -190,7 +190,7 @@ class QuoteCoverageService
             ->where('q.request_id', $request->id)->where('q.document_type', 'outbound_quotation_full')
             ->whereIn('q.status', ['matched', 'parsed'])
             ->orderBy('q.id')->orderBy('l.position')
-            ->get(['l.raw_name', 'l.raw_article', 'l.matched_request_item_id', 'l.matched_catalog_item_id', 'l.position', 'q.document_number', 'q.document_date']);
+            ->get(['l.raw_name', 'l.raw_article', 'l.matched_request_item_id', 'l.matched_catalog_item_id', 'l.position', 'q.id as quote_id', 'q.document_number', 'q.document_date']);
         if ($lines->isEmpty() && $quoted === []) {
             return [];
         }
@@ -203,9 +203,9 @@ class QuoteCoverageService
      * Правило пометок — без базы, для тестов (то же, что uncoveredOf).
      *
      * @param  Collection<int, RequestItem>  $items  активные позиции
-     * @param  Collection<int, object>  $lines  строки КП: + position, document_number, document_date
+     * @param  Collection<int, object>  $lines  строки КП: + position, quote_id, document_number, document_date
      * @param  list<int>  $quotedItemIds
-     * @return array<int, array{state: string, positions: list<string>, lines: int, docs: list<string>, label: ?string}>
+     * @return array<int, array{state: string, text: string, history: list<string>, docs: list<string>, label: ?string}>  text — подпись «в КП…», history — все КП с этой позицией, свежие первыми
      */
     public static function itemMarksOf(Collection $items, Collection $lines, array $quotedItemIds = []): array
     {
@@ -227,13 +227,11 @@ class QuoteCoverageService
             if ($state === null) {
                 continue;
             }
-            // Номер строки в КП (сумма путала: «8 828.80 ₽» переносилось, и «8» читалось отдельно — M-2026-21151); КП несколько — с номером КП.
-            $several = $mine->pluck('document_number')->unique()->count() > 1;
+            [$text, $history] = self::quotedIn($mine);
             $out[(int) $item->id] = [
                 'state' => $state,
-                'positions' => $mine->filter(fn ($l) => ($l->position ?? null) !== null)
-                    ->map(fn ($l) => ($several ? '№'.($l->document_number ?? '?').' ' : '').$l->position)->unique()->values()->all(),
-                'lines' => $mine->count(),
+                'text' => $text,
+                'history' => $history,
                 'docs' => $mine->map(fn ($l) => trim('№'.($l->document_number ?? '?').(! empty($l->document_date) ? ' от '.date('d.m', strtotime((string) $l->document_date)) : '')))
                     ->unique()->values()->all(),
                 'label' => $item->quote_resolution !== null ? (self::LABELS[$item->quote_resolution] ?? $item->quote_resolution) : null,
@@ -241,6 +239,43 @@ class QuoteCoverageService
         }
 
         return $out;
+    }
+
+    /** Сколько номеров строк КП называть в подписи позиции, остальные — счётом. */
+    private const POSITIONS_SHOWN = 4;
+
+    /**
+     * Где позиция в КП. Подпись — номер строки в самом свежем КП (сумма путала: «8 828.80 ₽» переносилось, и «8»
+     * читалось отдельно — M-2026-21151). КП перевыпускают под тем же номером, и строки в версиях сдвигаются
+     * (MZ2026-02043: шесть КП, подпись заезжала на карточку каталога) — у каждого номера берём последнюю версию,
+     * остальные КП — счётом, а полностью — в history.
+     *
+     * @param  Collection<int, object>  $mine  строки КП этой позиции
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function quotedIn(Collection $mine): array
+    {
+        $version = fn (object $l) => (int) ($l->quote_id ?? 0);
+        $rows = fn (Collection $lines) => $lines->pluck('position')->filter(fn ($p) => $p !== null)->map(fn ($p) => (int) $p)->unique()->sort()->values();
+        $quotes = $mine->groupBy(fn ($l) => (string) ($l->document_number ?? '?'))
+            ->map(fn (Collection $lines) => $lines->filter(fn ($l) => $version($l) === $lines->max($version))->values())
+            ->sortByDesc(fn (Collection $lines) => $version($lines->first()))->values();
+        if ($quotes->isEmpty()) {
+            return ['в КП', []];
+        }
+
+        $positions = $rows($quotes->first());
+        $rest = $positions->count() - self::POSITIONS_SHOWN;
+        $text = 'в КП'.($quotes->count() > 1 ? ' №'.($quotes->first()->first()->document_number ?? '?') : '')
+            .($positions->isNotEmpty() ? ', поз. '.$positions->take(self::POSITIONS_SHOWN)->implode(', ').($rest > 0 ? ' и ещё '.$rest : '') : '')
+            .($quotes->count() > 1 ? ' · ещё '.($quotes->count() - 1).' КП' : '');
+
+        return [$text, $quotes->map(function (Collection $lines) use ($rows) {
+            $l = $lines->first();
+
+            return '№'.($l->document_number ?? '?').(! empty($l->document_date) ? ' от '.date('d.m', strtotime((string) $l->document_date)) : '')
+                .($rows($lines)->isNotEmpty() ? ', поз. '.$rows($lines)->implode(', ') : '');
+        })->all()];
     }
 
     /** M-артикул строки КП (артикул, иначе в названии); кириллическая «М» — как латинская. */
