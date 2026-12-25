@@ -58,9 +58,8 @@
     .rs-pos-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px 12px 20px;background:var(--rs-head);border-bottom:1px solid var(--rs-head-bd);font-size:12px}
     .rs-sku{font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--sky-700)}
     .rs-row{align-items:center;min-height:44px;padding:8px 16px 8px 20px;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface)}
-    .rs-pos .rs-row{background:color-mix(in oklab,var(--neutral-100) 60%,var(--neutral-0))}
-    .rs-pos.waiting.is-open{--rs-head-bd:var(--border-strong)}
-    .rs-pos .rs-row.sel{background:var(--bg-selected)}
+    .rs-pos.is-open:not(:last-child){border-bottom:10px solid var(--neutral-200)}
+    .rs-row.sel{background:var(--bg-selected)}
     .rs-kind{padding:0 6px;border:1px solid;border-radius:4px;font-size:11px;font-weight:600;white-space:nowrap}
     .rs-kind.ok{background:var(--status-ok-bg);color:var(--status-ok-fg);border-color:oklch(85% 0.07 155)}
     .rs-kind.attn{background:var(--status-attn-bg);color:var(--status-attn-fg);border-color:oklch(85% 0.08 75)}
