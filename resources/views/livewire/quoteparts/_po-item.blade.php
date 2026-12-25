@@ -35,7 +35,7 @@
     $fkey = $it['sku'].($section === 'closed' ? ':closed' : '');
     $sum = $fold ? $this->cardSummary($it, $chosen) : null;
 @endphp
-<div wire:key="poi-{{ $fold ? 'card' : $section }}-{{ $it['sku'] }}" class="pa-pos is-{{ $status }}">
+<div wire:key="poi-{{ $fold ? 'card' : $section }}-{{ $it['sku'] }}" class="pa-pos is-{{ $status }}{{ $fold ? ' can-fold' : '' }}" @if($fold) x-bind:class="{ 'is-open': shown[@js($fkey)] }" @endif>
     <div class="pa-head" @if($fold) style="cursor: pointer" x-on:click="if (! $event.target.closest('button, input, a') && ! String(getSelection())) flip(@js($fkey))" @endif>
         <div class="pa-head-main">
             @if($it['cid'])
@@ -78,7 +78,7 @@
             </span>
             @if($fold)
                 <span x-show="! shown[@js($fkey)]" style="display: inline-flex; align-items: center; gap: 6px 8px; flex-wrap: wrap">
-                    @if($section === 'closed')<span class="pa-pill" style="background: var(--bg-surface); color: var(--fg-2)">{{ ! $pos?->closed_at ? 'не в работе' : (($pos->closed_offer['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'сбор прекращён' : 'сбор завершён') }}</span>@endif
+                    @if($section === 'closed')<span class="pa-pill pa-pill-neutral">{{ ! $pos?->closed_at ? 'не в работе' : (($pos->closed_offer['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'сбор прекращён' : 'сбор завершён') }}</span>@endif
                     @if($sum['price'])
                         <span style="white-space: nowrap"><span class="pa-dim">{{ $sum['chosen'] ? 'Закупаем' : ($sum['cheaper'] ? 'Оригинал от' : 'Дешевле всего') }}</span>
                             <b class="tnum" style="color: {{ $sum['chosen'] ? 'var(--sky-700)' : 'var(--fg-1)' }}">{{ number_format($sum['price']['price'], 2, ',', ' ') }} {{ $sum['price']['currency'] }} · {{ $sum['price']['supplier'] }}</b>{{ $sum['price']['kind'] ? ' · '.$sum['price']['kind'] : '' }}@if($sum['cheaper']) · {{ $sum['cheaper']['kind'] }} от <b class="tnum">{{ number_format($sum['cheaper']['price'], 2, ',', ' ') }} {{ $sum['cheaper']['currency'] }}</b>@endif</span>

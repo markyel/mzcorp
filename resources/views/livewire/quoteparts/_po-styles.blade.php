@@ -25,6 +25,9 @@
         .pa-pos.is-wait{--pa-bar:var(--neutral-400);--pa-head:var(--neutral-100);--pa-head-bd:var(--border);--pa-ans-bg:var(--bg-surface);--pa-ans-fg:var(--fg-2)}
         .pa-pos.is-refused{--pa-bar:var(--red-600);--pa-head:var(--red-50);--pa-head-bd:oklch(88% 0.06 25);--pa-ans-bg:var(--red-600);--pa-ans-fg:#fff}
         .pa-pos.is-new{--pa-bar:var(--amber-600);--pa-head:oklch(98% 0.02 85);--pa-head-bd:oklch(88% 0.07 85);--pa-ans-bg:var(--bg-surface);--pa-ans-fg:var(--fg-2)}
+        /* Карточка заявки: свёрнутая позиция — белая, раскрытая — с фоном своего состояния (25.12.2026). */
+        .pa-pos.can-fold:not(.is-open){--pa-head:var(--bg-surface);--pa-head-bd:transparent}
+        .pa-pos.can-fold:not(.is-open):is(.is-wait,.is-new){--pa-ans-bg:var(--neutral-100)}
         .pa-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 16px 12px 20px;background:var(--pa-head);border-bottom:1px solid var(--pa-head-bd);font-size:12px}
         .pa-head-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
         .pa-head-side{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:172px}

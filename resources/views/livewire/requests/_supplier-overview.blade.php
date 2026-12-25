@@ -53,6 +53,8 @@
     .rs-pos{border-bottom:1px solid var(--border-strong);box-shadow:inset 4px 0 0 var(--rs-bar)}
     .rs-pos.priced{--rs-bar:var(--emerald-600);--rs-head:var(--emerald-50);--rs-head-bd:oklch(88% 0.06 155);--rs-ans-bg:var(--emerald-600);--rs-ans-fg:#fff}
     .rs-pos.waiting{--rs-bar:var(--neutral-400);--rs-head:var(--neutral-100);--rs-head-bd:var(--border);--rs-ans-bg:var(--bg-surface);--rs-ans-fg:var(--fg-2)}
+    .rs-pos:not(.is-open){--rs-head:var(--bg-surface);--rs-head-bd:transparent}
+    .rs-pos.waiting:not(.is-open){--rs-ans-bg:var(--neutral-100)}
     .rs-pos-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px 12px 20px;background:var(--rs-head);border-bottom:1px solid var(--rs-head-bd);font-size:12px}
     .rs-sku{font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--sky-700)}
     .rs-row{align-items:center;min-height:44px;padding:8px 16px 8px 20px;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface)}
@@ -196,7 +198,7 @@
                 <div style="min-width: 760px">
                     <div class="rs-grid rs-colhead"><span>Поставщик · ответ</span><span style="text-align: right">Цена</span><span>Условия</span><span style="text-align: right">Для 1С</span></div>
                     @foreach($cmpNoSku as $p)
-                        <div wire:key="rsp-{{ $p['item_id'] }}" x-data="{ shown: false }" class="rs-pos {{ $p['offers'] > 0 ? 'priced' : 'waiting' }}">
+                        <div wire:key="rsp-{{ $p['item_id'] }}" x-data="{ shown: false }" x-bind:class="{ 'is-open': shown }" class="rs-pos {{ $p['offers'] > 0 ? 'priced' : 'waiting' }}">
                             <div class="rs-pos-head" style="cursor: pointer" x-on:click="if (! $event.target.closest('button, a') && ! String(getSelection())) shown = ! shown">
                                 @if($p['sku'])<span class="rs-sku">{{ $p['sku'] }}</span>@endif
                                 <span style="font-size: 14px; font-weight: 600; min-width: 0">{{ $p['name'] }}</span>

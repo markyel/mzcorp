@@ -596,6 +596,16 @@ class HandmadeOffersTest extends TestCase
         $this->assertSame([true, 4.0, 'YuanQi'], [$sum['M10003']['chosen'], $sum['M10003']['price']['price'], $sum['M10003']['price']['supplier']]);
         $this->assertTrue($cheap->isUsable());
 
+        // Предложения старше периода раздела (7 дней): выбор и уточнение в карточке видны так же (M04177, 25.12.2026).
+        $this->assertSame(3, substr_count($card->html(), ' can-fold"'), 'свёрнутая — белая, раскрытая — с фоном');
+        $old = QuotePartsOffer::query()->where('remote_id', 902)->sole();
+        $old->forceFill(['remote_updated_at' => now()->subDays(40), 'created_at' => now()->subDays(40)])->save();
+        app(PriceActualizationService::class)->choose($old, $this->by);
+        $old->forceFill(['clarify_asked_at' => now()->subDay()])->save();
+        $late = Livewire::test($cardClass::class, ['requestId' => 50, 'canExport' => true])->instance();
+        $this->assertSame($old->id, $late->stateOf($late->cardItems->firstWhere('sku', 'M10002'))['chosen']);
+        $this->assertArrayHasKey($old->id, $late->clarifications);
+
         // В «Актуализации цен» позиции раскрыты, как прежде.
         $this->screen()->assertDontSee('Показать предложения');
     }

@@ -1193,7 +1193,20 @@ class PriceOffers extends Component
             return $this->visibleThreadCounts;
         }
 
-        return $this->countThreads($this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id'));
+        return $this->countThreads($this->offersOnPage());
+    }
+
+    /**
+     * Предложения страницы. В карточке заявки — все предложения её позиций за всё время: периода раздела (7 дней) там нет,
+     * и по более старым не было видно ни выбора, ни уточнений, ни переписки (M04177, 25.12.2026).
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function offersOnPage(): Collection
+    {
+        return ($this->requestId !== null
+            ? $this->cardItems->flatMap(fn ($i) => $i['offers'])
+            : $this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers'])))->unique('id');
     }
 
     /** @return array<int, int> предложение => писем в переписке с поставщиком */
@@ -1228,7 +1241,7 @@ class PriceOffers extends Component
     public function clarifications(): array
     {
         // Снимки запросов — уже разобранные для страницы (windowRfqs): заново грузить и разбирать — 0,3 с (30.11.2026).
-        return app(OfferClarifications::class)->states($this->rows->merge($this->readyRows)->merge($this->newItems->flatMap(fn ($i) => $i['offers']))->unique('id')->values(),
+        return app(OfferClarifications::class)->states($this->offersOnPage()->values(),
             null, $this->windowRfqs->filter(fn ($r) => $r->remote_id)->mapWithKeys(fn ($r) => [$r->remote_id => $r->snapshot])->all());
     }
 
@@ -1254,8 +1267,10 @@ class PriceOffers extends Component
     #[Computed]
     public function choices(): Collection
     {
-        $keys = $this->rows->pluck('cid')->merge($this->readyItems->pluck('ckey'))->merge($this->newItems->pluck('ckey'))
-            ->merge(array_keys($this->draftSkus))->filter()->unique()->values()->all();
+        $keys = ($this->requestId !== null
+            ? $this->cardItems->map(fn ($i) => $i['ckey'] ?? $i['cid'])
+            : $this->rows->pluck('cid')->merge($this->readyItems->pluck('ckey'))->merge($this->newItems->pluck('ckey'))
+                ->merge(array_keys($this->draftSkus)))->filter()->unique()->values()->all();
 
         return app(SupplierChoiceService::class)->forKeys($keys);
     }
