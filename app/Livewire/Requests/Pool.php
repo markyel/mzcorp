@@ -137,6 +137,13 @@ class Pool extends Component
     public string $dateTo = '';
 
     /**
+     * Только заявки с этой позицией (M-артикул или код T-…) — ссылка «Заявки в работе» из «Актуализации цен». Разовый
+     * отбор: сохранённые фильтры пула не читает и не меняет, снимается крестиком в заголовке.
+     */
+    #[Url(as: 'position', except: '')]
+    public string $position = '';
+
+    /**
      * Окно infinite-scroll: сколько строк показывать. Растёт по loadMore() при
      * долистывании вниз. НЕ в URL (эфемерное состояние). Любая смена фильтра
      * сбрасывает его в 25 через override resetPage() ниже.
@@ -198,6 +205,7 @@ class Pool extends Component
      */
     public function showDelegated(): void
     {
+        $this->position = '';
         $this->delegatedOnly = true;
         $this->scope = 'mine';
         $this->bucket = 'active';
@@ -297,7 +305,8 @@ class Pool extends Component
         // «← К списку» с пустым referrer, закладка), поднимаем последний набор
         // фильтров из сессии. Менеджер/директор, зайдя в заявку и вернувшись,
         // попадает в тот же отфильтрованный список (жалоба: фильтры сбрасываются).
-        $hasUrlFilters = collect(self::FILTER_KEYS)->contains(fn ($k) => request()->query($k) !== null);
+        $this->position = mb_strtoupper(trim($this->position));
+        $hasUrlFilters = $this->position !== '' || collect(self::FILTER_KEYS)->contains(fn ($k) => request()->query($k) !== null);
         $restored = $hasUrlFilters ? false : $this->restoreFiltersFromSession();
 
         // Default scope = 'mine' (свои заявки). Но Director / Secretary НЕ
@@ -359,6 +368,10 @@ class Pool extends Component
      */
     private function persistFilters(): void
     {
+        // Отбор по позиции открыт по ссылке в отдельном окне — обычный список пользователя он не подменяет.
+        if ($this->position !== '') {
+            return;
+        }
         session()->put('pool.filters', [
             // q (поиск) не сохраняем — см. FILTER_KEYS docblock.
             'scope' => $this->scope,
@@ -373,6 +386,26 @@ class Pool extends Component
             'unassigned' => $this->unassignedOnly,
             'delegated' => $this->delegatedOnly,
         ]);
+    }
+
+    /** Снять отбор по позиции — вернуться к своему обычному списку. */
+    public function clearPosition(): void
+    {
+        $this->position = '';
+        $this->restoreFiltersFromSession();
+        $this->resetPage();
+    }
+
+    /** Название позиции отбора — для заголовка. */
+    #[Computed]
+    public function positionName(): ?string
+    {
+        if ($this->position === '') {
+            return null;
+        }
+
+        return \App\Models\CatalogItem::query()->where('sku', $this->position)->value('name')
+            ?? \App\Models\RequestItem::query()->where('quoteparts_code', $this->position)->whereNotNull('parsed_name')->orderBy('id')->value('parsed_name');
     }
 
     public function setBucket(string $bucket): void
@@ -556,6 +589,7 @@ class Pool extends Component
      */
     public function applyView(string $scope, string $status, bool $unassigned = false): void
     {
+        $this->position = '';
         $this->scope = in_array($scope, ['mine', 'all'], true) ? $scope : 'mine';
         $this->status = $status;
         $this->unassignedOnly = $unassigned;
@@ -571,8 +605,12 @@ class Pool extends Component
     #[Computed]
     public function canSeeAll(): bool
     {
-        $user = auth()->user();
+        return self::seesAll(auth()->user());
+    }
 
+    /** Кто видит в пуле заявки всей команды; остальные — свои и делегированные. */
+    public static function seesAll(?User $user): bool
+    {
         return (bool) ($user?->hasAnyRole([
             Role::HeadOfSales->value,
             Role::Director->value,
@@ -811,6 +849,10 @@ class Pool extends Component
                 ));
         }
 
+        if ($this->position !== '') {
+            $query->withPosition($this->position);
+        }
+
         // Контроль номера 1С: пометка в строках + фильтр по наличию.
         if ($this->oneCFilter === 'missing') {
             $query->whereNull('onec_number');
@@ -980,6 +1022,7 @@ class Pool extends Component
 
         // Счётчики для filter-chips и left-list-nav.
         $countsBase = Request::query()
+            ->when($this->position !== '', fn ($q) => $q->withPosition($this->position))
             ->when($this->delegatedOnly, fn ($q) => $q->whereExists(function ($sub) {
                 $sub->select(DB::raw(1))
                     ->from('request_delegations')

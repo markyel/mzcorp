@@ -606,8 +606,13 @@ class HandmadeOffersTest extends TestCase
         $this->assertSame($old->id, $late->stateOf($late->cardItems->firstWhere('sku', 'M10002'))['chosen']);
         $this->assertArrayHasKey($old->id, $late->clarifications);
 
+        // Ссылка на заявки с позицией — только в «Актуализации цен»: в карточке заявки она лишняя.
+        $card->assertDontSee('position=M10001');
+        DB::table('requests')->where('id', 50)->update(['status' => 'in_progress']);
+
         // В «Актуализации цен» позиции раскрыты, как прежде.
-        $this->screen()->assertDontSee('Показать предложения');
+        $this->screen()->assertDontSee('Показать предложения')
+            ->assertSee(route('requests.index', ['position' => 'M10001', 'scope' => 'all']))->assertSee('Заявки в работе · 1');
     }
 
     public function test_the_dialog_enters_a_price_and_moves_an_offer(): void

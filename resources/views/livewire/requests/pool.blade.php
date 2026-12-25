@@ -267,7 +267,9 @@
                     @endif
                 </div>
                 <h1 class="m-0 text-[20px] font-semibold leading-tight text-[var(--fg-1)] flex items-center gap-2.5">
-                    @if($effectiveScope === 'mine' && $status === '')
+                    @if($position !== '')
+                        <span>{{ $effectiveScope === 'mine' ? 'Мои заявки' : 'Заявки' }} с позицией <span class="font-mono">{{ $position }}</span></span>
+                    @elseif($effectiveScope === 'mine' && $status === '')
                         Мои заявки
                     @elseif($effectiveScope === 'all' && $status === '')
                         Все открытые заявки
@@ -277,7 +279,13 @@
                         Заявки
                     @endif
                     <span class="text-[14px] font-medium text-[var(--fg-3)] tnum">· {{ $total }}</span>
+                    @if($position !== '')
+                        <button type="button" wire:click="clearPosition" class="text-[12px] font-medium text-[var(--accent)]" title="Снять отбор по позиции — вернуться к обычному списку заявок">✕ все заявки</button>
+                    @endif
                 </h1>
+                @if($position !== '' && $this->positionName)
+                    <div class="text-[12.5px] text-[var(--fg-2)] mt-1">{{ $this->positionName }}</div>
+                @endif
                 <div class="text-[12.5px] text-[var(--fg-3)] mt-1">
                     обновлено {{ now()->format('H:i') }} ·
                     <span class="text-[var(--fg-4)]" title="{{ $disabledTitle }}">автообновление —</span> ·
@@ -584,6 +592,8 @@
                 <div class="p-12 text-center text-[var(--fg-3)]">
                     @if($bucket === 'postsale')
                         Нет постпродажных писем по оформленным заказам.
+                    @elseif($position !== '')
+                        Заявок с позицией {{ $position }} здесь нет.
                     @elseif($effectiveScope === 'mine' && $search === '' && $status === '')
                         Все заявки разобраны. Хорошая работа.
                     @else

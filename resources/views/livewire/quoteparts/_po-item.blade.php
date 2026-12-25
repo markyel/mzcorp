@@ -76,6 +76,15 @@
                 <b class="tnum">{{ $it['purchase'] !== null ? $rub($it['purchase']).' ₽' : '—' }}</b>
                 <span class="pa-dim">@if($last)· {{ $last->supplier_name_1c }}{{ $last->priced_at ? ', '.$last->priced_at->format('d.m.Y') : '' }}@elseif($it['purchase'] === null)закупок не было@endif</span>
             </span>
+            {{-- Заявки, где эта позиция есть, — в новом окне (25.12.2026). --}}
+            @if($open = $this->openRequestsLink($it))
+                @if($open['count'] > 0)
+                    <a href="{{ $open['url'] }}" target="_blank" rel="noopener" title="Открыть в новом окне список заявок в работе с позицией {{ $it['sku'] }}"
+                       style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 500; color: var(--sky-700)">{{ $open['label'] }} · {{ $open['count'] }}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
+                @else
+                    <span class="pa-dim">{{ $open['label'] }}: нет</span>
+                @endif
+            @endif
             @if($fold)
                 <span x-show="! shown[@js($fkey)]" style="display: inline-flex; align-items: center; gap: 6px 8px; flex-wrap: wrap">
                     @if($section === 'closed')<span class="pa-pill pa-pill-neutral">{{ ! $pos?->closed_at ? 'не в работе' : (($pos->closed_offer['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'сбор прекращён' : 'сбор завершён') }}</span>@endif

@@ -1734,6 +1734,35 @@ class PriceOffers extends Component
 
     /** @var array<int, int>|null */
     private ?array $visibleThreadCounts = null;
+
+    /** Сколько заявок в работе с каждой позицией на экране — одним запросом. @param iterable<array<string, mixed>> $items */
+    public function preloadOpenRequests(iterable $items): void
+    {
+        $this->openRequests = app(\App\Services\Requests\PositionOpenRequests::class)->counts($items, auth()->user());
+    }
+
+    /**
+     * Ссылка «Заявки в работе» у позиции «Актуализации цен»: список заявок с отбором по позиции. Менеджер видит в списке
+     * только свои — так и подписана.
+     *
+     * @return array{count: int, label: string, url: string}|null
+     */
+    public function openRequestsLink(array $it): ?array
+    {
+        if ($this->requestId !== null || empty($it['sku'])) {
+            return null;
+        }
+
+        return [
+            'count' => $this->openRequests[$it['sku']] ?? 0,
+            'label' => \App\Livewire\Requests\Pool::seesAll(auth()->user()) ? 'Заявки в работе' : 'Мои заявки в работе',
+            'url' => route('requests.index', ['position' => $it['sku'], 'scope' => 'all']),
+        ];
+    }
+
+    /** @var array<string, int> */
+    private array $openRequests = [];
+
     /**
      * Группы по заявкам: свежий ответ — выше, «Без заявки» — последней. Внутри — позиции с их
      * предложениями, как в «Готово к актуализации» (те позиции здесь не повторяются).

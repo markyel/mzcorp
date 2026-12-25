@@ -585,6 +585,20 @@ class Request extends Model
     }
 
     /**
+     * Заявки, где есть позиция: по карточке каталога (M-артикул) или по коду новой позиции QuoteParts (T-…). Одно
+     * определение для пула («Заявки с позицией …») и счётчика у позиции в «Актуализации цен» (25.12.2026).
+     */
+    public function scopeWithPosition($query, string $sku)
+    {
+        return $query->whereExists(fn ($sub) => $sub->selectRaw('1')
+            ->from('request_items as rp')
+            ->whereColumn('rp.request_id', 'requests.id')
+            ->where('rp.is_active', true)
+            ->where(fn ($w) => $w->where('rp.quoteparts_code', $sku)
+                ->orWhereIn('rp.catalog_item_id', fn ($c) => $c->select('id')->from('catalog_items')->where('sku', $sku))));
+    }
+
+    /**
      * Ждут КП, а цены уже есть — одно определение для дашборда и пула.
      * Цена годна, пока catalog_items.is_price_actual = true: просроченную в
      * КП не ставим. $coverage: full — цена есть по всем активным позициям,
