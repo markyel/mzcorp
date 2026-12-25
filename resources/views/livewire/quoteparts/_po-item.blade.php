@@ -78,6 +78,7 @@
             </span>
             @if($fold)
                 <span x-show="! shown[@js($fkey)]" style="display: inline-flex; align-items: center; gap: 6px 8px; flex-wrap: wrap">
+                    @if($section === 'closed')<span class="pa-pill" style="background: var(--bg-surface); color: var(--fg-2)">{{ ! $pos?->closed_at ? 'не в работе' : (($pos->closed_offer['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'сбор прекращён' : 'сбор завершён') }}</span>@endif
                     @if($sum['price'])
                         <span style="white-space: nowrap"><span class="pa-dim">{{ $sum['chosen'] ? 'Закупаем' : ($sum['cheaper'] ? 'Оригинал от' : 'Дешевле всего') }}</span>
                             <b class="tnum" style="color: {{ $sum['chosen'] ? 'var(--sky-700)' : 'var(--fg-1)' }}">{{ number_format($sum['price']['price'], 2, ',', ' ') }} {{ $sum['price']['currency'] }} · {{ $sum['price']['supplier'] }}</b>{{ $sum['price']['kind'] ? ' · '.$sum['price']['kind'] : '' }}@if($sum['cheaper']) · {{ $sum['cheaper']['kind'] }} от <b class="tnum">{{ number_format($sum['cheaper']['price'], 2, ',', ' ') }} {{ $sum['cheaper']['currency'] }}</b>@endif</span>
@@ -142,18 +143,6 @@
         @php $co = $pos->closed_offer ?? []; @endphp
         <div class="pa-reopen">Работа завершена {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? ' — сбор прекращён без выгрузки в 1С' : '' }}{{ ($co['supplier'] ?? null) ? ', в 1С выгружено: '.$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}. Пришло новое предложение — решите, менять ли поставщика, и выгрузите снова.</div>
     @endif
-    @if($section === 'closed' && $pos?->closed_at)
-        @php $co = $pos->closed_offer ?? []; @endphp
-        <div class="pa-reopen" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ($pos->exported_at ? ', в 1С выгружено: ' : ($pos->price_export_id ? ', после выгрузки в 1С выбор изменили. Было: ' : ', без выгрузки в 1С. Выбрано: ')).$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
-            <button type="button" wire:click="reopen('{{ $it['sku'] }}')" wire:loading.attr="disabled" class="pa-btn pa-btn-secondary">Вернуть в работу</button>
-        </div>
-    @endif
-
-    @if($section === 'closed' && ! $pos?->closed_at)
-        <div class="pa-reopen">Сейчас не в работе{{ $it['at'] ? ': последний ответ или запрос — '.$it['at']->timezone($tz)->format('d.m.Y') : '' }}. Сбор цен по позиции не завершали.</div>
-    @endif
-
     @if($card)
         <div class="pa-card">
             @include('livewire.catalog._catalog-item-detail', ['cat' => $card['cat'], 'pc' => $card['pc'], 'iqp' => null, 'canIqot' => false, 'allowIqotAnalyze' => false, 'supplyHistoryOpen' => true])
@@ -161,6 +150,18 @@
     @endif
 
     @if($fold)<div class="pa-fold" x-show="shown[@js($fkey)]" x-cloak>@endif
+    {{-- Итог сбора — в карточке заявки внутри раскрытой позиции, в шапке свёрнутой — пометка (25.12.2026). --}}
+    @if($section === 'closed' && $pos?->closed_at)
+        @php $co = $pos->closed_offer ?? []; @endphp
+        <div class="pa-reopen" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+            <span style="flex: 1; min-width: 240px">Сбор цен {{ ($co['reason'] ?? null) === \App\Services\QuoteParts\PriceActualizationService::STOPPED ? 'прекращён без выгрузки в 1С' : 'завершён' }} {{ $pos->closed_at->timezone($tz)->format('d.m H:i') }}{{ $pos->closed_by_user_id ? ' · '.(\App\Models\User::query()->whereKey($pos->closed_by_user_id)->value('name') ?? '') : '' }}{{ ($co['supplier'] ?? null) ? ($pos->exported_at ? ', в 1С выгружено: ' : ($pos->price_export_id ? ', после выгрузки в 1С выбор изменили. Было: ' : ', без выгрузки в 1С. Выбрано: ')).$co['supplier'].(isset($co['price']) ? ' · '.number_format((float) $co['price'], 2, ',', ' ').' '.($co['currency'] ?? '') : '') : '' }}.</span>
+            <button type="button" wire:click="reopen('{{ $it['sku'] }}')" @if($fold) x-on:click="shown[@js($it['sku'])] = true" @endif wire:loading.attr="disabled" class="pa-btn pa-btn-secondary">Вернуть в работу</button>
+        </div>
+    @endif
+
+    @if($section === 'closed' && ! $pos?->closed_at)
+        <div class="pa-reopen">Сейчас не в работе{{ $it['at'] ? ': последний ответ или запрос — '.$it['at']->timezone($tz)->format('d.m.Y') : '' }}. Сбор цен по позиции не завершали.</div>
+    @endif
     @php $candShown = []; @endphp
     @foreach($it['offers'] as $r)
         @include('livewire.quoteparts._po-offer', ['r' => $r, 'it' => $it, 'chosen' => $chosen, 'best' => $best, 'only' => $only, 'pos' => $pos, 'reopened' => $section === 'new'])

@@ -532,6 +532,12 @@ class HandmadeOffersTest extends TestCase
         $open()->assertDontSee('Завершить сбор цен')->assertDontSee($both)->assertSee('сбор цен завершён')->assertSee('в 1С выгружено: OSS')
             ->call('exportCard', true)->assertDispatched('toast');
         $this->assertSame([1, 1], [\App\Models\PriceExport::query()->count(), $decisions()]);
+        // Итог и «Вернуть в работу» — внутри раскрытой позиции, в шапке свёрнутой — пометка.
+        $html = $open()->html();
+        [$head, $inside] = explode('class="pa-fold"', $html, 2);
+        $this->assertStringContainsString('>сбор завершён</span>', $head);
+        $this->assertStringNotContainsString('Вернуть в работу', $head);
+        $this->assertStringContainsString('Вернуть в работу', $inside);
         $open()->call('exportCard', false);
         $this->assertSame([2, 1], [\App\Models\PriceExport::query()->count(), $decisions()], 'файл ещё раз — решение то же');
 
