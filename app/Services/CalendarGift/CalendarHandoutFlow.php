@@ -54,7 +54,7 @@ class CalendarHandoutFlow
     /** Фраза вне вопроса — от записавшегося на самовывоз, когда раздача началась. @return bool разобрали */
     public function onPickupPhrase(MessengerChat $chat, CalendarGiftRecipient $r, string $text, Closure $say): bool
     {
-        if ($r->isIssued() || $r->delivery !== CalendarGiftRecipient::DELIVERY_PICKUP || ! $this->handout->started($r->delivery)) {
+        if ($r->isIssued() || $r->delivery !== CalendarGiftRecipient::DELIVERY_PICKUP || ! $this->handout->startedFor($r)) {
             return false;
         }
         if (CalendarAnswerParser::arrived($text)) {
@@ -116,9 +116,9 @@ class CalendarHandoutFlow
             return;
         }
         if ($r->delivery === CalendarGiftRecipient::DELIVERY_PICKUP && $r->pickup_code !== null
-            && ($r->isHere() || ($r->pickup_date !== null && ! $r->pickup_date->isPast()) || $r->pickup_date?->isToday())) {
+            && ($r->isHere() || $r->hasDayAhead())) {
             $say($r->isHere() ? 'Ваш код получения: '.self::code($r)."\n\nНазовите его секретарю или менеджеру."
-                : 'Ждём вас: '.CalendarHandout::dayLabel($r->pickup_date).'. Код получения: '.self::code($r)."\n\n".CalendarHandout::officeLine(), self::afterDayButtons());
+                : 'Ждём вас: '.CalendarHandout::dayLabel($r->pickup_date).'. Код получения: '.self::code($r)."\n\n".CalendarHandout::officeLine(), CalendarHandout::afterDayButtons());
 
             return;
         }
@@ -149,7 +149,7 @@ class CalendarHandoutFlow
         $code = $this->handout->ensureCode($r);
         $r->forceFill([
             'arrived_at' => now(), 'pickup_date' => now()->toDateString(), 'delivery' => CalendarGiftRecipient::DELIVERY_PICKUP,
-            'notified_at' => $r->notified_at ?? now(), 'invoice_number' => null,
+            'notified_at' => $r->notified_at ?? now(), 'code_sent_at' => now(), 'invoice_number' => null,
         ])->save();
         $this->done($chat);
         $say('Ваш код получения: <b>'.$code."</b>\n\nНазовите его секретарю или менеджеру — вам выдадут календарь.");
@@ -164,10 +164,10 @@ class CalendarHandoutFlow
             return;
         }
         $this->handout->ensureCode($r);
-        $r->forceFill(['pickup_date' => $day->toDateString(), 'arrived_at' => null, 'notified_at' => $r->notified_at ?? now()])->save();
+        $r->forceFill(['pickup_date' => $day->toDateString(), 'arrived_at' => null, 'notified_at' => $r->notified_at ?? now(), 'code_sent_at' => now()])->save();
         $this->done($chat);
         $say('Хорошо, ждём вас: '.CalendarHandout::dayLabel($day).'. Код получения: '.self::code($r)
-            ."\n\nНазовите его секретарю или менеджеру.\n".CalendarHandout::officeLine(), self::afterDayButtons());
+            ."\n\nНазовите его секретарю или менеджеру.\n".CalendarHandout::officeLine(), CalendarHandout::afterDayButtons());
     }
 
     private function askOtherDay(CalendarGiftRecipient $r, Closure $say): void
@@ -223,12 +223,6 @@ class CalendarHandoutFlow
     private static function code(CalendarGiftRecipient $r): string
     {
         return '<b>'.e((string) $r->pickup_code).'</b>';
-    }
-
-    /** @return list<list<array<string, mixed>>> */
-    private static function afterDayButtons(): array
-    {
-        return [[['text' => '📍 Я приехал', 'data' => 'cal_here']], [['text' => '📅 Другой день', 'data' => 'cal_day_other']], [['text' => 'Меню', 'data' => 'menu']]];
     }
 
     /** Дата кнопки (Y-m-d) — в вид, который понимает общий разбор: прошедший день он отклонит. */

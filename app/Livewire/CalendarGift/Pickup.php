@@ -7,13 +7,20 @@ use App\Services\CalendarGift\CalendarGiftService;
 use App\Services\CalendarGift\CalendarHandout;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
-/** «Календари» → «Самовывоз»: сообщить о готовности, видеть, кто когда приедет; день можно вписать по звонку. */
+/**
+ * «Календари» → «Самовывоз»: сообщить о готовности — всем или одному, отправить код, видеть, кто когда приедет; день
+ * можно вписать по звонку. Рассылка всем — у секретаря и руководства, одному пишет любой, кто выдаёт.
+ */
 class Pickup extends Component
 {
     use ForCalendarStaff;
+
+    /** Второе такое же сообщение подряд (двое нажали, устаревшая страница) не отправляем. */
+    private const REPEAT_MINUTES = 2;
 
     public ?string $note = null;
 
@@ -23,6 +30,37 @@ class Pickup extends Component
         $n = $handout->start(CalendarGiftRecipient::DELIVERY_PICKUP, auth()->user());
         $this->note = $n > 0 ? 'Сообщаем о готовности: '.$n.'. Уйдёт за '.max(1, (int) ceil($n / 60)).' мин, обновите страницу.' : 'Всем уже написали.';
         unset($this->rows, $this->toNotify);
+    }
+
+    public function notifyOne(int $id, CalendarHandout $handout): void
+    {
+        $this->sendTo($id, 'notified_at', 'сообщение о готовности', fn (CalendarGiftRecipient $r) => $handout->notify($r));
+    }
+
+    public function sendCode(int $id, CalendarHandout $handout): void
+    {
+        $this->sendTo($id, 'code_sent_at', 'код', fn (CalendarGiftRecipient $r) => $handout->sendCode($r));
+    }
+
+    /** @param  \Closure(CalendarGiftRecipient): bool  $send */
+    private function sendTo(int $id, string $sentAt, string $what, \Closure $send): void
+    {
+        $r = CalendarGiftRecipient::query()->current()->where('delivery', CalendarGiftRecipient::DELIVERY_PICKUP)->with('chat')->findOrFail($id);
+        unset($this->rows, $this->toNotify);
+        if ($r->status !== CalendarGiftRecipient::STATUS_NEW) {
+            $this->note = $r->contact_name.': уже выдан или отменён, не пишем.';
+
+            return;
+        }
+        if ($r->{$sentAt}?->gt(now()->subMinutes(self::REPEAT_MINUTES))) {
+            $this->note = $r->contact_name.': '.$what.' уже отправили в '.$r->{$sentAt}->format('H:i').'.';
+
+            return;
+        }
+        $ok = $send($r);
+        Log::info('CalendarGift: personal message', ['recipient_id' => $r->id, 'what' => $sentAt, 'ok' => $ok, 'user_id' => auth()->id()]);
+        $code = $r->pickup_code !== null ? ' Код '.$r->pickup_code.'.' : '';
+        $this->note = $ok ? $r->contact_name.': отправили '.$what.'.'.$code : $r->contact_name.': '.$what.' не дошло, позвоните '.$r->phone.'.'.$code;
     }
 
     public function setDay(int $id, string $day, CalendarHandout $handout): void

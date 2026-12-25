@@ -61,6 +61,7 @@ class CalendarGiftRecipient extends Model
         'organization_id', 'status', 'consent_at', 'subscribed', 'subscription_checked_at', 'sent_at', 'note', 'delivery',
         'cancelled_at', 'cancel_reason', 'source', 'created_by_user_id', 'notified_at', 'notice_failed_at', 'pickup_code',
         'pickup_date', 'arrived_at', 'invoice_number', 'warehouse_told_at', 'issued_by_user_id', 'quantity',
+        'code_sent_at',
     ];
 
     protected $attributes = ['source' => self::SOURCE_BOT, 'status' => self::STATUS_NEW, 'quantity' => 1];
@@ -76,6 +77,7 @@ class CalendarGiftRecipient extends Model
         'notice_failed_at' => 'datetime',
         'pickup_date' => 'date:Y-m-d',
         'arrived_at' => 'datetime',
+        'code_sent_at' => 'datetime',
         'warehouse_told_at' => 'datetime',
         'quantity' => 'integer',
     ];
@@ -121,6 +123,12 @@ class CalendarGiftRecipient extends Model
     public function isHere(): bool
     {
         return ! $this->isIssued() && ($this->arrived_at?->isToday() ?? false);
+    }
+
+    /** Выбран день самовывоза, и он ещё не прошёл. */
+    public function hasDayAhead(): bool
+    {
+        return $this->pickup_date !== null && ($this->pickup_date->isToday() || $this->pickup_date->isFuture());
     }
 
     public function sourceLabel(): string

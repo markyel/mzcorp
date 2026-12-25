@@ -850,6 +850,7 @@ class BotConversationTest extends TestCase
             $t->timestamps();
         });
         (require database_path('migrations/2026_12_25_160000_add_handout_to_calendar_gift_recipients_table.php'))->up();
+        (require database_path('migrations/2026_12_25_180000_add_code_sent_at_to_calendar_gift_recipients_table.php'))->up();
         config(['services.calendar_gift.campaign' => '2027', 'services.calendar_gift.until' => null, 'services.calendar_gift.pickup_address' => 'Москва, ул. Бибиревская, д. 2']);
     }
 
@@ -929,6 +930,63 @@ class BotConversationTest extends TestCase
         $this->assertStringContainsString('вы уже получили', $this->send(callback: 'cal_edit'));
         $this->assertStringContainsString('вы уже получили', $this->send(callback: 'cal_here'));
         $this->assertSame('sent', $r->fresh()->status);
+    }
+
+    /** Кнопки в строке списка: сообщить одному и отправить код — до общей рассылки. */
+    public function test_calendar_notice_and_code_are_sent_to_one_person(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00');
+        $r = $this->calendarRecipient();
+        $handout = app(\App\Services\CalendarGift\CalendarHandout::class);
+        // Раздача не началась — «приехал» бот ещё не разбирает; написали лично — разбирает.
+        $this->assertFalse($handout->startedFor($r));
+        $this->assertTrue($handout->notify($r));
+        $this->assertStringContainsString('пришлём код', $this->messenger->sent[0]['html']);
+        $this->assertTrue($handout->startedFor($r));
+        $this->assertFalse($handout->started('pickup'));
+        $this->assertSame(0, $handout->toNotify('pickup')->count());
+
+        // Код без выбранного дня: код, адрес и вопрос о дне; день словом понимаем, код прежний.
+        $this->messenger->sent = [];
+        $this->assertTrue($handout->sendCode($r->fresh()));
+        $code = $r->fresh()->pickup_code;
+        $this->assertMatchesRegularExpression('/^\d{4}$/', $code);
+        $this->assertStringContainsString('<b>'.$code.'</b>', $this->messenger->sent[0]['html']);
+        $this->assertStringContainsString('Когда вас ждать', $this->messenger->sent[0]['html']);
+        $this->assertContains('cal_here', $this->buttonData());
+        $this->assertNotNull($r->fresh()->code_sent_at);
+        $this->assertStringContainsString($code, $this->send('28.12'));
+
+        // День есть — не спрашиваем снова ни в коде, ни в сообщении о готовности.
+        foreach (['sendCode', 'notify'] as $method) {
+            $this->messenger->sent = [];
+            $this->assertTrue($handout->{$method}($r->fresh()));
+            $this->assertStringContainsString('понедельник, 28 декабря', $this->messenger->sent[0]['html']);
+            $this->assertStringContainsString($code, $this->messenger->sent[0]['html']);
+            $this->assertStringNotContainsString('Когда вас ждать', $this->messenger->sent[0]['html']);
+        }
+        // Приехал — только код.
+        $this->send('Я приехал');
+        $this->messenger->sent = [];
+        $handout->sendCode($r->fresh());
+        $this->assertStringNotContainsString('Адрес', $this->messenger->sent[0]['html']);
+
+        // Не дошло: код остаётся, видно, что надо звонить.
+        $this->chat()->forceFill(['blocked_at' => now()])->save();
+        $this->assertFalse($handout->sendCode($r->fresh()));
+        $this->assertNotNull($r->fresh()->notice_failed_at);
+        $this->assertSame($code, $r->fresh()->pickup_code);
+    }
+
+    public function test_calendar_switched_to_pickup_before_the_handout_still_gets_the_notice(): void
+    {
+        $this->travelTo('2026-12-25 10:00:00');
+        $r = $this->calendarRecipient(['delivery' => 'with_order']);
+        $handout = app(\App\Services\CalendarGift\CalendarHandout::class);
+        $handout->notify($r);
+        $this->assertStringContainsString('самовывоз', $this->send(callback: 'cal_dlv_pickup'));
+        $this->assertSame('pickup', $r->fresh()->delivery);
+        $this->assertSame(1, $handout->toNotify('pickup')->count());
     }
 
     public function test_calendar_notice_does_not_capture_other_messages(): void

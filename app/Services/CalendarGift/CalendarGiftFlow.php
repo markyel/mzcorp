@@ -113,7 +113,7 @@ class CalendarGiftFlow
 
                 return;
             }
-            if ($this->handout->started($mine->delivery) || $mine->pickup_code !== null) {
+            if ($this->handout->startedFor($mine) || $mine->pickup_code !== null) {
                 $this->receiving->ask($chat, $mine, $say);
 
                 return;
@@ -386,7 +386,7 @@ class CalendarGiftFlow
             return;
         }
         $mine->forceFill($mine->delivery === $delivery ? ['delivery' => $delivery]
-            : ['delivery' => $delivery, 'pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null])->save();
+            : ['delivery' => $delivery, 'pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'notified_at' => null, 'notice_failed_at' => null])->save();
         if ($this->handout->started($delivery)) {
             $this->receiving->ask($chat, $mine, $say);
 
@@ -429,11 +429,12 @@ class CalendarGiftFlow
 
             return;
         }
-        // Уже на складе с заказом — способ не меняется, только данные; сменил способ — день и счёт прежнего не нужны.
+        // Уже на складе с заказом — способ не меняется, только данные; сменил способ — день и счёт прежнего не нужны,
+        // и сообщение о прежнем способе не в счёт: о новом напишем.
         if ($before?->warehouse_told_at !== null) {
             $draft['delivery'] = $before->delivery;
         }
-        $stale = $before !== null && $before->delivery !== $draft['delivery'] ? ['pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null] : [];
+        $stale = $before !== null && $before->delivery !== $draft['delivery'] ? ['pickup_date' => null, 'arrived_at' => null, 'invoice_number' => null, 'notified_at' => null, 'notice_failed_at' => null] : [];
         $saved = CalendarGiftRecipient::query()->updateOrCreate(
             ['campaign' => $this->campaign(), 'channel' => $chat->channel->value, 'external_user_id' => (string) $chat->external_user_id],
             [

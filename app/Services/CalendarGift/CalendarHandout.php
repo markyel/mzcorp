@@ -40,6 +40,13 @@ class CalendarHandout
         return $delivery !== null && (string) $this->settings->get($this->key($delivery), '') !== '';
     }
 
+    /** Этому человеку календарь уже можно забирать: раздача началась или ему написали лично (кнопки в строке списка). */
+    public function startedFor(CalendarGiftRecipient $r): bool
+    {
+        return $this->started($r->delivery)
+            || ($r->delivery === CalendarGiftRecipient::DELIVERY_PICKUP && ($r->notified_at !== null || $r->pickup_code !== null));
+    }
+
     /**
      * Начать раздачу и разослать сообщения тем, кому ещё не писали. По одной задаче на человека, с паузой: площадки
      * ограничивают частоту. Повторное нажатие досылает только новым и тем, до кого не дошло.
@@ -76,6 +83,32 @@ class CalendarHandout
         $ok = $this->gifts->tell($r, $text, $buttons);
         $r->forceFill($ok ? ['notified_at' => now(), 'notice_failed_at' => null] : ['notice_failed_at' => now()])->save();
         if ($ok) {
+            $this->expectAnswer($r, soft: true);
+        }
+
+        return $ok;
+    }
+
+    /**
+     * Код получения — сообщением, по кнопке сотрудника (заказчик, 25.12.2026): клиент стоит в офисе или позвонил, а бота
+     * не спросил. День не выбран — заодно спрашиваем. Не дошло — код всё равно есть, его можно продиктовать.
+     */
+    public function sendCode(CalendarGiftRecipient $r): bool
+    {
+        $this->ensureCode($r);
+        $text = 'Код получения календаря MyZip '.e($r->campaign).': <b>'.e($r->pickup_code)."</b>\n\nНазовите его секретарю или менеджеру — вам выдадут календарь.";
+        $askDay = ! $r->isHere() && ! $r->hasDayAhead();
+        if (! $r->isHere()) {
+            $text .= "\n\n".($askDay ? '' : 'Ждём вас: '.self::dayLabel($r->pickup_date).'. ').self::officeLine().($askDay ? "\n\nКогда вас ждать? Выберите день." : '');
+        }
+        $ok = $this->gifts->tell($r, $text, match (true) {
+            $r->isHere() => [],
+            $askDay => $this->dayButtons(),
+            default => self::afterDayButtons(),
+        });
+        // Код — это и сообщение о готовности: общая рассылка ему второй раз не напишет.
+        $r->forceFill($ok ? ['code_sent_at' => now(), 'notified_at' => $r->notified_at ?? now(), 'notice_failed_at' => null] : ['notice_failed_at' => now()])->save();
+        if ($ok && $askDay) {
             $this->expectAnswer($r, soft: true);
         }
 
@@ -188,6 +221,12 @@ class CalendarHandout
         return $rows;
     }
 
+    /** Кнопки после выбранного дня. @return list<list<array<string, mixed>>> */
+    public static function afterDayButtons(): array
+    {
+        return [[['text' => '📍 Я приехал', 'data' => 'cal_here']], [['text' => '📅 Другой день', 'data' => 'cal_day_other']], [['text' => 'Меню', 'data' => 'menu']]];
+    }
+
     public static function officeLine(): string
     {
         $hours = trim((string) config('services.calendar_gift.pickup_hours'));
@@ -195,12 +234,18 @@ class CalendarHandout
         return 'Адрес: '.e(CalendarGiftRecipient::pickupAddress()).($hours !== '' ? ', '.e($hours) : '').'.';
     }
 
-    /** @return array{0: string, 1: list<list<array<string, mixed>>>} */
+    /** Известный клиенту код и назначенный день — в сообщении. @return array{0: string, 1: list<list<array<string, mixed>>>} */
     private function dayQuestion(CalendarGiftRecipient $r): array
     {
-        return ['Ваш календарь MyZip '.e($r->campaign).' готов к выдаче 🎁'."\n\n".self::officeLine()
-            ."\n\nКогда вас ждать? Выберите день — пришлём код, по которому выдадут календарь. Уже приехали — нажмите «Я уже приехал».",
-            $this->dayButtons()];
+        $ready = 'Ваш календарь MyZip '.e($r->campaign).' готов к выдаче 🎁'."\n\n".self::officeLine();
+        $code = $r->pickup_code !== null ? 'Код получения: <b>'.e($r->pickup_code).'</b> — назовите его секретарю или менеджеру.' : null;
+        // День уже назначен (по звонку) — не спрашиваем снова.
+        if ($code !== null && $r->hasDayAhead()) {
+            return [$ready."\n\nЖдём вас: ".self::dayLabel($r->pickup_date).'. '.$code, self::afterDayButtons()];
+        }
+
+        return [$ready."\n\n".($code !== null ? $code."\n\nКогда вас ждать? Выберите день." : 'Когда вас ждать? Выберите день — пришлём код, по которому выдадут календарь.')
+            .' Уже приехали — нажмите «Я уже приехал».', $this->dayButtons()];
     }
 
     /** @return array{0: string, 1: list<list<array<string, mixed>>>} */

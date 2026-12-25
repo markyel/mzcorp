@@ -27,12 +27,14 @@
                         @elseif($r->pickup_date && $r->pickup_date->isPast())<span class="chip chip-warn">не приехал</span>
                         @elseif($r->pickup_date)<span class="chip chip-info">назначен день</span>
                         @elseif($r->notified_at)<span class="chip chip-neutral">сообщили {{ $r->notified_at->format('d.m') }}, день не выбран</span>
-                        @elseif($r->notice_failed_at)<span class="chip chip-danger">сообщение не дошло — позвоните</span>
-                        @else<span class="chip chip-neutral">ещё не сообщали</span>@endif
+                        @elseif(! $r->notice_failed_at)<span class="chip chip-neutral">ещё не сообщали</span>@endif
+                        @if($r->notice_failed_at)<span class="chip chip-danger">сообщение не дошло — позвоните</span>@endif
+                        @if($r->messenger_chat_id)<div style="margin-top: 6px;"><button type="button" wire:click="notifyOne({{ $r->id }})" wire:loading.attr="disabled" wire:confirm="Написать в {{ $r->channel?->label() }}, что календарь готов: {{ $r->contact_name }}?" class="btn btn-sm">{{ $r->notified_at ? 'Сообщить ещё раз' : 'Сообщить о готовности' }}</button></div>@endif
                     </td>
                     <td style="{{ $td }}"><input type="date" value="{{ $r->pickup_date?->format('Y-m-d') }}" wire:change="setDay({{ $r->id }}, $event.target.value)" aria-label="День самовывоза: {{ $r->contact_name }}"
                         style="height: 28px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px;"></td>
-                    <td style="{{ $td }} font-variant-numeric: tabular-nums;">{{ $r->pickup_code ?? '—' }}</td>
+                    <td style="{{ $td }} font-variant-numeric: tabular-nums; white-space: nowrap;">{{ $r->pickup_code ?? '—' }}@if($r->code_sent_at) <span style="font-size: 12px; color: var(--fg-3);">отправлен {{ $r->code_sent_at->format($r->code_sent_at->isToday() ? 'в H:i' : 'd.m') }}</span>@endif
+                        @if($r->messenger_chat_id)<div style="margin-top: 6px;"><button type="button" wire:click="sendCode({{ $r->id }})" wire:loading.attr="disabled" wire:confirm="Отправить в {{ $r->channel?->label() }} код выдачи: {{ $r->contact_name }}?" class="btn btn-sm">{{ $r->code_sent_at ? 'Отправить код ещё раз' : 'Отправить код' }}</button></div>@endif</td>
                     <td style="{{ $td }} text-align: right;"><button type="button" wire:click="issue({{ $r->id }})" wire:confirm="Выдать календарь: {{ $r->contact_name }}?" class="btn btn-sm">Выдать</button></td>
                 </tr>
             @empty

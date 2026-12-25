@@ -105,6 +105,7 @@ class CalendarHandoutTest extends TestCase
             $t->timestamps();
         });
         (require database_path('migrations/2026_12_25_160000_add_handout_to_calendar_gift_recipients_table.php'))->up();
+        (require database_path('migrations/2026_12_25_180000_add_code_sent_at_to_calendar_gift_recipients_table.php'))->up();
         $messengers = Mockery::mock(BotMessengers::class);
         $messengers->shouldReceive('for')->andReturn(null);
         $this->app->instance(BotMessengers::class, $messengers);
@@ -264,7 +265,7 @@ class CalendarHandoutTest extends TestCase
         CalendarGiftRecipient::query()->create(['campaign' => '2027', 'source' => 'manager', 'contact_name' => 'Без бота', 'company_name' => 'X', 'status' => 'sent', 'sent_at' => now()]);
 
         $this->actingAs($this->staff());
-        Livewire::test(Pickup::class)->assertSee('не приехал')->assertDontSee('Сообщить о готовности')->call('notify')->assertForbidden();
+        Livewire::test(Pickup::class)->assertSee('не приехал')->assertDontSee('Сообщить о готовности ·')->call('notify')->assertForbidden();
         Livewire::test(Pickup::class)->call('setDay', $late->id, '2026-12-28')->assertSee('код 1111');
         Livewire::test(Orders::class)->assertDontSee('Спросить номер счёта')->assertSee('13828')
             ->call('setInvoice', $order->id, 'счёт №13828')->assertSee('счёт выставлен: ООО Другой')->assertSee('оплачен')
@@ -279,6 +280,39 @@ class CalendarHandoutTest extends TestCase
 
         $this->actingAs($this->staff(['procurement']));
         Livewire::test(Issue::class)->assertForbidden();
+    }
+
+    public function test_staff_write_to_one_person_from_the_pickup_list(): void
+    {
+        $chat = DB::table('messenger_chats')->insertGetId(['channel' => 'max', 'external_user_id' => 'z', 'chat_id' => 'z']);
+        $r = $this->recipient(['delivery' => 'pickup', 'messenger_chat_id' => $chat]);
+        $order = $this->recipient(['delivery' => 'with_order', 'messenger_chat_id' => $chat]);
+        $sent = [];
+        $gifts = Mockery::mock(CalendarGiftService::class);
+        $gifts->shouldReceive('tell')->andReturnUsing(function ($r, $text) use (&$sent) {
+            $sent[] = $text;
+
+            return true;
+        });
+        $this->app->instance(CalendarGiftService::class, $gifts);
+
+        $this->actingAs($this->staff()); // менеджер
+        $page = Livewire::test(Pickup::class)->assertSee('Сообщить о готовности')->assertSee('Отправить код')
+            ->call('notifyOne', $r->id)->assertSee('отправили сообщение о готовности')->assertSee('Сообщить ещё раз')
+            ->call('sendCode', $r->id)->assertSee('отправили код')->assertSee('отправлен в 10:00')->assertSee('Отправить код ещё раз');
+        $this->assertCount(2, $sent);
+        // Второе нажатие подряд не уходит, через две минуты — можно.
+        $page->call('sendCode', $r->id)->assertSee('код уже отправили в 10:00');
+        $this->assertCount(2, $sent);
+        $this->travelTo('2026-12-25 10:05:00');
+        $page->call('sendCode', $r->id);
+        $this->assertCount(3, $sent);
+        // Выдан — не пишем.
+        $r->fresh()->forceFill(['status' => 'sent'])->save();
+        $page->call('notifyOne', $r->id)->assertSee('уже выдан или отменён');
+        $this->assertCount(3, $sent);
+        $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
+        $page->call('sendCode', $order->id);
     }
 
     public function test_migration_rolls_back_when_no_records_without_a_messenger(): void
