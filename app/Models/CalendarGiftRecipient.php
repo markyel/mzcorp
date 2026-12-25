@@ -50,6 +50,11 @@ class CalendarGiftRecipient extends Model
 
     public const SOURCES = [self::SOURCE_BOT => 'через бота', self::SOURCE_MANAGER => 'без списка', self::SOURCE_WAREHOUSE => 'по списку склада'];
 
+    /** Откуда взят выданный календарь: из офиса или со склада, с заказом клиента (остатки — CalendarStock). */
+    public const FROM_OFFICE = 'office';
+
+    public const FROM_WAREHOUSE = 'warehouse';
+
     /** Кто выдаёт календари: ищет по коду, отмечает выдачу, вносит список склада, выдаёт без списка. */
     public const ISSUE_ROLES = ['manager', 'head_of_sales', 'secretary', 'director', 'admin'];
 
@@ -61,7 +66,7 @@ class CalendarGiftRecipient extends Model
         'organization_id', 'status', 'consent_at', 'subscribed', 'subscription_checked_at', 'sent_at', 'note', 'delivery',
         'cancelled_at', 'cancel_reason', 'source', 'created_by_user_id', 'notified_at', 'notice_failed_at', 'pickup_code',
         'pickup_date', 'arrived_at', 'invoice_number', 'warehouse_told_at', 'issued_by_user_id', 'quantity',
-        'code_sent_at',
+        'code_sent_at', 'issued_from',
     ];
 
     protected $attributes = ['source' => self::SOURCE_BOT, 'status' => self::STATUS_NEW, 'quantity' => 1];

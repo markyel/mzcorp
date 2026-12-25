@@ -7,7 +7,9 @@
         <span style="color: var(--fg-2);">{{ $started ? 'Новых записавшихся бот сразу спрашивает, когда они приедут.' : 'Календари готовы — сообщите об этом: бот спросит у каждого день и пришлёт код получения.' }}</span>
         <span style="flex: 1;"></span>
         @if($this->manages() && $this->toNotify > 0)
-            <button type="button" wire:click="notify" wire:loading.attr="disabled" wire:confirm="Отправить в мессенджер сообщение «календарь готов» — {{ $this->toNotify }} получателям?" class="btn btn-primary">Сообщить о готовности · {{ $this->toNotify }}</button>
+            @php($scarce = $office !== null && $office < $this->toNotify)
+            @if($scarce)<span style="color: var(--red-700);">В офисе только {{ max(0, $office) }} шт.</span>@endif
+            <button type="button" wire:click="notify" wire:loading.attr="disabled" wire:confirm="Отправить в мессенджер сообщение «календарь готов» — {{ $this->toNotify }} получателям?{{ $scarce ? ' В офисе только '.max(0, $office).' шт.' : '' }}" class="btn btn-primary">Сообщить о готовности · {{ $this->toNotify }}</button>
         @endif
     </div>
     @if($note)<div role="status" class="chip chip-info" style="align-self: flex-start; font-size: 13px; padding: 5px 10px; white-space: normal;">{{ $note }}</div>@endif

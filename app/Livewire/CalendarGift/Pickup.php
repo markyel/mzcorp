@@ -5,6 +5,7 @@ namespace App\Livewire\CalendarGift;
 use App\Models\CalendarGiftRecipient;
 use App\Services\CalendarGift\CalendarGiftService;
 use App\Services\CalendarGift\CalendarHandout;
+use App\Services\CalendarGift\CalendarStock;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -100,8 +101,14 @@ class Pickup extends Component
         return app(CalendarHandout::class)->toNotify(CalendarGiftRecipient::DELIVERY_PICKUP)->count();
     }
 
-    public function render()
+    public function render(CalendarStock $stock)
     {
-        return view('livewire.calendar-gift.pickup', ['started' => app(CalendarHandout::class)->started(CalendarGiftRecipient::DELIVERY_PICKUP)]);
+        $balance = $stock->balance();
+
+        return view('livewire.calendar-gift.pickup', [
+            'started' => app(CalendarHandout::class)->started(CalendarGiftRecipient::DELIVERY_PICKUP),
+            // Сколько в офисе — рядом с рассылкой всем; остатки не ведутся — null.
+            'office' => $balance['kept'] ? $balance['office'] : null,
+        ]);
     }
 }

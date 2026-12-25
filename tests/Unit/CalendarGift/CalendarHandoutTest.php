@@ -6,12 +6,15 @@ use App\Livewire\CalendarGift\Issue;
 use App\Livewire\CalendarGift\Orders;
 use App\Livewire\CalendarGift\Pickup;
 use App\Livewire\CalendarGift\Recipients;
+use App\Livewire\CalendarGift\Stock;
+use App\Livewire\CalendarGift\Tabs;
 use App\Models\CalendarGiftRecipient;
 use App\Models\User;
 use App\Services\Bot\BotMessengers;
 use App\Services\CalendarGift\CalendarAnswerParser;
 use App\Services\CalendarGift\CalendarGiftService;
 use App\Services\CalendarGift\CalendarInvoiceMatcher;
+use App\Services\CalendarGift\CalendarStock;
 use App\Services\CalendarGift\CalendarWarehouse;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
@@ -106,6 +109,7 @@ class CalendarHandoutTest extends TestCase
         });
         (require database_path('migrations/2026_12_25_160000_add_handout_to_calendar_gift_recipients_table.php'))->up();
         (require database_path('migrations/2026_12_25_180000_add_code_sent_at_to_calendar_gift_recipients_table.php'))->up();
+        (require database_path('migrations/2026_12_25_190000_create_calendar_gift_stock_moves_table.php'))->up();
         $messengers = Mockery::mock(BotMessengers::class);
         $messengers->shouldReceive('for')->andReturn(null);
         $this->app->instance(BotMessengers::class, $messengers);
@@ -313,6 +317,57 @@ class CalendarHandoutTest extends TestCase
         $this->assertCount(3, $sent);
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
         $page->call('sendCode', $order->id);
+    }
+
+    public function test_stock_counts_office_and_warehouse_and_compares_with_the_plan(): void
+    {
+        $stock = app(CalendarStock::class);
+        $gifts = app(CalendarGiftService::class);
+        $this->assertFalse($stock->balance()['kept']);
+        $secretary = $this->staff(['secretary']);
+        $this->actingAs($secretary);
+        // Тираж на складе; в офис больше, чем есть, не привезти.
+        Livewire::test(Stock::class)->assertSee('Остатки ещё не ведутся')
+            ->set('kind', 'received')->set('quantity', 1000)->call('record')->assertHasNoErrors()->assertSee('записали')
+            ->set('quantity', 1001)->call('record')->assertHasErrors('quantity')->assertSee('На складе только 1000 шт.')
+            ->set('quantity', 5)->call('record')->assertHasNoErrors();
+        $pick = fn () => array_intersect_key($stock->balance(), array_flip(['office', 'warehouse', 'total']));
+        $this->assertSame(['office' => 5, 'warehouse' => 995, 'total' => 1000], $pick());
+
+        // В офисе выдали двое по 1 и 2 шт., с заказом поехало 3 — со склада; записанный «с заказом», но забравший сам, — из офиса.
+        $a = $this->recipient(['delivery' => 'pickup']);
+        $b = $this->recipient(['delivery' => 'with_order']);
+        $this->recipient(['delivery' => 'with_order', 'invoice_number' => '777']);
+        $gifts->issue($a, $secretary);
+        $gifts->issue($b, $secretary, 2);
+        app(CalendarWarehouse::class)->apply('777 3', [], $secretary);
+        $this->assertSame(['office' => 2, 'warehouse' => 992, 'total' => 994], $pick());
+        // Вернули в «записан» — календарь снова в офисе.
+        $gifts->setStatus($a->fresh(), 'new', $secretary);
+        $this->assertSame(3, $stock->balance()['office']);
+
+        // План: сегодня 2, в понедельник 3 — с понедельника не хватает двух; без дня — отдельно.
+        $a->fresh()->forceFill(['pickup_date' => '2026-12-25', 'quantity' => 2])->save();
+        $this->recipient(['delivery' => 'pickup', 'pickup_date' => '2026-12-28', 'quantity' => 3]);
+        $this->recipient(['delivery' => 'pickup', 'pickup_date' => '2026-12-24']);
+        $this->recipient(['delivery' => 'pickup', 'notified_at' => now()]);
+        $this->recipient(['delivery' => 'pickup']);
+        $plan = $stock->plan(3);
+        $this->assertSame(['2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30', '2027-01-11'], array_map(fn ($d) => $d['day']->toDateString(), $plan['days']));
+        $this->assertSame([1, -2, -2, -2, -2], array_column($plan['days'], 'left'));
+        $this->assertSame([2, '2026-12-28'], [$plan['short'], $plan['shortFrom']->toDateString()]);
+        $this->assertSame([1, 1, 1, 8, 0], [$plan['late'], $plan['noDay'], $plan['notTold'], $plan['pickup'], $plan['orders']]);
+        $page = Livewire::test(Stock::class)->assertSee('Привезите 2 шт. к 28.12');
+        Livewire::test(Tabs::class)->assertSee('привезти в офис 2 шт. к 28.12')->assertSee('всего осталось 995');
+
+        // Привезли — хватает; отменили запись — снова нет.
+        $page->set('quantity', 10)->call('record')->assertDontSee('Привезите');
+        $this->assertSame(13, $stock->balance()['office']);
+        $page->call('cancelMove', \App\Models\CalendarGiftStockMove::query()->latest('id')->value('id'))->assertSee('отменено')->assertSee('Привезите 2 шт.');
+
+        // Менеджер видит, но не правит.
+        $this->actingAs($this->staff());
+        Livewire::test(Stock::class)->assertSee('В офисе')->assertDontSee('Записать')->call('record')->assertForbidden();
     }
 
     public function test_migration_rolls_back_when_no_records_without_a_messenger(): void

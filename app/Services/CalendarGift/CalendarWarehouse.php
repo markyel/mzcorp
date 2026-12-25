@@ -159,7 +159,7 @@ class CalendarWarehouse
             $number = $row['number'];
             if ($row['lines'] !== []) {
                 foreach ($row['lines'] as $line) {
-                    $result['issued'] += $this->gifts->issue($line['r'], $by, $line['quantity']) !== null ? $line['quantity'] : 0;
+                    $result['issued'] += $this->gifts->issue($line['r'], $by, $line['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE) !== null ? $line['quantity'] : 0;
                 }
 
                 continue;
@@ -167,11 +167,11 @@ class CalendarWarehouse
             $choice = $row['issued'] ? self::SKIP : (string) ($choices[$number] ?? $row['default']);
             if ($choice === self::OUTSIDE) {
                 $r = $this->outside($number, $row, $by);
-                $this->gifts->issue($r, $by, $row['quantity']);
+                $this->gifts->issue($r, $by, $row['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE);
                 $result['outside'] += $row['quantity'];
             } elseif (($r = $row['options']->firstWhere('id', (int) $choice)) !== null) {
                 $r->forceFill(['invoice_number' => $number])->save();
-                $result['issued'] += $this->gifts->issue($r, $by, $row['quantity']) !== null ? $row['quantity'] : 0;
+                $result['issued'] += $this->gifts->issue($r, $by, $row['quantity'], CalendarGiftRecipient::FROM_WAREHOUSE) !== null ? $row['quantity'] : 0;
             } else {
                 $result['skipped'][] = $number;
             }

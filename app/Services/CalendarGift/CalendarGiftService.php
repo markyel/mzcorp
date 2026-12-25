@@ -20,16 +20,17 @@ class CalendarGiftService
     ) {}
 
     /**
-     * Выдать календарь: кто выдал, сколько, когда; получателю — сообщение в бот. Двое нажали одновременно — второму null.
+     * Выдать календарь: кто выдал, сколько, когда, откуда (офис или склад); получателю — сообщение в бот. Двое нажали одновременно — второму null.
      *
      * @return bool|null сообщение в бот ушло; null — уже выдан или заявка отменена, ничего не изменили
      */
-    public function issue(CalendarGiftRecipient $r, User $by, int $quantity = 1): ?bool
+    public function issue(CalendarGiftRecipient $r, User $by, int $quantity = 1, string $from = CalendarGiftRecipient::FROM_OFFICE): ?bool
     {
         $done = CalendarGiftRecipient::query()->whereKey($r->id)->where('status', CalendarGiftRecipient::STATUS_NEW)->update([
             'status' => CalendarGiftRecipient::STATUS_SENT,
             'sent_at' => now(),
             'issued_by_user_id' => $by->id,
+            'issued_from' => $from,
             'quantity' => max(1, $quantity),
             'updated_at' => now(),
         ]);
@@ -66,6 +67,7 @@ class CalendarGiftService
             'created_by_user_id' => $by->id,
         ] + ($invoice !== null ? [] : [
             'status' => CalendarGiftRecipient::STATUS_SENT, 'sent_at' => now(), 'issued_by_user_id' => $by->id,
+            'issued_from' => CalendarGiftRecipient::FROM_OFFICE,
         ]));
     }
 
@@ -92,7 +94,8 @@ class CalendarGiftService
                 $r->forceFill(['status' => CalendarGiftRecipient::STATUS_NEW, 'cancelled_at' => null, 'cancel_reason' => null])->save();
             }
 
-            return (bool) $this->issue($r, $by, (int) $r->quantity);
+            return (bool) $this->issue($r, $by, (int) $r->quantity,
+                $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER ? CalendarGiftRecipient::FROM_WAREHOUSE : CalendarGiftRecipient::FROM_OFFICE);
         }
         $wasSent = $r->status === CalendarGiftRecipient::STATUS_SENT;
         $cancelled = $status === CalendarGiftRecipient::STATUS_CANCELLED;
@@ -100,6 +103,7 @@ class CalendarGiftService
             'status' => $status,
             'sent_at' => $wasSent ? null : $r->sent_at,
             'issued_by_user_id' => $wasSent ? null : $r->issued_by_user_id,
+            'issued_from' => $wasSent ? null : $r->issued_from,
             // Вернули из отменённых — отметка отмены больше не нужна.
             'cancelled_at' => $cancelled ? now() : null,
             'cancel_reason' => $cancelled ? CalendarGiftRecipient::CANCEL_MANUAL : null,
@@ -137,7 +141,8 @@ class CalendarGiftService
 
     private function tellSent(CalendarGiftRecipient $r): bool
     {
-        $text = $r->delivery === CalendarGiftRecipient::DELIVERY_WITH_ORDER
+        // Записан «с заказом», а отдали в офисе — в заказ ничего не клали.
+        $text = $r->issued_from === CalendarGiftRecipient::FROM_WAREHOUSE
             ? 'Календарь MyZip '.e($r->campaign).' положили в ваш заказ'.($r->invoice_number ? ' по счёту № '.e($r->invoice_number) : '').' 🎁 Спасибо, что вы с нами!'
             : 'Календарь MyZip '.e($r->campaign).' выдан 🎁 Спасибо, что вы с нами!';
 

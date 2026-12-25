@@ -8,6 +8,8 @@
                 <livewire:calendar-gift.pickup />
             @elseif($tab === 'orders')
                 <livewire:calendar-gift.orders />
+            @elseif($tab === 'stock')
+                <livewire:calendar-gift.stock />
             @elseif($tab === 'all')
                 <livewire:calendar-gift.recipients />
             @else
