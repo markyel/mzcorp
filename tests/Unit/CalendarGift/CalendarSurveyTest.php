@@ -148,8 +148,8 @@ class CalendarSurveyTest extends TestCase
         $this->assertNotNull($r->consent_at);
         $s = CalendarGiftSurvey::query()->sole();
         $this->assertSame([$r->id, 3, 'Счёт ждали два дня', 'Есть всё', null], [$s->recipient_id, $s->speed->value, $s->speed_comment, $s->strengths, $s->improve]);
-        $this->get('/anketa')->assertSee($r->pickup_code)->assertSee('Спасибо за ваши ответы');
-        $this->get('/anketa?new=1')->assertDontSee($r->pickup_code)->assertSee('Отправить анкету');
+        $this->get('/anketa')->assertSee('Код получения')->assertSee('<div class="code">'.$r->pickup_code, false)->assertSee('Спасибо за ваши ответы');
+        $this->get('/anketa?new=1')->assertDontSee('Код получения')->assertSee('Отправить анкету');
     }
 
     public function test_the_same_person_is_not_registered_twice_and_gets_no_code_of_the_old_record(): void
