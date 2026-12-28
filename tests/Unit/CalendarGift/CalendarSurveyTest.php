@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\CalendarGift;
 
+use App\Http\Controllers\CalendarSurveyScanController;
 use App\Livewire\CalendarGift\Issue;
 use App\Livewire\CalendarGift\Pickup;
 use App\Livewire\CalendarGift\Recipients;
@@ -9,10 +10,13 @@ use App\Livewire\CalendarGift\Surveys;
 use App\Livewire\CalendarGift\Tabs;
 use App\Models\CalendarGiftRecipient;
 use App\Models\CalendarGiftSurvey;
+use App\Models\CalendarGiftSurveyScan;
 use App\Models\User;
 use App\Services\Bot\BotMessengers;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Mockery;
 use Tests\TestCase;
@@ -107,6 +111,7 @@ class CalendarSurveyTest extends TestCase
         (require database_path('migrations/2026_12_25_180000_add_code_sent_at_to_calendar_gift_recipients_table.php'))->up();
         (require database_path('migrations/2026_12_25_190000_create_calendar_gift_stock_moves_table.php'))->up();
         (require database_path('migrations/2026_12_28_120000_create_calendar_gift_surveys_table.php'))->up();
+        (require database_path('migrations/2026_12_28_160000_create_calendar_gift_survey_scans_table.php'))->up();
         $messengers = Mockery::mock(BotMessengers::class);
         $messengers->shouldReceive('for')->andReturn(null);
         $this->app->instance(BotMessengers::class, $messengers);
@@ -201,6 +206,36 @@ class CalendarSurveyTest extends TestCase
             ->call('toldPersonally', $r->id)->assertSee('Код '.$r->pickup_code)->assertSee('сообщили 25.12');
         Livewire::test(Issue::class)->set('search', $r->pickup_code)->assertSee('Иван Петров')->call('issue', $r->id)->assertSee('выдано 1 шт.');
         $this->assertSame('sent', $r->fresh()->status);
+        Livewire::test(Surveys::class)->assertForbidden();
+    }
+
+    public function test_scans_of_paper_questionnaires_are_uploaded_viewed_and_removed(): void
+    {
+        Storage::fake(CalendarGiftSurveyScan::DISK);
+        $pdf = fn (string $name, string $text) => UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n".$text);
+        $this->actingAs($secretary = $this->staff(['secretary']));
+        $page = Livewire::test(Surveys::class)->assertSee('Сканов пока нет')
+            ->set('scan', $pdf('Анкета Метеор.pdf', 'один'))->assertHasNoErrors()->assertSee('Анкета Метеор.pdf')->assertSee('Анна');
+        $scan = CalendarGiftSurveyScan::query()->sole();
+        $this->assertSame(['application/pdf', $secretary->id, '2027'], [$scan->mime, $scan->uploaded_by_user_id, $scan->campaign]);
+        Storage::disk(CalendarGiftSurveyScan::DISK)->assertExists($scan->path);
+
+        $page->set('scan', $pdf('ещё раз.pdf', 'один'))->assertHasErrors('scan')->assertSee('уже загружен');
+        $page->set('scan', UploadedFile::fake()->createWithContent('page.html', '<html><script>1</script></html>'))->assertHasErrors('scan');
+        $page->set('scan', UploadedFile::fake()->image('снимок.jpg'))->assertHasNoErrors()->assertSee('снимок.jpg');
+        $this->assertSame(2, CalendarGiftSurveyScan::query()->count());
+
+        $response = app(CalendarSurveyScanController::class)($scan);
+        $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith('inline', $response->headers->get('Content-Disposition'));
+        $this->assertContains('role:'.implode(',', CalendarGiftRecipient::MANAGE_ROLES), app('router')->getRoutes()->getByName('calendar-gift.scan')->gatherMiddleware());
+
+        // Убранный по ошибке файл остаётся на диске, и его можно загрузить снова.
+        $page->call('removeScan', $scan->id)->assertDontSee('Анкета Метеор.pdf');
+        Storage::disk(CalendarGiftSurveyScan::DISK)->assertExists($scan->path);
+        $page->set('scan', $pdf('Анкета Метеор.pdf', 'один'))->assertHasNoErrors()->assertSee('Анкета Метеор.pdf');
+
+        $this->actingAs($this->staff());
         Livewire::test(Surveys::class)->assertForbidden();
     }
 }

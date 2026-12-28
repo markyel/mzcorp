@@ -168,6 +168,8 @@ Route::middleware('auth')->group(function () {
         ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::ISSUE_ROLES))->name('calendar-gift.index');
     Route::get('/dashboard/calendar-gift/poster', fn () => view('calendar-gift.poster'))
         ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::ISSUE_ROLES))->name('calendar-gift.poster');
+    Route::get('/dashboard/calendar-gift/scan/{scan}', \App\Http\Controllers\CalendarSurveyScanController::class)->whereNumber('scan')
+        ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::MANAGE_ROLES))->name('calendar-gift.scan');
     Route::get('/dashboard/calendar-gift/export.xlsx', \App\Http\Controllers\CalendarGiftExportController::class)
         ->middleware('role:'.implode(',', \App\Models\CalendarGiftRecipient::MANAGE_ROLES))->name('calendar-gift.export');
 

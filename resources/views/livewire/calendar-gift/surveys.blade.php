@@ -8,12 +8,44 @@
 @endphp
 <div style="display: flex; flex-direction: column; gap: 14px;">
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--fg-2);">
-        <span>Анкету заполняют те, у кого нет Telegram и MAX: <a href="{{ config('services.calendar_gift.site_url') }}/anketa" target="_blank" rel="noopener" style="color: var(--sky-700);">страница анкеты</a>. Ответы с бумажного бланка внесите там же.</span>
+        <span>Анкету заполняет сам клиент: на <a href="{{ config('services.calendar_gift.site_url') }}/anketa" target="_blank" rel="noopener" style="color: var(--sky-700);">странице анкеты</a> или на бланке. Скан бланка загрузите сюда.</span>
         <span style="flex: 1;"></span>
         <a href="{{ asset('myzipcalendar/anketa.pdf') }}" download="Анкета клиента.pdf" class="btn btn-sm">Бланк для печати</a>
     </div>
+    <div style="border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); overflow: hidden;"
+         x-data="{
+            total: 0, done: 0, failed: [],
+            async send(files) {
+                this.total = files.length; this.done = 0; this.failed = [];
+                for (const f of files) {
+                    await new Promise(next => this.$wire.upload('scan', f, () => { this.done++; next() }, () => { this.failed.push(f.name); this.done++; next() }));
+                }
+            },
+         }">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; background: var(--bg-surface-2); border-bottom: 1px solid var(--border);">
+            <b>Сканы анкет</b> <span style="color: var(--fg-3);">{{ $this->scans->count() }}</span>
+            <span x-show="total > 0 && done < total" x-cloak style="color: var(--fg-3);">загружаем <span x-text="done + 1"></span> из <span x-text="total"></span></span>
+            <span style="flex: 1;"></span>
+            <span style="font-size: 12px; color: var(--fg-3);">PDF или снимок, до 20 МБ, можно несколько сразу</span>
+            <label class="btn btn-sm btn-primary" style="cursor: pointer;">Загрузить сканы
+                <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple style="display: none;" x-on:change="send([...$event.target.files]); $event.target.value = ''">
+            </label>
+        </div>
+        <template x-if="failed.length"><div role="alert" style="padding: 8px 14px; font-size: 13px; color: var(--red-700);">Не загрузились: <span x-text="failed.join(', ')"></span></div></template>
+        @error('scan')<div role="alert" style="padding: 8px 14px; font-size: 13px; color: var(--red-700);">{{ $message }}</div>@enderror
+        @forelse($this->scans as $scan)
+            <div wire:key="scan-{{ $scan->id }}" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; {{ $loop->first ? '' : 'border-top: 1px solid var(--border-subtle);' }}">
+                @include('partials.file-link', ['url' => route('calendar-gift.scan', $scan), 'name' => $scan->name, 'mime' => $scan->mime])
+                <span style="color: var(--fg-3);">{{ $scan->created_at->format('d.m.Y H:i') }}{{ $scan->uploadedBy ? ' · '.$scan->uploadedBy->name : '' }}</span>
+                <span style="flex: 1;"></span>
+                <button type="button" class="btn btn-sm" wire:click="removeScan({{ $scan->id }})" wire:confirm="Убрать скан «{{ $scan->name }}»?">Убрать</button>
+            </div>
+        @empty
+            <div style="padding: 14px; font-size: 13px; color: var(--fg-3);">Сканов пока нет.</div>
+        @endforelse
+    </div>
     @if($this->answers->isEmpty())
-        <div style="padding: 24px; text-align: center; font-size: 13px; color: var(--fg-3); border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">Анкет пока нет.</div>
+        <div style="padding: 24px; text-align: center; font-size: 13px; color: var(--fg-3); border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">На сайте анкет пока не заполняли.</div>
     @else
         <div style="overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
