@@ -39,11 +39,11 @@
         .lead { margin: 0 0 24px; font-size: 17px; color: #3d4252; max-width: 38em; }
         .card { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 22px 24px 24px; margin: 0 0 16px; min-width: 0; }
         fieldset.card { display: block; }
-        .q { display: block; padding: 0; margin: 0; font-size: 18px; font-weight: 500; color: var(--dark); }
+        .q { display: block; padding: 0; margin: 0; font-size: 18px; line-height: 1.35; font-weight: 500; color: var(--dark); }
+        fieldset > .q { padding-bottom: 12px; }
         .q i { font-style: normal; color: var(--red-dark); }
         fieldset.card > legend { float: left; width: 100%; }
         fieldset.card > legend + * { clear: both; }
-        .ask { margin: 2px 0 14px; color: #3d4252; }
         .grades { display: flex; flex-wrap: wrap; gap: 7px; }
         .grades label { position: relative; }
         .grades input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
@@ -80,8 +80,8 @@
             .two { grid-template-columns: minmax(0, 1fr); }
             .top .tel { margin-left: 0; }
             .card { margin-bottom: 12px; }
+            .q { font-size: 17px; }
             /* Оценки в один ряд: лица от недовольного до счастливого, слова — по краям и у выбранной. */
-            .ask { margin-bottom: 10px; }
             .grades { flex-flow: row-reverse nowrap; gap: 5px; }
             .grades label { flex: 1 1 0; min-width: 0; }
             .grades span { justify-content: center; padding: 0; }
@@ -139,8 +139,7 @@
             <div class="trap" aria-hidden="true"><label>Сайт <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
             @foreach(CalendarGiftSurvey::RATINGS as $key => [$title, $question])
                 <fieldset class="card" id="q-{{ $key }}">
-                    <legend class="q"><i>{{ ++$n }}.</i> {{ $title }}</legend>
-                    <p class="ask">{{ $question }}</p>
+                    <legend class="q"><i>{{ ++$n }}.</i> {{ $question }}</legend>
                     <div class="grades">
                         @foreach(SurveyGrade::cases() as $grade)
                             <label><input type="radio" name="{{ $key }}" value="{{ $grade->value }}" @checked((string) old($key) === (string) $grade->value)><span>@include('calendar-gift._face')<em>{{ $grade->label() }}</em></span></label>
@@ -155,8 +154,7 @@
             @endforeach
             @foreach(CalendarGiftSurvey::TEXTS as $key => [$title, $question])
                 <div class="card" id="q-{{ $key }}">
-                    <label class="field" style="margin-top: 0; font-weight: 400;"><span class="q"><i>{{ ++$n }}.</i> {{ $title }} <small>по желанию</small></span>
-                        @if($question)<span style="font-size: 16px; color: #3d4252;">{{ $question }}</span>@endif
+                    <label class="field" style="margin-top: 0; font-weight: 400;"><span class="q"><i>{{ ++$n }}.</i> {{ $question ?? $title }} <small>по желанию</small></span>
                         <textarea name="{{ $key }}" rows="2" maxlength="4000">{{ old($key) }}</textarea></label>
                     @error($key)<span class="err">{{ $message }}</span>@enderror
                 </div>

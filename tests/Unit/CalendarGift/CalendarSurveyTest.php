@@ -140,7 +140,7 @@ class CalendarSurveyTest extends TestCase
 
     public function test_survey_registers_for_pickup_and_shows_the_code(): void
     {
-        $this->get('/anketa')->assertOk()->assertSee('Анкета клиента')->assertSee('Скорость реагирования')->assertSee('Неприемлемо');
+        $this->get('/anketa')->assertOk()->assertSee('Анкета клиента')->assertSee('быстроту предоставления')->assertDontSee('Скорость реагирования')->assertSee('Неприемлемо');
         $this->post('/anketa', $this->answers())->assertRedirect(route('calendar-survey.show'));
 
         $r = CalendarGiftRecipient::query()->sole();
