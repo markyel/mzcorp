@@ -24,7 +24,7 @@ class ReconstructionPlaque
 {
     private const COOKIE = 'mz_pass';
 
-    private const PUBLIC_PATHS = ['feeds/*', 'media/cover/*', 'news', 'news/*', 'arcade/*', 'up', 'images/*'];
+    private const PUBLIC_PATHS = ['feeds/*', 'media/cover/*', 'news', 'news/*', 'arcade/*', 'anketa', 'up', 'images/*'];
 
     public function handle(Request $request, Closure $next): Response
     {

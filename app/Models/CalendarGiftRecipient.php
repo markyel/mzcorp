@@ -48,7 +48,13 @@ class CalendarGiftRecipient extends Model
     /** Склад положил в заказ, а записи по этому счёту не было. */
     public const SOURCE_WAREHOUSE = 'warehouse';
 
-    public const SOURCES = [self::SOURCE_BOT => 'через бота', self::SOURCE_MANAGER => 'без списка', self::SOURCE_WAREHOUSE => 'по списку склада'];
+    /** Мессенджеров нет — записался сам, заполнив анкету на myzipcalendar.ru/anketa (28.12.2026). */
+    public const SOURCE_SURVEY = 'survey';
+
+    public const SOURCES = [self::SOURCE_BOT => 'через бота', self::SOURCE_MANAGER => 'без списка', self::SOURCE_WAREHOUSE => 'по списку склада', self::SOURCE_SURVEY => 'по анкете'];
+
+    /** Записались сами — в отличие от записей сотрудников и склада. */
+    public const SELF_SOURCES = [self::SOURCE_BOT, self::SOURCE_SURVEY];
 
     /** Откуда взят выданный календарь (issued_from, остатки — CalendarStock): отдали в офисе в руки. */
     public const FROM_OFFICE = 'office';

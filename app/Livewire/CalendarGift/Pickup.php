@@ -43,6 +43,17 @@ class Pickup extends Component
         $this->sendTo($id, 'code_sent_at', 'код', fn (CalendarGiftRecipient $r) => $handout->sendCode($r));
     }
 
+    /** Мессенджера нет (записался по анкете) — сотрудник позвонил или написал на почту сам. */
+    public function toldPersonally(int $id, CalendarHandout $handout): void
+    {
+        $r = CalendarGiftRecipient::query()->current()->waiting()->where('delivery', CalendarGiftRecipient::DELIVERY_PICKUP)->whereNull('messenger_chat_id')->findOrFail($id);
+        $handout->ensureCode($r);
+        $r->forceFill(['notified_at' => now()])->save();
+        Log::info('CalendarGift: told personally', ['recipient_id' => $r->id, 'user_id' => auth()->id()]);
+        $this->note = $r->contact_name.': отметили, что сообщили. Код '.$r->pickup_code.'.';
+        unset($this->rows);
+    }
+
     /** @param  \Closure(CalendarGiftRecipient): bool  $send */
     private function sendTo(int $id, string $sentAt, string $what, \Closure $send): void
     {

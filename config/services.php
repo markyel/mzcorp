@@ -656,6 +656,8 @@ return [
         // предлагает «сегодня». Дни — по производственному календарю (russian_calendar).
         'pickup_hours' => env('CALENDAR_GIFT_PICKUP_HOURS') ?: null,
         'pickup_until_hour' => (int) env('CALENDAR_GIFT_PICKUP_UNTIL_HOUR', 18),
+        // Страница календаря для клиентов; анкета — <адрес>/anketa.
+        'site_url' => env('CALENDAR_GIFT_SITE_URL', 'https://myzipcalendar.ru'),
         // Раздел «Календари» в левом меню — на время раздачи.
         'in_menu' => (bool) env('CALENDAR_GIFT_IN_MENU', true),
     ],

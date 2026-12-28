@@ -63,7 +63,7 @@ class Recipients extends Component
         return CalendarGiftRecipient::query()->where('campaign', $this->campaign())
             ->when($this->statusFilter === 'active', fn ($q) => $q->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED))
             ->when(array_key_exists($this->statusFilter, CalendarGiftRecipient::STATUSES), fn ($q) => $q->where('status', $this->statusFilter))
-            ->when($this->statusFilter === 'manager', fn ($q) => $q->where('source', '!=', CalendarGiftRecipient::SOURCE_BOT)->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED))
+            ->when($this->statusFilter === 'manager', fn ($q) => $q->whereNotIn('source', CalendarGiftRecipient::SELF_SOURCES)->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED))
             ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w->where('contact_name', 'ilike', '%'.$term.'%')
                 ->orWhere('company_name', 'ilike', '%'.$term.'%')->orWhere('phone', 'ilike', '%'.$term.'%')->orWhere('address', 'ilike', '%'.$term.'%')
                 ->orWhere('invoice_number', $term)->orWhere('pickup_code', $term)))
@@ -75,13 +75,13 @@ class Recipients extends Component
     public function counts(): array
     {
         $all = CalendarGiftRecipient::query()->where('campaign', $this->campaign())->get(['status', 'subscribed', 'delivery', 'source', 'quantity']);
-        $active = $all->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED)->where('source', CalendarGiftRecipient::SOURCE_BOT);
+        $active = $all->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED)->whereIn('source', CalendarGiftRecipient::SELF_SOURCES);
 
         return [
             'total' => $active->count(),
             'sent' => $active->where('status', CalendarGiftRecipient::STATUS_SENT)->count(),
-            'unsubscribed' => $active->where('subscribed', false)->count(),
-            'outside' => (int) $all->where('source', '!=', CalendarGiftRecipient::SOURCE_BOT)->where('status', CalendarGiftRecipient::STATUS_SENT)->sum('quantity'),
+            'unsubscribed' => $active->where('source', CalendarGiftRecipient::SOURCE_BOT)->where('subscribed', false)->count(),
+            'outside' => (int) $all->whereNotIn('source', CalendarGiftRecipient::SELF_SOURCES)->where('status', CalendarGiftRecipient::STATUS_SENT)->sum('quantity'),
             'cancelled' => $all->where('status', CalendarGiftRecipient::STATUS_CANCELLED)->count(),
             'pickup' => $active->where('delivery', CalendarGiftRecipient::DELIVERY_PICKUP)->count(),
             'with_order' => $active->where('delivery', CalendarGiftRecipient::DELIVERY_WITH_ORDER)->count(),

@@ -2,7 +2,7 @@
 <!-- myzipcalendar.ru — «Календарь Мой ЗиП в подарок подписчикам канала». Статичная страница в стиле myzip.ru
      (Roboto, красный #E94A4B, тёмный #373D53, кнопки со скруглением 5px). Раздаёт nginx (sites-available/myzipcalendar.conf)
      из /var/www/mzcorp/public/myzipcalendar — обновляется обычной выкладкой mzCorp. Запись — бот заявок ?start=calendar
-     (App\Services\CalendarGift\CalendarGiftFlow), список получателей — mzCorp /dashboard/calendar-gift. -->
+     (App\Services\CalendarGift\CalendarGiftFlow) или анкета /anketa (CalendarSurveyController), список получателей — mzCorp /dashboard/calendar-gift. -->
 <html lang="ru">
 <head>
     <meta charset="utf-8">
@@ -59,6 +59,8 @@
         .btn-red:hover { background: var(--red-dark); border-color: var(--red-dark); }
         .btn-line { background: #fff; color: var(--red); }
         .btn-line:hover { background: var(--red); color: #fff; }
+        .btn-text { background: transparent; color: var(--dark); border-color: var(--dark); }
+        .btn-text:hover { background: var(--dark); color: #fff; }
         .btn svg { width: 20px; height: 20px; flex: none; }
         .note { margin-top: 14px; font-size: 14px; color: var(--muted); }
 
@@ -143,8 +145,9 @@
                     <a class="btn btn-line" href="https://max.ru/id7715802492_1_bot?start=calendar">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-4-7.5L21 3l-1 4.5A9 9 0 0 1 21 12Z"/></svg>
                         Получить через MAX</a>
+                    <a class="btn btn-text" href="/anketa">У меня нет мессенджеров, заполню анкету</a>
                 </div>
-                <p class="note">Откроется бот Мой ЗиП — он проверит подписку, спросит, как с вами связаться и как вам удобнее получить календарь.</p>
+                <p class="note">Откроется бот Мой ЗиП — он проверит подписку, спросит, как с вами связаться и как вам удобнее получить календарь. Нет Telegram и MAX — ответьте на несколько вопросов анкеты, подписка не нужна.</p>
             </div>
             <div class="cover" aria-hidden="true">
                 <div class="cover-photo"><img src="photo.jpg" alt="Фото из календаря Мой ЗиП" width="900" height="623"></div>
@@ -171,9 +174,10 @@
             <div class="faq">
                 <div><b>Как получить календарь?</b><p>Два способа на выбор: самовывоз из нашего офиса — Москва, ул. Бибиревская, д. 2, корп. 1, офис 104 (бот напишет, когда календарь будет готов к выдаче), или вместе с вашим очередным заказом у нас. Отдельной доставки нет.</p></div>
                 <div><b>Что за каналы?</b><p>Канал Мой ЗиП в <a href="https://t.me/myzipru">Telegram</a> и в <a href="https://max.ru/channel_myzip">MAX</a>: новинки каталога, наличие и полезное о запчастях для лифтов и эскалаторов.</p></div>
-                <div><b>Можно ли получить нескольким сотрудникам?</b><p>Да. Календарь получит каждый подписчик, который оставит заявку в боте.</p></div>
+                <div><b>У меня нет Telegram и MAX</b><p>Заполните <a href="/anketa">анкету клиента</a>: четыре оценки нашей работы и ваши контакты. Подписываться ни на что не нужно, код для самовывоза появится сразу после отправки.</p></div>
+                <div><b>Можно ли получить нескольким сотрудникам?</b><p>Да. Календарь получит каждый подписчик, который оставит заявку в боте, и каждый, кто заполнит анкету.</p></div>
                 <div><b>Бот говорит, что не видит подписку</b><p>Проверьте, что подписались именно на канал Мой ЗиП в том же мессенджере, где открыт бот, и нажмите «Я подписался» ещё раз.</p></div>
-                <div><b>Как изменить данные или способ получения?</b><p>Откройте бота по ссылке на этой странице ещё раз и нажмите «Изменить данные» или «Сменить способ получения».</p></div>
+                <div><b>Как изменить данные или способ получения?</b><p>Откройте бота по ссылке на этой странице ещё раз и нажмите «Изменить данные» или «Сменить способ получения». Заполняли анкету — позвоните или напишите нам.</p></div>
                 <div><b>Зачем вам мои данные?</b><p>Только чтобы связаться с вами и выдать календарь. Подробнее — в <a href="https://www.myzip.ru/politika.pdf">Политике обработки персональных данных</a>.</p></div>
                 <div><b>Остались вопросы?</b><p>Напишите на <a href="mailto:info@myzip.ru">info@myzip.ru</a> или позвоните <a href="tel:+74955653772">+7 (495) 565-37-72</a>.</p></div>
             </div>
@@ -194,6 +198,7 @@
             <div class="ctas">
                 <a class="btn btn-red" href="https://t.me/myziporderbot?start=calendar">Получить через Telegram</a>
                 <a class="btn btn-line" href="https://max.ru/id7715802492_1_bot?start=calendar">Получить через MAX</a>
+                <a class="btn btn-text" href="/anketa">У меня нет мессенджеров, заполню анкету</a>
             </div>
         </div>
     </section>

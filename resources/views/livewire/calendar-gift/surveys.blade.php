@@ -1,0 +1,63 @@
+{{-- «Календари» → «Анкеты» (Livewire CalendarGift\Surveys): сводка оценок и ответы. --}}
+@php
+    use App\Enums\SurveyGrade;
+    use App\Models\CalendarGiftSurvey;
+
+    $th = 'padding: 8px 10px; text-align: right; font-weight: 500; white-space: nowrap;';
+    $td = 'padding: 8px 10px; text-align: right; font-variant-numeric: tabular-nums;';
+@endphp
+<div style="display: flex; flex-direction: column; gap: 14px;">
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--fg-2);">
+        <span>Анкету заполняют те, у кого нет Telegram и MAX: <a href="{{ config('services.calendar_gift.site_url') }}/anketa" target="_blank" rel="noopener" style="color: var(--sky-700);">страница анкеты</a>. Ответы с бумажного бланка внесите там же.</span>
+        <span style="flex: 1;"></span>
+        <a href="{{ asset('myzipcalendar/anketa.pdf') }}" download="Анкета клиента.pdf" class="btn btn-sm">Бланк для печати</a>
+    </div>
+    @if($this->answers->isEmpty())
+        <div style="padding: 24px; text-align: center; font-size: 13px; color: var(--fg-3); border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">Анкет пока нет.</div>
+    @else
+        <div style="overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                <thead><tr style="color: var(--fg-3); font-size: 12px; border-bottom: 1px solid var(--border-strong);">
+                    <th style="{{ $th }} text-align: left;">Анкет: {{ $this->answers->count() }}</th>
+                    <th style="{{ $th }}">Средняя из 7</th>
+                    @foreach(SurveyGrade::cases() as $g)<th style="{{ $th }}">{{ $g->label() }}</th>@endforeach
+                </tr></thead>
+                <tbody>
+                @foreach($this->summary as $key => $q)
+                    <tr wire:key="sm-{{ $key }}" style="border-top: 1px solid var(--border-subtle);">
+                        <td style="padding: 8px 10px; font-weight: 600;">{{ $q['title'] }}</td>
+                        <td style="{{ $td }} font-weight: 600;">{{ number_format($q['average'], 1, ',', '') }}</td>
+                        @foreach($q['counts'] as $grade => $count)<td style="{{ $td }} {{ $count === 0 ? 'color: var(--fg-3);' : ($grade <= SurveyGrade::RatherBad->value ? 'color: var(--red-700); font-weight: 600;' : '') }}">{{ $count ?: '—' }}</td>@endforeach
+                    </tr>
+                @endforeach
+                </tbody>
+            </table>
+        </div>
+        <div style="display: flex; gap: 8px;">
+            <button type="button" wire:click="$set('onlyLow', false)" class="chip {{ $onlyLow ? 'chip-neutral' : 'chip-info' }}">Все</button>
+            <button type="button" wire:click="$set('onlyLow', true)" class="chip {{ $onlyLow ? 'chip-info' : 'chip-neutral' }}">С плохими оценками</button>
+        </div>
+        <div style="border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); overflow: hidden;">
+            @forelse($this->rows as $s)
+                <div wire:key="sv-{{ $s->id }}" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; {{ $loop->first ? '' : 'border-top: 1px solid var(--border);' }}">
+                    <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                        <b style="font-size: 14px;">{{ $s->recipient?->company_name ?? 'Запись удалена' }}</b>
+                        <span style="color: var(--fg-2);">{{ $s->recipient?->contact_name }}{{ $s->recipient?->phone ? ', '.$s->recipient->phone : '' }}</span>
+                        <span style="flex: 1;"></span>
+                        <span style="color: var(--fg-3);">{{ $s->created_at->format('d.m.Y H:i') }}</span>
+                    </div>
+                    <div style="display: flex; gap: 6px 16px; flex-wrap: wrap;">
+                        @foreach(CalendarGiftSurvey::RATINGS as $key => [$title])
+                            <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--fg-2);">{{ $title }} <span class="chip {{ $s->{$key}->chipClass() }}">{{ mb_strtolower($s->{$key}->label()) }}</span></span>
+                        @endforeach
+                    </div>
+                    @foreach($s->comments() as $title => $text)
+                        <div style="overflow-wrap: anywhere;"><span style="color: var(--fg-3);">{{ $title }}:</span> <span style="white-space: pre-line;">{{ $text }}</span></div>
+                    @endforeach
+                </div>
+            @empty
+                <div style="padding: 24px; text-align: center; font-size: 13px; color: var(--fg-3);">Плохих оценок нет.</div>
+            @endforelse
+        </div>
+    @endif
+</div>

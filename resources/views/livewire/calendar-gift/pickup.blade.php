@@ -22,15 +22,17 @@
             @forelse($rows as $r)
                 <tr wire:key="pu-{{ $r->id }}-{{ $r->pickup_date?->format('Ymd') }}" style="border-top: 1px solid var(--border-subtle);">
                     <td style="{{ $td }}"><div style="font-weight: 600;">{{ $r->contact_name }}</div><div style="color: var(--fg-2);">{{ $r->company_name }}</div></td>
-                    <td style="{{ $td }}">{{ $r->phone }}<div style="color: var(--fg-3);">{{ $r->channel?->label() }}</div></td>
+                    <td style="{{ $td }}">{{ $r->phone }}<div style="color: var(--fg-3);">{{ $r->channel?->label() ?? $r->sourceLabel() }}</div></td>
                     <td style="{{ $td }}">
                         @if($r->isHere())<span class="chip chip-ok">приехал в {{ $r->arrived_at->format('H:i') }}</span>
                         @elseif($r->pickup_date && $r->pickup_date->isToday())<span class="chip chip-info">ждём сегодня</span>
                         @elseif($r->pickup_date && $r->pickup_date->isPast())<span class="chip chip-warn">не приехал</span>
                         @elseif($r->pickup_date)<span class="chip chip-info">назначен день</span>
                         @elseif($r->notified_at)<span class="chip chip-neutral">сообщили {{ $r->notified_at->format('d.m') }}, день не выбран</span>
+                        @elseif(! $r->messenger_chat_id)<span class="chip chip-warn">нет мессенджера — {{ str_contains((string) $r->phone, '@') ? 'напишите на почту' : 'позвоните' }}</span>
                         @elseif(! $r->notice_failed_at)<span class="chip chip-neutral">ещё не сообщали</span>@endif
                         @if($r->notice_failed_at)<span class="chip chip-danger">сообщение не дошло — позвоните</span>@endif
+                        @if(! $r->messenger_chat_id && ! $r->notified_at)<div style="margin-top: 6px;"><button type="button" wire:click="toldPersonally({{ $r->id }})" wire:loading.attr="disabled" class="btn btn-sm">Отметить, что сообщили</button></div>@endif
                         @if($r->messenger_chat_id)<div style="margin-top: 6px;"><button type="button" wire:click="notifyOne({{ $r->id }})" wire:loading.attr="disabled" wire:confirm="Написать в {{ $r->channel?->label() }}, что календарь готов: {{ $r->contact_name }}?" class="btn btn-sm">{{ $r->notified_at ? 'Сообщить ещё раз' : 'Сообщить о готовности' }}</button></div>@endif
                     </td>
                     <td style="{{ $td }}"><input type="date" value="{{ $r->pickup_date?->format('Y-m-d') }}" wire:change="setDay({{ $r->id }}, $event.target.value)" aria-label="День самовывоза: {{ $r->contact_name }}"

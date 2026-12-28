@@ -10,6 +10,8 @@
                 <livewire:calendar-gift.orders />
             @elseif($tab === 'stock')
                 <livewire:calendar-gift.stock />
+            @elseif($tab === 'surveys')
+                <livewire:calendar-gift.surveys />
             @elseif($tab === 'all')
                 <livewire:calendar-gift.recipients />
             @else

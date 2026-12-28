@@ -12,7 +12,10 @@ class Tabs extends Component
 {
     use ForCalendarStaff;
 
-    public const TABS = ['issue' => 'Выдача', 'pickup' => 'Самовывоз', 'orders' => 'С заказом', 'stock' => 'Остатки', 'all' => 'Все'];
+    public const TABS = ['issue' => 'Выдача', 'pickup' => 'Самовывоз', 'orders' => 'С заказом', 'stock' => 'Остатки', 'surveys' => 'Анкеты', 'all' => 'Все'];
+
+    /** Вкладки только для MANAGE_ROLES. */
+    public const MANAGE_TABS = ['surveys'];
 
     public const CHANGED = 'calendar-gift-changed';
 
@@ -27,6 +30,7 @@ class Tabs extends Component
         $waiting = CalendarGiftRecipient::query()->current()->waiting()->selectRaw('delivery, count(*) as n')->groupBy('delivery')->pluck('n', 'delivery');
 
         return view('livewire.calendar-gift.tabs', [
+            'tabs' => $this->manages() ? self::TABS : array_diff_key(self::TABS, array_flip(self::MANAGE_TABS)),
             'counts' => ['pickup' => $waiting[CalendarGiftRecipient::DELIVERY_PICKUP] ?? 0, 'orders' => $waiting[CalendarGiftRecipient::DELIVERY_WITH_ORDER] ?? 0],
             'waiting' => $waiting->sum(),
             'balance' => $balance,

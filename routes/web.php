@@ -79,6 +79,11 @@ Route::get('/calendar/{token}', [\App\Http\Controllers\CalendarPollController::c
     ->where('token', '[A-Za-z0-9]{48}')->name('calendar-poll.enter');
 Route::post('/calendar/{token}/resend', [\App\Http\Controllers\CalendarPollController::class, 'resend'])
     ->where('token', '[A-Za-z0-9]{48}')->middleware('throttle:10,1')->name('calendar-poll.resend');
+// Анкета вместо подписки на канал (28.12.2026): открывается на myzipcalendar.ru/anketa (deploy/nginx/myzipcalendar.conf).
+// Без CSRF: входа нет, а у долго заполнявшего анкету истёкшая сессия стёрла бы ответы.
+Route::get('/anketa', [\App\Http\Controllers\CalendarSurveyController::class, 'show'])->name('calendar-survey.show');
+Route::post('/anketa', [\App\Http\Controllers\CalendarSurveyController::class, 'store'])->middleware('throttle:10,1')
+    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)->name('calendar-survey.store');
 Route::get('/calendar-poll/{poll}', [\App\Http\Controllers\CalendarPollController::class, 'show'])->name('calendar-poll.show');
 Route::post('/calendar-poll/{poll}/link', [\App\Http\Controllers\CalendarPollController::class, 'requestLink'])
     ->middleware('throttle:10,1')->name('calendar-poll.request-link');
