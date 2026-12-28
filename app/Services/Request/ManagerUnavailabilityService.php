@@ -166,12 +166,17 @@ class ManagerUnavailabilityService
 
         $reasonText = $unavailable->absenceText();
 
+        // Коллеги уже ведут его заявки — это дораздача: заявке, севшей на отсутствующего позже, нужны письма,
+        // пришедшие за это время. Первая раздача (null) писем не кладёт вовсе.
+        $absentSince = RequestDelegation::query()->where('original_user_id', $unavailable->id)
+            ->whereNull('ended_at')->orderBy('started_at')->first()?->started_at;
+
         // Простой round-robin: считаем сколько delegations уже досталось
         // каждому acting'у, отдаём наименее загруженному.
         Request::query()
             ->where('assigned_user_id', $unavailable->id)
             ->orderBy('id')
-            ->chunkById(100, function ($chunk) use ($unavailable, $byUser, $available, $reasonText, &$delegated, &$skipped) {
+            ->chunkById(100, function ($chunk) use ($unavailable, $byUser, $available, $reasonText, $absentSince, &$delegated, &$skipped) {
                 foreach ($chunk as $req) {
                     if (! $req->status->isOpenForAssignment()) {
                         $skipped++;
@@ -217,7 +222,9 @@ class ManagerUnavailabilityService
                             ],
                         ]);
                     });
-                    $this->deliverMailToActing($req, $actingId);
+                    if ($absentSince !== null) {
+                        $this->deliverMailSince($req, $actingId, $absentSince);
+                    }
 
                     $delegated++;
                 }
@@ -234,34 +241,24 @@ class ManagerUnavailabilityService
     }
 
     /**
-     * Делегировать ОДНУ заявку наименее загруженному доступному менеджеру.
-     * Нужно для заявок, прилетевших на недоступного менеджера УЖЕ ПОСЛЕ
-     * markUnavailable (delegateActiveRequests — одноразовый снимок): напр.
-     * sticky `direct_mailbox` назначает на личный ящик владельца, игнорируя
-     * доступность (кейс M-2026-5396). Вызывается из AssignmentService::autoAssign.
+     * Письма клиента, пришедшие с начала отсутствия, — исполняющему в личный ящик, чтобы он отвечал обычным «Ответить».
      *
-     * Идемпотентно (active delegation уже есть → no-op). Возвращает acting_user_id
-     * или null (не open / нет доступных / уже делегирована).
-     */
-    /** Сколько последних ответов клиента класть исполняющему вместе с письмом, с которого началась заявка. */
-    private const ACTING_RECENT_LETTERS = 3;
-
-    /**
-     * Исполняющему — письма клиента по заявке в личный ящик: письмо, с которого она началась, и последние ответы
-     * клиента. Чтобы он отвечал обычным «Ответить» из своей почты; раньше делегирование писем не клало вовсе
-     * (M-2026-9463, Ежов → Агрызков, 20.11.2026). Доставка — DeliverToManagerInboxJob (идемпотентна, письма из личного
-     * ящика доступного коллеги не перекладывает). Non-fatal.
+     * Делегирование не действует задним числом: письма, полученные до него, в ящик исполняющего не кладём — они
+     * видны в карточке заявки. 25.12.2026 раздача 202 заявок отпускника разложила коллегам 464 старых письма.
+     * Новые письма после делегирования кладёт маршрутизация (RequestDelegation::mailTargetUserId).
      *
      * @return int сколько писем поставлено в доставку
      */
-    public function deliverMailToActing(Request $req, int $actingId): int
+    private function deliverMailSince(Request $req, int $actingId, \DateTimeInterface $since): int
     {
         try {
             $ids = \App\Models\EmailMessage::query()->where('related_request_id', $req->id)
                 ->where('direction', \App\Enums\MailDirection::Inbound->value)->whereNull('supplier_inquiry_id')
                 ->whereIn('category', [\App\Enums\EmailCategory::ClientRequest->value, \App\Enums\EmailCategory::ThreadReply->value, \App\Enums\EmailCategory::PostSale->value])
-                ->orderByDesc('id')->limit(self::ACTING_RECENT_LETTERS)->pluck('id')
-                ->push($req->email_message_id)->filter()->unique()->sort()->values();
+                // Копия старого письма в чужом ящике создана недавно, но письмо не новое.
+                ->whereRaw("(detected_artifacts->>'cross_mailbox_copy_of') IS NULL")
+                ->where('created_at', '>=', $since)
+                ->orderBy('id')->pluck('id');
             foreach ($ids as $id) {
                 \App\Jobs\Mail\DeliverToManagerInboxJob::dispatch((int) $id, $actingId);
             }
@@ -313,15 +310,17 @@ class ManagerUnavailabilityService
      * Заявка оказалась на недоступном менеджере в обход autoAssign — дочерняя на счёт по выигранной
      * сделке, наследник (M-2026-20542: письмо в ящик РОПа в отпуске, заявка на нём без acting) —
      * открыть её коллеге, как при обычном назначении. Non-fatal.
+     *
+     * @param  ?int  $letterId  новое письмо, из-за которого появилась заявка, — см. delegateOne
      */
-    public function delegateIfUnavailable(Request $request, ?User $byUser = null): ?int
+    public function delegateIfUnavailable(Request $request, ?User $byUser = null, ?int $letterId = null): ?int
     {
         $assignee = $request->assigned_user_id ? User::find($request->assigned_user_id) : null;
         if ($assignee === null || ! $assignee->isUnavailable()) {
             return null;
         }
         try {
-            return $this->delegateOne($request->fresh(), $assignee, $byUser);
+            return $this->delegateOne($request->fresh(), $assignee, $byUser, $letterId);
         } catch (\Throwable $e) {
             Log::warning('ManagerUnavailabilityService: delegate on assignment failed (non-fatal)', ['request_id' => $request->id, 'assignee_id' => $assignee->id, 'error' => $e->getMessage()]);
 
@@ -329,7 +328,20 @@ class ManagerUnavailabilityService
         }
     }
 
-    public function delegateOne(Request $req, User $unavailable, ?User $byUser = null): ?int
+    /**
+     * Делегировать ОДНУ заявку наименее загруженному доступному менеджеру.
+     * Нужно для заявок, прилетевших на недоступного менеджера УЖЕ ПОСЛЕ
+     * markUnavailable (delegateActiveRequests — одноразовый снимок): напр.
+     * sticky `direct_mailbox` назначает на личный ящик владельца, игнорируя
+     * доступность (кейс M-2026-5396). Вызывается из AssignmentService::autoAssign.
+     *
+     * Идемпотентно (active delegation уже есть → no-op). Возвращает acting_user_id
+     * или null (не open / нет доступных / уже делегирована).
+     *
+     * @param  ?int  $letterId  письмо клиента, пришедшее сейчас (новая заявка, ответ, вернувший её в работу), — его кладём
+     *                          исполняющему в ящик. Прежние письма заявки не кладём: делегирование не задним числом.
+     */
+    public function delegateOne(Request $req, User $unavailable, ?User $byUser = null, ?int $letterId = null): ?int
     {
         if (! $req->status->isOpenForAssignment()) {
             return null;
@@ -376,7 +388,9 @@ class ManagerUnavailabilityService
             ]);
         });
 
-        $this->deliverMailToActing($req, $actingId);
+        if ($letterId !== null) {
+            \App\Jobs\Mail\DeliverToManagerInboxJob::dispatch($letterId, $actingId);
+        }
 
         Log::info('ManagerUnavailabilityService: delegateOne done', [
             'request_id' => $req->id,

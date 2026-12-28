@@ -316,7 +316,7 @@ class AssignmentService
         if ($manager->isUnavailable()) {
             try {
                 app(ManagerUnavailabilityService::class)
-                    ->delegateOne($request->fresh(), $manager, $byUserId ? User::find($byUserId) : null);
+                    ->delegateOne($request->fresh(), $manager, $byUserId ? User::find($byUserId) : null, $request->email_message_id);
             } catch (\Throwable $e) {
                 Log::warning(
                     'AssignmentService: auto-delegate to acting failed (non-fatal)',

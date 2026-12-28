@@ -43,6 +43,9 @@ class MailClassifyIntentPendingCommand extends Command
             ->where('category', \App\Enums\EmailCategory::ThreadReply->value)
             ->whereNotNull('related_request_id')
             ->whereNull('intent_classified_at')
+            // Копия письма в ящике менеджера — не новый ответ клиента: разбирается только оригинал. 25.12.2026 копии
+            // старых писем сдвинули статус у 12 делегированных заявок, три закрыли как отказ.
+            ->whereRaw("(detected_artifacts->>'cross_mailbox_copy_of') IS NULL")
             ->where('created_at', '>=', now()->subDays($days))
             // Уже есть inbound-решение (классифицировано до появления отметки) —
             // не трогаем (защита исторических данных от повторного применения).

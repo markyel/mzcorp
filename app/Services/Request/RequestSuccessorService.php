@@ -115,7 +115,7 @@ class RequestSuccessorService
         });
 
         // Менеджер родителя в отпуске — заявку ведёт коллега (как при обычном назначении).
-        app(ManagerUnavailabilityService::class)->delegateIfUnavailable($child, $by);
+        app(ManagerUnavailabilityService::class)->delegateIfUnavailable($child, $by, $email->id);
 
         try {
             $this->activity->touch($child, RequestActivityType::RequestCreated);

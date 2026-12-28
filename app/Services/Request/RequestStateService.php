@@ -389,7 +389,7 @@ class RequestStateService
             $assignee = User::find($assigneeId);
             if ($assignee !== null && $assignee->isUnavailable()) {
                 try {
-                    app(ManagerUnavailabilityService::class)->delegateOne($request, $assignee, $author);
+                    app(ManagerUnavailabilityService::class)->delegateOne($request, $assignee, $author, $sourceMessage?->id);
                 } catch (\Throwable $e) {
                     Log::warning('RequestStateService: reanimate auto-delegate failed (non-fatal)', [
                         'request_id' => $request->id,

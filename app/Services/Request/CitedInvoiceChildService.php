@@ -181,7 +181,7 @@ class CitedInvoiceChildService
         }
 
         // Менеджер родителя в отпуске — заявку ведёт коллега (как при обычном назначении).
-        app(ManagerUnavailabilityService::class)->delegateIfUnavailable($child);
+        app(ManagerUnavailabilityService::class)->delegateIfUnavailable($child, letterId: $message->id);
 
         // Клиент дописал своими словами то, чего нет в КП («счёт на редукторное масло 12л», MZ2026-02597;
         // «фрикционное колесо 2 шт», MZ2026-01270; «M02014 — 124 шт», MZ2026-00776) — разбираем письмо, новые
