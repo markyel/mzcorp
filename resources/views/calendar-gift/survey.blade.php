@@ -51,7 +51,7 @@
         .grades input:hover + span { border-color: var(--dark); }
         .grades input:checked + span { background: var(--dark); border-color: var(--dark); color: #fff; font-weight: 500; }
         .grades input:focus-visible + span { outline: 3px solid rgba(233, 74, 75, .45); outline-offset: 2px; }
-        .grades b { display: none; }
+        .grades svg { display: none; }
         .grades em { font-style: normal; }
         .ends { display: none; }
         .field { display: block; margin-top: 16px; font-size: 15px; font-weight: 500; color: var(--dark); }
@@ -80,12 +80,15 @@
             .two { grid-template-columns: minmax(0, 1fr); }
             .top .tel { margin-left: 0; }
             .card { margin-bottom: 12px; }
-            /* Оценки в один ряд: шкала 1–7 слева направо, слова — по краям и у выбранной. */
+            /* Оценки в один ряд: лица от недовольного до счастливого, слова — по краям и у выбранной. */
             .ask { margin-bottom: 10px; }
             .grades { flex-flow: row-reverse nowrap; gap: 5px; }
             .grades label { flex: 1 1 0; min-width: 0; }
             .grades span { justify-content: center; padding: 0; }
-            .grades b { display: block; font-size: 17px; font-weight: 500; }
+            .grades svg { display: block; width: min(30px, 88%); height: auto; }
+            .grades:has(input:checked) input:not(:checked) + span svg { opacity: .45; }
+            .grades input:checked + span { background: #fff; box-shadow: inset 0 0 0 1px var(--dark); }
+            .grades input:checked + span svg { width: min(34px, 96%); }
             .grades em { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
             .ends { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 13px; line-height: 18px; color: var(--muted); }
             .ends strong { font-weight: 700; color: var(--dark); }
@@ -140,7 +143,7 @@
                     <p class="ask">{{ $question }}</p>
                     <div class="grades">
                         @foreach(SurveyGrade::cases() as $grade)
-                            <label><input type="radio" name="{{ $key }}" value="{{ $grade->value }}" @checked((string) old($key) === (string) $grade->value)><span><b aria-hidden="true">{{ $grade->value }}</b><em>{{ $grade->label() }}</em></span></label>
+                            <label><input type="radio" name="{{ $key }}" value="{{ $grade->value }}" @checked((string) old($key) === (string) $grade->value)><span>@include('calendar-gift._face')<em>{{ $grade->label() }}</em></span></label>
                         @endforeach
                     </div>
                     <div class="ends" aria-hidden="true"><span>{{ SurveyGrade::Unacceptable->label() }}</span><strong></strong><span>{{ SurveyGrade::Excellent->label() }}</span></div>
@@ -191,7 +194,7 @@
                     var d = form.querySelector('input[name=delivery]:checked');
                     invoice.hidden = !d || d.value !== '{{ CalendarGiftRecipient::DELIVERY_WITH_ORDER }}';
                 }
-                // На телефоне оценки — цифрами: выбранную подписываем словами. Крайние подписаны и так.
+                // На телефоне оценки — лицами: выбранную подписываем словами. Крайние подписаны и так.
                 function name() {
                     form.querySelectorAll('.grades').forEach(function (g) {
                         var on = g.querySelector('input:checked'), ends = g.nextElementSibling;
