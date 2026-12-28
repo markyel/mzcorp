@@ -6,6 +6,7 @@ use App\Enums\SurveyGrade;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Ответы на анкету клиента (myzipcalendar.ru/anketa). Вопросы и порядок — как в печатном бланке
@@ -43,6 +44,12 @@ class CalendarGiftSurvey extends Model
     public function recipient(): BelongsTo
     {
         return $this->belongsTo(CalendarGiftRecipient::class, 'recipient_id');
+    }
+
+    /** Скан, с которого прочитана анкета; заполнена на сайте — нет. */
+    public function scan(): HasOne
+    {
+        return $this->hasOne(CalendarGiftSurveyScan::class, 'survey_id');
     }
 
     public function scopeCurrent(Builder $query): Builder

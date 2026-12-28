@@ -4,6 +4,7 @@ namespace App\Services\CalendarGift;
 
 use App\Models\CalendarGiftRecipient;
 use App\Models\CalendarGiftSurvey;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -44,14 +45,14 @@ class CalendarSurveyService
     }
 
     /** @param  array<string, mixed>  $data */
-    private function register(array $data): CalendarGiftRecipient
+    public function register(array $data): CalendarGiftRecipient
     {
         $r = CalendarGiftRecipient::query()->create([
             'campaign' => (string) config('services.calendar_gift.campaign'),
             'source' => CalendarGiftRecipient::SOURCE_SURVEY,
             'contact_name' => trim($data['contact_name']),
             'company_name' => trim($data['company_name']),
-            'phone' => trim($data['phone']),
+            'phone' => trim((string) ($data['phone'] ?? '')) ?: null,
             'delivery' => $data['delivery'],
             'consent_at' => now(),
         ]);
@@ -63,6 +64,26 @@ class CalendarSurveyService
         }
 
         return $r;
+    }
+
+    /**
+     * Кто из списка похож на человека с бумажной анкеты: тот же контакт, та же компания или то же имя. exact — совпали имя и
+     * контакт или имя и компания.
+     *
+     * @return Collection<int, CalendarGiftRecipient> с атрибутом exact, точные — первыми
+     */
+    public function similar(string $contact, string $name, string $company): Collection
+    {
+        [$contact, $name, $company] = [CalendarGiftRecipient::contactKey($contact), self::nameKey($name), CalendarGiftRecipient::companyKey($company)];
+
+        return CalendarGiftRecipient::query()->current()->where('status', '!=', CalendarGiftRecipient::STATUS_CANCELLED)->orderBy('contact_name')->get()
+            ->map(function (CalendarGiftRecipient $r) use ($contact, $name, $company) {
+                $same = ['contact' => $contact !== null && CalendarGiftRecipient::contactKey($r->phone) === $contact,
+                    'name' => $name !== '' && self::nameKey((string) $r->contact_name) === $name,
+                    'company' => mb_strlen($company) >= 3 && CalendarGiftRecipient::companyKey($r->company_name) === $company];
+
+                return in_array(true, $same, true) ? $r->setAttribute('exact', $same['name'] && ($same['contact'] || $same['company'])) : null;
+            })->filter()->sortByDesc('exact')->values();
     }
 
     private function same(?string $contact, string $name): ?CalendarGiftRecipient
