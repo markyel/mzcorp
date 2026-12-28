@@ -44,7 +44,7 @@ class SurveyScanReader
             try {
                 [$second, $secondModel] = $this->ask($messages, $models[1]);
                 // Основной канал лежит — в резерве на обе проверки отвечает одна и та же модель: это не сверка (28.12.2026).
-                $second = $secondModel === $firstModel ? null : $second;
+                $second = RouterAiGateway::sameModel($firstModel, $secondModel) ? null : $second;
             } catch (\Throwable $e) {
                 Log::warning('CalendarGift: survey scan not cross-checked', ['scan_id' => $scan->id, 'error' => mb_substr($e->getMessage(), 0, 300)]);
             }
