@@ -582,44 +582,50 @@ class RequestItemParsingService
      */
     /**
      * Запрос с фото позиций — двум моделям (services.routerai.vision_cross_check, первая — основная).
-     * Возвращает ответ основной и позиции второй (null — сверки нет: одна модель, RouterAI выключен
-     * или вторая не ответила; тогда — как раньше, по одной модели).
+     * Возвращает ответ основной, позиции второй и нужна ли сверка (нет — настроена одна модель или RouterAI выключен).
+     * Сверка нужна, а позиций null — второй проверки не было: вторая не ответила или на оба запроса ответила одна модель.
      *
      * @param  list<array<string, mixed>>  $messages
      * @param  array<string, mixed>  $options
-     * @return array{0: array{content: string, usage: array, raw: array}, 1: ?list<array<string, mixed>>}
+     * @return array{0: array{content: string, usage: array, raw: array}, 1: ?list<array<string, mixed>>, 2: bool}
      */
     private function visionChat(array $messages, array $options): array
     {
         $model = (string) config('services.openai.vision_model');
         $pair = array_values(array_filter(array_map('trim', explode(',', (string) config('services.routerai.vision_cross_check', '')))));
         if (count($pair) < 2 || ! app(\App\Services\AI\RouterAiGateway::class)->enabled()) {
-            return [$this->openai->chat($messages, $model, $options), null];
+            return [$this->openai->chat($messages, $model, $options), null, false];
         }
 
         $primary = $this->openai->chat($messages, $model, $options + ['routerai_model' => $pair[0]]);
         try {
             $check = $this->openai->chat($messages, $model, $options + ['routerai_model' => $pair[1]]);
             $items = json_decode((string) ($check['content'] ?? ''), true)['items'] ?? null;
+            $answered = (string) ($primary['raw']['model'] ?? $pair[0]);
+            if (\App\Services\AI\RouterAiGateway::sameModel($answered, (string) ($check['raw']['model'] ?? $pair[1]))) {
+                Log::warning('visionChat: both answers are from one model — articles not cross-checked', ['model' => $answered]);
+                $items = null;
+            }
         } catch (\Throwable $e) {
             Log::warning('visionChat: second model failed — articles not cross-checked', ['model' => $pair[1], 'error' => mb_substr($e->getMessage(), 0, 300)]);
             $items = null;
         }
 
-        return [$primary, is_array($items) ? array_values(array_filter($items, 'is_array')) : null];
+        return [$primary, is_array($items) ? array_values(array_filter($items, 'is_array')) : null, true];
     }
 
     /**
      * Артикул, прочитанный с фото, — только если вторая модель прочитала его так же (MZ2026-03100:
      * DeepSeek выдумал KONE-код KM8534910, на этикетке FCU0735FI10). Код, который есть в тексте письма
      * ($text), проверять не нужно. Не совпало — артикула нет, оба прочтения — в заметке позиции, чтобы
-     * менеджер посмотрел фото сам.
+     * менеджер посмотрел фото сам. Второй проверки не было ($verifierItems = null) — артикул остаётся, но с заметкой:
+     * менеджер сверит, а автоматическое КП с непроверенным артикулом не уйдёт (AutoQuoteRuleService).
      *
      * @param  list<array<string, mixed>>  $items  позиции основной модели (сырые, с image_index)
-     * @param  list<array<string, mixed>>  $verifierItems  позиции второй модели
+     * @param  list<array<string, mixed>>|null  $verifierItems  позиции второй модели; null — проверки не было
      * @return list<array<string, mixed>>
      */
-    public static function keepAgreedArticles(array $items, array $verifierItems, string $text = ''): array
+    public static function keepAgreedArticles(array $items, ?array $verifierItems, string $text = ''): array
     {
         $norm = fn (string $s): string => (string) preg_replace('/[^A-Z0-9]/', '', strtr(mb_strtoupper($s), [
             'А' => 'A', 'В' => 'B', 'Е' => 'E', 'К' => 'K', 'М' => 'M', 'Н' => 'H', 'О' => 'O', 'Р' => 'P', 'С' => 'C', 'Т' => 'T', 'Х' => 'X', 'У' => 'Y',
@@ -627,7 +633,7 @@ class RequestItemParsingService
         $split = fn ($article): array => array_values(array_filter(array_map('trim', preg_split('/[,;]+/u', (string) $article) ?: [])));
         $haystack = $norm($text);
         $theirs = [];
-        foreach ($verifierItems as $v) {
+        foreach ($verifierItems ?? [] as $v) {
             foreach ($split($v['article'] ?? '') as $code) {
                 $n = $norm($code);
                 if ($n !== '') {
@@ -660,6 +666,11 @@ class RequestItemParsingService
                 continue;
             }
             $dropped = array_values(array_diff($codes, $kept));
+            if ($verifierItems === null) {
+                $items[$i]['note'] = trim(((string) ($item['note'] ?? '')).' Маркировка «'.implode(', ', $dropped).'» прочитана с фото без второй проверки — сверьте с фото.');
+
+                continue;
+            }
             $other = collect($verifierItems)
                 ->filter(fn ($v) => ($v['image_index'] ?? null) === ($item['image_index'] ?? null))
                 ->pluck('article')->filter()->implode(', ');
@@ -2323,7 +2334,7 @@ PROMPT;
             ];
         }
 
-        [$result, $verifierItems] = $this->visionChat(
+        [$result, $verifierItems, $crossCheck] = $this->visionChat(
             [
                 ['role' => 'system', 'content' => ParseItemsUnifiedPrompt::systemMessage()],
                 ['role' => 'user', 'content' => $content],
@@ -2338,7 +2349,7 @@ PROMPT;
 
         $parsed = json_decode($result['content'] ?? '', true);
         $items = $parsed['items'] ?? [];
-        if ($verifierItems !== null && is_array($items)) {
+        if ($crossCheck && is_array($items)) {
             $items = self::keepAgreedArticles($items, $verifierItems, $userPromptText);
         }
         $invoiceAnalysis = $parsed['invoice_analysis'] ?? null;
@@ -2697,7 +2708,7 @@ PROMPT;
             ];
         }
 
-        [$result, $verifierItems] = $this->visionChat(
+        [$result, $verifierItems, $crossCheck] = $this->visionChat(
             [['role' => 'user', 'content' => $content]],
             [
                 'temperature' => 0,
@@ -2710,7 +2721,7 @@ PROMPT;
 
         $parsed = json_decode($result['content'] ?? '', true);
         $items = $parsed['items'] ?? [];
-        if ($verifierItems !== null && is_array($items)) {
+        if ($crossCheck && is_array($items)) {
             $items = self::keepAgreedArticles($items, $verifierItems, (string) $referenceText);
         }
         $photoDescriptions = is_array($parsed['photo_descriptions'] ?? null)

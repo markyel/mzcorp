@@ -141,6 +141,18 @@ class RouterAiGateway
         return $explicit !== '' ? $explicit : self::modelFor($model, null, $messages ?: (array) ($options['messages'] ?? []));
     }
 
+    /**
+     * Одна ли модель ответила на оба запроса (raw.model): у шлюзов одна модель называется по-разному —
+     * «deepseek/deepseek-v4.1-flash» у RouterAI, «deepseek-v4.1-flash» у Reg.cloud. Для сверки двумя моделями: когда
+     * RouterAI лежит, резерв заданную модель не знает и на оба запроса отвечает своей (28.12.2026).
+     */
+    public static function sameModel(string $a, string $b): bool
+    {
+        $name = fn (string $model): string => mb_strtolower(basename(trim($model)));
+
+        return $name($a) !== '' && $name($a) === $name($b);
+    }
+
     /** @param  list<array<string, mixed>>  $messages */
     public static function hasImage(array $messages): bool
     {
