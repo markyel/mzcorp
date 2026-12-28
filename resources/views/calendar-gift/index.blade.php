@@ -12,6 +12,8 @@
                 <livewire:calendar-gift.stock />
             @elseif($tab === 'surveys')
                 <livewire:calendar-gift.surveys />
+            @elseif($tab === 'videos')
+                <livewire:calendar-gift.videos />
             @elseif($tab === 'all')
                 <livewire:calendar-gift.recipients />
             @else

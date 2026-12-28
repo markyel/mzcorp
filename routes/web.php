@@ -84,6 +84,9 @@ Route::post('/calendar/{token}/resend', [\App\Http\Controllers\CalendarPollContr
 Route::get('/anketa', [\App\Http\Controllers\CalendarSurveyController::class, 'show'])->name('calendar-survey.show');
 Route::post('/anketa', [\App\Http\Controllers\CalendarSurveyController::class, 'store'])->middleware('throttle:10,1')
     ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)->name('calendar-survey.store');
+// Просмотры роликов по QR-кодам календаря: сообщает страница ролика (public/myzipcalendar/video-count.js); сессия не нужна.
+Route::post('/video-view', \App\Http\Controllers\CalendarVideoViewController::class)->middleware('throttle:120,1')
+    ->withoutMiddleware('web')->name('calendar-video.view');
 Route::get('/calendar-poll/{poll}', [\App\Http\Controllers\CalendarPollController::class, 'show'])->name('calendar-poll.show');
 Route::post('/calendar-poll/{poll}/link', [\App\Http\Controllers\CalendarPollController::class, 'requestLink'])
     ->middleware('throttle:10,1')->name('calendar-poll.request-link');

@@ -12,10 +12,10 @@ class Tabs extends Component
 {
     use ForCalendarStaff;
 
-    public const TABS = ['issue' => 'Выдача', 'pickup' => 'Самовывоз', 'orders' => 'С заказом', 'stock' => 'Остатки', 'surveys' => 'Анкеты', 'all' => 'Все'];
+    public const TABS = ['issue' => 'Выдача', 'pickup' => 'Самовывоз', 'orders' => 'С заказом', 'stock' => 'Остатки', 'surveys' => 'Анкеты', 'videos' => 'Ролики', 'all' => 'Все'];
 
     /** Вкладки только для MANAGE_ROLES. */
-    public const MANAGE_TABS = ['surveys'];
+    public const MANAGE_TABS = ['surveys', 'videos'];
 
     public const CHANGED = 'calendar-gift-changed';
 
