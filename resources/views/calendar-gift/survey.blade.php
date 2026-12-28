@@ -51,6 +51,9 @@
         .grades input:hover + span { border-color: var(--dark); }
         .grades input:checked + span { background: var(--dark); border-color: var(--dark); color: #fff; font-weight: 500; }
         .grades input:focus-visible + span { outline: 3px solid rgba(233, 74, 75, .45); outline-offset: 2px; }
+        .grades b { display: none; }
+        .grades em { font-style: normal; }
+        .ends { display: none; }
         .field { display: block; margin-top: 16px; font-size: 15px; font-weight: 500; color: var(--dark); }
         .field small { font-size: 14px; font-weight: 400; color: var(--muted); }
         .field input, .field textarea { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; border: 1px solid #b9bdc9; border-radius: 5px; font: 400 16px/1.4 Roboto, Arial, sans-serif; color: var(--ink); background: #fff; }
@@ -76,7 +79,18 @@
             .card { padding: 18px 16px 20px; }
             .two { grid-template-columns: minmax(0, 1fr); }
             .top .tel { margin-left: 0; }
-            .grades span { padding-inline: 13px; }
+            .card { margin-bottom: 12px; }
+            /* Оценки в один ряд: шкала 1–7 слева направо, слова — по краям и у выбранной. */
+            .ask { margin-bottom: 10px; }
+            .grades { flex-flow: row-reverse nowrap; gap: 5px; }
+            .grades label { flex: 1 1 0; min-width: 0; }
+            .grades span { justify-content: center; padding: 0; }
+            .grades b { display: block; font-size: 17px; font-weight: 500; }
+            .grades em { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+            .ends { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 13px; line-height: 18px; color: var(--muted); }
+            .ends strong { font-weight: 700; color: var(--dark); }
+            fieldset .field { margin-top: 12px; }
+            fieldset .field small { display: none; }
             .btn { width: 100%; }
         }
     </style>
@@ -126,9 +140,10 @@
                     <p class="ask">{{ $question }}</p>
                     <div class="grades">
                         @foreach(SurveyGrade::cases() as $grade)
-                            <label><input type="radio" name="{{ $key }}" value="{{ $grade->value }}" @checked((string) old($key) === (string) $grade->value)><span>{{ $grade->label() }}</span></label>
+                            <label><input type="radio" name="{{ $key }}" value="{{ $grade->value }}" @checked((string) old($key) === (string) $grade->value)><span><b aria-hidden="true">{{ $grade->value }}</b><em>{{ $grade->label() }}</em></span></label>
                         @endforeach
                     </div>
+                    <div class="ends" aria-hidden="true"><span>{{ SurveyGrade::Unacceptable->label() }}</span><strong></strong><span>{{ SurveyGrade::Excellent->label() }}</span></div>
                     @error($key)<span class="err">{{ $message }}</span>@enderror
                     <label class="field">Комментарии и предложения <small>по желанию</small>
                         <textarea name="{{ $key }}_comment" rows="1" maxlength="2000">{{ old($key.'_comment') }}</textarea></label>
@@ -176,8 +191,19 @@
                     var d = form.querySelector('input[name=delivery]:checked');
                     invoice.hidden = !d || d.value !== '{{ CalendarGiftRecipient::DELIVERY_WITH_ORDER }}';
                 }
-                form.addEventListener('change', sync);
+                // На телефоне оценки — цифрами: выбранную подписываем словами. Крайние подписаны и так.
+                function name() {
+                    form.querySelectorAll('.grades').forEach(function (g) {
+                        var on = g.querySelector('input:checked'), ends = g.nextElementSibling;
+                        var word = on ? on.parentNode.querySelector('em').textContent : '';
+                        ends.children[1].textContent = on && on.value !== '1' && on.value !== '7' ? word : '';
+                        ends.children[0].style.cssText = on && on.value === '1' ? 'font-weight:700;color:var(--dark)' : '';
+                        ends.children[2].style.cssText = on && on.value === '7' ? 'font-weight:700;color:var(--dark)' : '';
+                    });
+                }
+                form.addEventListener('change', function () { sync(); name(); });
                 sync();
+                name();
                 form.addEventListener('submit', function () { form.querySelector('button[type=submit]').disabled = true; });
                 window.addEventListener('pageshow', function () { form.querySelector('button[type=submit]').disabled = false; });
                 var err = form.querySelector('.err');
