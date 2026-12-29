@@ -3,6 +3,9 @@
     $d = $data;
     $a = $d['activity']; $res = $d['result']; $lost = $d['lost'];
     $att = $d['attention']; $warm = $d['warm']; $rfq = $d['stuck_rfq'];
+    // В отчётах до 29.12.2026 запросов QuoteParts и числа заявок нет.
+    $qp = $rfq['quoteparts'] ?? ['count' => 0, 'rows' => []];
+    $stuckTotal = $rfq['count'] + $qp['count'];
     $fmt = fn ($n) => number_format((float) $n, 0, '.', ' ');
     $rurl = fn ($id) => route('requests.show', $id);
     $toneClass = ['red' => 'red', 'amber' => 'amber', 'neutral' => ''];
@@ -78,7 +81,7 @@
     <div class="kpi">
       <div class="c"><div class="k">Назначено заявок</div><div class="v">{{ $a['assigned'] }}</div></div>
       <div class="c"><div class="k">Писем отправлено</div><div class="v">{{ $a['emails_total'] }}</div><div class="d">{{ $a['emails_system'] }} через систему</div></div>
-      <div class="c"><div class="k">Запросов поставщикам</div><div class="v">{{ $a['rfqs'] }}</div><div class="d">{{ $a['offers'] }} предложений получено</div></div>
+      <div class="c"><div class="k">Запросов поставщикам</div><div class="v">{{ $a['rfqs'] }}</div><div class="d">@if(isset($a['rfq_requests']))по заявкам: {{ $a['rfq_requests'] }} · @endif{{ $a['offers'] }} предложений получено</div></div>
       <div class="c"><div class="k">КП выдано</div><div class="v">{{ $a['kp_count'] }}</div><div class="d">на {{ $fmt($a['kp_sum']) }} ₽ · {{ $a['kp_system'] }} через систему</div></div>
       <div class="c"><div class="k">Счетов выставлено</div><div class="v">{{ $a['inv_count'] }}</div><div class="d">на {{ $fmt($a['inv_sum']) }} ₽</div></div>
       <div class="c ok"><div class="k">Оплачено</div><div class="v">{{ $fmt($a['paid_sum']) }}<small>₽</small></div></div>
@@ -163,10 +166,19 @@
   @endif
 
   {{-- Зависшие RFQ --}}
-  @if($rfq['count'] > 0)
+  @if($stuckTotal > 0)
   <div class="sec">
-    <div class="sech">Запросы поставщикам без ответа <span class="badge amber">{{ $rfq['count'] }}</span></div>
-    <p class="hint">Поставщик молчит после напоминаний или ответил без цены и без отказа. Закрыть отказом, вернуть в напоминания или запросить заново.</p>
+    <div class="sech">Запросы поставщикам без ответа <span class="badge amber">{{ $stuckTotal }}</span></div>
+    <p class="hint">Поставщик задал вопрос, молчит после напоминаний или ответил без цены и без отказа. Ответить, закрыть отказом, вернуть в напоминания или запросить заново.</p>
+    @if($qp['count'] > 0)
+      <div class="grp amber">
+        <div class="gh"><span class="dot amber"></span>Через QuoteParts — заявки, где цена ещё нужна <span class="cnt">{{ $qp['count'] }}</span></div>
+        <div class="rows">@foreach($qp['rows'] as $x)
+          <div class="r"><a class="code" href="{{ $x['url'] }}">{{ $x['code'] }}</a><span class="st">{{ \Illuminate\Support\Str::limit($x['name'], 34) }}</span><span class="m {{ $x['ours'] ? 'hot' : '' }}">{{ $x['state'] }}</span></div>
+        @endforeach</div>
+      </div>
+    @endif
+    @if($rfq['count'] > 0)
     <div class="chips">
       @foreach($rfq['examples'] as $e)
         <span class="chip {{ $e['answered'] ? 'amber' : 'mute' }}">{{ \Illuminate\Support\Str::limit($e['name'], 34) }} · {{ $e['state'] }}</span>
@@ -174,10 +186,11 @@
       @if($rfq['count'] > count($rfq['examples']))<span class="chip mute">ещё {{ $rfq['count'] - count($rfq['examples']) }}</span>@endif
     </div>
     <a class="btn" href="{{ route('procurement.index') }}">Снабжение → мои запросы</a>
+    @endif
   </div>
   @endif
 
-  @if($attnEmpty && $warmEmpty && $rfq['count'] === 0)
+  @if($attnEmpty && $warmEmpty && $stuckTotal === 0)
   <div class="sec"><div class="empty">Хвостов нет — все заявки в работе, поставщики отвечают. Хорошая неделя.</div></div>
   @endif
 

@@ -25,6 +25,8 @@ class WeeklyManagerReportService
     private const MONTHS = [1 => 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
         'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
+    public function __construct(private readonly WeeklySupplierRequests $suppliers) {}
+
     /** Сгенерировать/обновить отчёты всех менеджеров за неделю [from..to]. */
     public function generateForWeek(Carbon $from, Carbon $to): int
     {
@@ -92,12 +94,6 @@ class WeeklyManagerReportService
             ->where('direction', 'outbound')->where('is_draft', false)
             ->whereBetween('sent_at', [$from, $to])->count();
 
-        $rfqs = DB::table('supplier_inquiries')->where('created_by_user_id', $id)
-            ->whereBetween('created_at', [$from, $to])->count();
-        $offers = DB::table('supplier_offers as o')->join('supplier_inquiries as si', 'si.id', '=', 'o.supplier_inquiry_id')
-            ->where('si.created_by_user_id', $id)->where('o.outcome', 'quoted')
-            ->whereBetween('o.created_at', [$from, $to])->count();
-
         $kp = $this->outboundDeduped('outbound_quotation_full', $id, $from, $to);
         $inv = $this->outboundDeduped('outbound_invoice', $id, $from, $to);
         $kpSystem = DB::table('quotations')->where('responsible_user_id', $id)
@@ -111,8 +107,7 @@ class WeeklyManagerReportService
             'assigned' => $assigned,
             'emails_total' => $emailsTotal,
             'emails_system' => $emailsSystem,
-            'rfqs' => $rfqs,
-            'offers' => $offers,
+            ...$this->suppliers->counts($id, $from, $to),
             'kp_count' => (int) $kp->c,
             'kp_sum' => (float) $kp->s,
             'kp_system' => $kpSystem,
@@ -301,7 +296,7 @@ class WeeklyManagerReportService
             }
         }
 
-        return ['count' => $count, 'examples' => $examples];
+        return ['count' => $count, 'examples' => $examples, 'quoteparts' => $this->suppliers->stuckQuoteParts($id)];
     }
 
     private function periodLabel(Carbon $from, Carbon $to): string
